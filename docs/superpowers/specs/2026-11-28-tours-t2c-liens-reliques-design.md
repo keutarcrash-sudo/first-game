@@ -57,6 +57,39 @@ Objets passifs comme les 12 existants (magasin, trésor, prix selon la rareté, 
 
 « Tué par une tour » = le coup mortel vient d'une tour (sources de dégâts des tours, effets en chaîne compris), pas du héros ni de ses compétences.
 
+## 4bis. Précisions (relecture du design)
+
+- **« Tué par une tour »** *(choix de Claude)* :
+  - Chaque coup porte l'information « vient d'une tour » ou « vient du héros ». Cela vaut aussi pour les effets en chaîne et les dégâts de liens.
+  - Une brûlure appartient au **dernier** qui l'a posée ou rafraîchie.
+  - Le coup mortel décide qui a tué l'ennemi.
+- **Batterie** *(choix de Claude)* : un ennemi tué par une tour retire 0,5 s à la recharge en cours de l'ultime (R). Rien ne se passe si R est verrouillée ou déjà prête.
+- **Recyclage** *(choix de Claude)* : le +1 or s'ajoute **après** les multiplicateurs d'or (Bourse percée). Il tombe au sol comme le reste de l'or.
+- **Fondations renforcées** *(choix de Claude)* :
+  - La distance se mesure au tracé du trajet de la vague, connu dès la construction. Elle est fixée au moment de la pose.
+  - Le bonus couvre tous les dégâts de la tour : coups, dégâts continus et effets de liens.
+  - Il ne fait rien sur un amplificateur.
+- **Kit de terrain** *(choix de Claude)* : il donne une tour de chaque type débloqué, **amplificateur compris**.
+- **Tourelles jumelles** *(choix de Claude)* :
+  - **Canon :** chaque tir du canon est doublé, quel que soit ce tir (Perforant niveau 3 : 4 obus ; Canon de siège : 2 obus géants).
+  - **Mortier :** seul son obus principal est doublé, pas les obus en plus du Bombardement, pour éviter l'explosion du nombre d'obus. Le second obus tombe 40 px plus loin.
+- **Plusieurs liens identiques** *(choix de Claude)* : une tour ne profite **qu'une fois** de chaque type de lien. Un canon entre deux mortiers a un seul Barrage.
+- **Barrage et l'amplificateur** *(choix de Claude)* : les +20 % de Barrage **se multiplient** avec la cadence de l'amplificateur et les autres bonus.
+- **Résonance** *(choix de Claude)* :
+  - Le bonus de dégâts de **cet** amplificateur passe à 0,40 (au lieu de 0,25) pour la tour liée.
+  - Avec plusieurs amplificateurs, on garde le plus fort, comme avant.
+  - Surrégime et Nexus ne changent pas.
+- **Vapeur** *(choix de Claude)* :
+  - Le nuage apparaît sur l'ennemi le plus proche du milieu des deux tours, dans un rayon de 140 px.
+  - S'il n'y a pas d'ennemi, pas de nuage.
+  - Chaque paire glace et lance-flammes a son nuage.
+- **Supraconducteur** *(choix de Claude)* :
+  - Seul le **premier ennemi** touché par chaque éclair gèle 0,3 s.
+  - Ce gel court **n'arme pas** le temps d'attente avant de regeler, pour ne pas gêner le gel normal de la glace.
+- **Grêle et Bombe incendiaire** *(choix de Claude)* : ils s'appliquent à l'explosion principale du mortier et aux petites explosions de la Grappe, mais pas aux cratères.
+- **Mécano** *(réponse du projet)* : il réutilise l'effet « coût des améliorations ×0,7 », déjà multiplié avec Plans d'ingénieur et Ingénieur chevronné. Les objets doivent accepter ce type d'effet.
+- **Mode test** *(réponse du projet)* : F3 donne déjà tous les objets, donc aussi les reliques.
+
 ## 5. Non-objectifs
 
 - Pas de fusions ni de boost par l'ultime (T2d), pas de tours attaquables (T3).
@@ -84,4 +117,4 @@ Objets passifs comme les 12 existants (magasin, trésor, prix selon la rareté, 
 
 ## 9. Questions ouvertes
 
-Aucune (relecture par le constructeur en cours).
+Aucune (points de relecture tranchés au §4bis).
