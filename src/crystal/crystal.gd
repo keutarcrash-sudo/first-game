@@ -82,6 +82,16 @@ func stop() -> void:
 	_travelling = false
 
 
+## Mode test (F4): jumps to the end of the path and emits [signal arrived], exactly as a
+## normal arrival. Does nothing when not travelling or destroyed.
+func arrive_now() -> void:
+	if not _travelling or _path == null or current_hp <= 0.0:
+		return
+	global_position = _path.end_point()
+	_travelling = false
+	arrived.emit()
+
+
 ## True while the crystal is walking along a path.
 func is_travelling() -> bool:
 	return _travelling
