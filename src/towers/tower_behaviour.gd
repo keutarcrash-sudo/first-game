@@ -35,6 +35,9 @@ class TowerContext:
 	## and craters; the wave end cancels the announcements found there. May be null: the
 	## [member bullets] node is used instead.
 	var ground: Node2D
+	## The crystal the enemies attack (towers T2d, Artillerie céleste aims at the enemies nearest
+	## to it). May be null.
+	var crystal: Node2D
 	## Called with a world position and the [TowerRecord] id of the asking tower, returns
 	## the amplifier bonuses there, that amplifier left out ([AmplifierRules]: Dictionary
 	## [code]damage[/code], [code]rate[/code], [code]state[/code]). Neutral until the
@@ -116,8 +119,12 @@ static func create(behaviour: StringName) -> TowerBehaviour:
 			return StormBehaviour.new()
 		&"vortex":
 			return VortexBehaviour.new()
-		&"sky_artillery", &"eruption", &"network_core":
-			return TowerBehaviour.new()  # Legendaries (towers T2d): placeholders, they do nothing yet.
+		&"sky_artillery":
+			return SkyArtilleryBehaviour.new()
+		&"eruption":
+			return EruptionBehaviour.new()
+		&"network_core":
+			return NetworkCoreBehaviour.new()
 	push_error("TowerBehaviour: unknown behaviour '%s'." % behaviour)
 	return null
 

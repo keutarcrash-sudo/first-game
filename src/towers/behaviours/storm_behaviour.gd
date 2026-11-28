@@ -9,7 +9,7 @@
 ## [ChainLimiter] and a shard kill throws no shard. The damage takes the card multiplier, the
 ## amplifier [code]damage[/code] bonus and the Fondations factor; [code]rate[/code] shortens the
 ## interval, [code]state[/code] lengthens the freeze and the Nexus states are set on the struck
-## enemies. Bolt and shards are drawn as neon broken lines for [constant BOLT_SECONDS].
+## enemies. « Surcharge » shortens the interval (a legendary is level 3). Bolt and shards are drawn as neon broken lines for [constant BOLT_SECONDS].
 class_name StormBehaviour
 extends TowerBehaviour
 
@@ -65,6 +65,8 @@ func physics_tick(delta: float) -> void:
 		_tower.set_facing(direction.angle())
 	_strike(target, amp)
 	_cooldown = _number("interval") / (1.0 + float(amp["rate"]))
+	if _record.level >= TowerRecord.MAX_LEVEL:
+		_cooldown *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 
 
 ## The last bolt and its shards as neon broken lines, while they are visible.

@@ -87,6 +87,7 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 	_ctx.modifiers = modifiers
 	_ctx.designator = designator
 	_ctx.state = state
+	_ctx.crystal = crystal
 	_ctx.amp_at = _amp_at
 	_ctx.links_at = links_of
 	_ctx.tower_of = tower_of
@@ -582,7 +583,8 @@ func amp_of_tower(id: int) -> Dictionary:
 ## the amplifier of record id [param self_id] left out. Towers T2b: when a Nexus covers it,
 ## also [code]"shared"[/code], the light states of the other towers boosted by the Nexus
 ## amplifiers covering it ([method NexusRules.shared_states]; the tower of [param self_id]
-## gives none of its own).
+## gives none of its own). Towers T2d: a Cœur du réseau ([NetworkCoreBehaviour]) is one of
+## these amplifiers and covers the whole field ([method _covers]).
 func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 	if _amplifier_count <= 0:
 		return AmplifierRules.neutral()
@@ -595,7 +597,7 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		var amplifier := tower.behaviour() as AmplifierBehaviour
 		if amplifier == null:
 			continue
-		if tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
+		if _covers(tower, at):
 			var boost: Dictionary = amplifier.boost()
 			var resonance: float = _resonance_bonus(self_id, id)
 			if resonance > 0.0:  # Résonance (towers T2c): this amplifier's damage bonus for this tower.
@@ -609,6 +611,14 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		if not shared.is_empty():
 			result["shared"] = shared
 	return result
+
+
+## True when the amplifier [param amplifier] covers [param at]: within its range, or anywhere
+## for a Cœur du réseau (towers T2d, a global amplifier).
+func _covers(amplifier: Tower, at: Vector2) -> bool:
+	if amplifier.behaviour() is NetworkCoreBehaviour:
+		return true
+	return amplifier.global_position.distance_squared_to(at) <= amplifier.attack_range * amplifier.attack_range
 
 
 ## Résonance (towers T2c), read from the boosted tower's side: the [code]damage_bonus[/code]
@@ -626,7 +636,8 @@ func _resonance_bonus(self_id: int, amplifier_id: int) -> float:
 
 
 ## The states shared with the tower of record id [param self_id] by the Nexus towers
-## [param nexuses]: every non-amplifier tower within one of their ranges counts.
+## [param nexuses]: every non-amplifier tower within one of their ranges counts (every one for
+## a Cœur du réseau shared by a Nexus).
 func _nexus_shared(nexuses: Array[Tower], self_id: int) -> Array[Dictionary]:
 	var boosted: Array[Dictionary] = []
 	for id: int in _tower_nodes:
@@ -639,7 +650,7 @@ func _nexus_shared(nexuses: Array[Tower], self_id: int) -> Array[Dictionary]:
 		if record == null:
 			continue
 		for nexus: Tower in nexuses:
-			if nexus.global_position.distance_squared_to(tower.global_position) <= nexus.attack_range * nexus.attack_range:
+			if _covers(nexus, tower.global_position):
 				boosted.append({"id": record.kind, "branch": record.branch, "level": record.level, "evolved": record.evolved, "record": id})
 				break
 	var values: Dictionary = (nexuses[0].behaviour() as AmplifierBehaviour).nexus_values()
