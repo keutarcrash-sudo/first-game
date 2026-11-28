@@ -15,7 +15,10 @@
 ## wave path comes through [method set_path]; a tower placed within
 ## [method PlayerModifiers.path_distance] of it does all its damage x (1 +
 ## [method PlayerModifiers.path_tower_damage_bonus]), fixed at the placement (not an amplifier),
-## served by [method path_factor_of].
+## served by [method path_factor_of]. Towers T2d: [method fusion_options] lists the fusions of a
+## placed tower with its neighbours ([FusionRules]); [method fuse] applies one, the legendary
+## standing where the tower of the panel stood. A legendary counts as its two source kinds for
+## the links ([method FusionRules.link_kinds]).
 class_name TowerPlacer
 extends Node2D
 
@@ -166,16 +169,69 @@ func return_all_towers() -> void:
 func pick_up(record: TowerRecord) -> void:
 	if not _records.has(record.id):
 		return
-	var tower: Node = _tower_nodes[record.id]
+	_remove_node(record.id)
+	_refresh_links()
+	_reserve.mark_returned(record)
+
+
+## Takes the placed tower node of record id [param id] off the map at once (no link refresh,
+## no reserve change).
+func _remove_node(id: int) -> void:
+	var tower: Node = _tower_nodes.get(id)
+	if tower == null:
+		return
 	if tower is Tower and (tower as Tower).behaviour() is AmplifierBehaviour:
 		_amplifier_count -= 1
 	_towers.remove_child(tower)  # Out of the spot checks at once, not at the end of the frame.
 	tower.queue_free()
-	_records.erase(record.id)
-	_tower_nodes.erase(record.id)
-	_path_factors.erase(record.id)
-	_refresh_links()
-	_reserve.mark_returned(record)
+	_records.erase(id)
+	_tower_nodes.erase(id)
+	_path_factors.erase(id)
+
+
+## The fusions possible for the placed tower of [param record] (towers T2d): each
+## [code]{ "legendary": StringName, "partner": TowerRecord }[/code] with a placed neighbour whose
+## centre is at most the link distance away ([method FusionRules.options]). None when not placed.
+func fusion_options(record: TowerRecord) -> Array[Dictionary]:
+	var none: Array[Dictionary] = []
+	if record == null or not _tower_nodes.has(record.id):
+		return none
+	var at: Vector2 = (_tower_nodes[record.id] as Tower).position
+	var reach: float = _stats.link_distance * _stats.link_distance
+	var neighbours: Array[TowerRecord] = []
+	for id: int in _tower_nodes:
+		if id == record.id:
+			continue
+		var other: TowerRecord = _records.get(id) as TowerRecord
+		if other != null and (_tower_nodes[id] as Tower).position.distance_squared_to(at) <= reach:
+			neighbours.append(other)
+	return FusionRules.options(record, neighbours, _stats.legendary_defs())
+
+
+## Fuses the placed tower of [param record] with its placed neighbour [param partner] into the
+## legendary [param legendary_id] (towers T2d, free): both towers leave the map and the reserve
+## for good ([method TowerReserve.fuse]) and the legendary is placed where [param record] stood.
+## Returns the legendary record, or [code]null[/code] when the fusion is not among
+## [method fusion_options] (nothing changes then).
+func fuse(record: TowerRecord, partner: TowerRecord, legendary_id: StringName) -> TowerRecord:
+	var allowed: bool = false
+	for option: Dictionary in fusion_options(record):
+		if option["partner"] == partner and StringName(option["legendary"]) == legendary_id:
+			allowed = true
+			break
+	if not allowed:
+		return null
+	var spot: Vector2 = (_tower_nodes[record.id] as Tower).position
+	var legendary: TowerRecord = _reserve.fuse(record, partner, legendary_id)
+	if legendary == null:
+		return null
+	_remove_node(record.id)
+	_remove_node(partner.id)
+	_place(legendary, spot)
+	_reserve.mark_placed(legendary)
+	if _selected_record == record or _selected_record == partner:
+		_select_next_waiting(_kind)
+	return legendary
 
 
 ## The records of the placed towers, id -> [TowerRecord] (read by [TowerEffects]).
@@ -265,6 +321,8 @@ func _draw_link_preview(spot: Vector2, radius: float) -> void:
 	if _tower_nodes.is_empty():
 		return
 	var ghost: Dictionary = {"id": PREVIEW_ID, "kind": _kind, "position": spot}
+	if _selected_record != null:  # A legendary from the reserve counts as its two source kinds.
+		ghost["kinds"] = FusionRules.link_kinds(_selected_record, _stats.def_of(_kind))
 	var previewed: Array[Dictionary] = LinkRules.links_for(ghost, _link_entries(), _stats.links, _stats.link_distance)
 	if previewed.is_empty():
 		return
@@ -457,7 +515,7 @@ func _link_entries() -> Array[Dictionary]:
 		if record == null:
 			continue
 		var tower: Tower = _tower_nodes[id]
-		placed.append({"id": id, "kind": record.kind, "position": tower.position})
+		placed.append({"id": id, "kind": record.kind, "kinds": FusionRules.link_kinds(record, _stats.def_of(record.kind)), "position": tower.position})
 	return placed
 
 

@@ -215,7 +215,7 @@ func _rebuild_tower_buttons() -> void:
 	_tower_buttons.clear()
 	for kind: StringName in _tower_modifiers.unlocked_towers():
 		var def: TowerDef = _tower_stats.def_of(kind)
-		if def != null:
+		if def != null and not def.legendary:  # Legendaries are never bought (towers T2d).
 			_tower_buttons[kind] = _make_tower_button(def, _placer.sheet_of(kind))
 	_refresh_tower_prices()
 	_refresh_tower_selection()

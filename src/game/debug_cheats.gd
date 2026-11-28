@@ -2,7 +2,8 @@
 ## created by main only in a debug build ([method OS.is_debug_build]), never in the
 ## published web export. Not an autoload. F1 gives gold, F2 unlocks every tower, F3 gives
 ## every item and every evolution-requirement card fitting the chosen hero, F4 ends the
-## current wave through the normal path (the crystal arrives). A small « MODE TEST » text
+## current wave through the normal path (the crystal arrives), F5 (towers T2d) takes every
+## placed tower to level 3 (its first branch if none) and evolves it. A small « MODE TEST » text
 ## sits bottom-right; a short banner confirms each shortcut.
 class_name DebugCheats
 extends Node
@@ -20,6 +21,7 @@ const BANNER_ITEMS := "OBJETS ET CARTES D'ÉVOLUTION"
 const BANNER_NO_HERO := "CHOISIS D'ABORD UN HÉROS"
 const BANNER_WAVE := "FIN DE VAGUE"
 const BANNER_NO_WAVE := "PAS DE VAGUE EN COURS"
+const BANNER_EVOLVE := "TOURS POSÉES ÉVOLUÉES"
 
 var _state: GameState
 var _modifiers: PlayerModifiers
@@ -28,6 +30,8 @@ var _catalog: CardCatalog
 var _item_catalog: ItemCatalog
 var _crystal: Crystal
 var _hud: CrystalHud
+var _reserve: TowerReserve
+var _placer: TowerPlacer
 var _spec_id := ""
 var _spec_chosen := false
 
@@ -64,6 +68,12 @@ func setup(state: GameState, modifiers: PlayerModifiers, towers: TowerStats, cat
 	_item_catalog = item_catalog
 	_crystal = crystal
 	_hud = hud
+
+
+## Gives F5 the player's towers (towers T2d). Call once, after [method setup].
+func set_tower_build(reserve: TowerReserve, placer: TowerPlacer) -> void:
+	_reserve = reserve
+	_placer = placer
 
 
 ## Records the chosen hero ([member SpecializationDef.id]): F3 gives only what fits it.
@@ -110,6 +120,27 @@ func end_wave() -> void:
 	_crystal.arrive_now()
 
 
+## F5 (towers T2d): every placed tower that is not legendary goes to level 3, on its first
+## branch when it has none, then evolves ([method TowerReserve.evolve]), for free. Legendaries
+## and towers in the reserve are untouched.
+func evolve_placed_towers() -> void:
+	if _reserve == null or _placer == null:
+		return
+	var placed: Dictionary = _placer.records_by_id()
+	for id: int in placed:
+		var record: TowerRecord = placed[id] as TowerRecord
+		if record == null or record.legendary:
+			continue
+		if record.branch == &"":
+			var branches: Array[StringName] = _towers.branch_ids(record.kind)
+			if branches.is_empty():
+				continue
+			record.branch = branches[0]
+		record.level = TowerRecord.MAX_LEVEL
+		_reserve.evolve(record)  # Emits the reserve's change (panels, bar).
+	_hud.show_banner(BANNER_EVOLVE)
+
+
 func _input(event: InputEvent) -> void:
 	if _state == null or event.is_echo():
 		return
@@ -121,6 +152,8 @@ func _input(event: InputEvent) -> void:
 		give_evolution_kit()
 	elif event.is_action_pressed(&"debug_end_wave"):
 		end_wave()
+	elif event.is_action_pressed(&"debug_evolve_all"):
+		evolve_placed_towers()
 	else:
 		return
 	get_viewport().set_input_as_handled()

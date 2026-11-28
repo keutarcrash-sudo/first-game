@@ -30,29 +30,31 @@ func price_of_next(kind: StringName, cost_factor: float) -> int:
 
 ## Buys a tower of [param kind] into the reserve if [param gold_available]
 ## covers [method price_of_next]; returns it, or [code]null[/code] if not. The
-## caller spends the price it read before calling. An unknown kind is refused.
+## caller spends the price it read before calling. An unknown or legendary kind is refused.
 func buy(kind: StringName, gold_available: int, cost_factor: float) -> TowerRecord:
-	if _stats.def_of(kind) == null or gold_available < price_of_next(kind, cost_factor):
+	if not _is_normal(kind) or gold_available < price_of_next(kind, cost_factor):
 		return null
 	_paid_counts[kind] = int(_paid_counts.get(kind, 0)) + 1
 	return _add(kind, false)
 
 
 ## Adds a gift tower of [param kind]; it does not raise later prices. Returns
-## [code]null[/code] for an unknown kind.
+## [code]null[/code] for an unknown or legendary kind.
 func add_free(kind: StringName) -> TowerRecord:
-	if _stats.def_of(kind) == null:
+	if not _is_normal(kind):
 		return null
 	return _add(kind, true)
 
 
 ## Kind with the fewest owned towers (paid and free) among [param unlocked]; the
 ## first of [param unlocked] on a tie, [code]&""[/code] when it is empty. Locked
-## kinds are never returned.
+## kinds are never returned, nor legendary ones (towers T2d): only normal towers count.
 func least_owned_kind(unlocked: Array[StringName]) -> StringName:
 	var best: StringName = &""
 	var best_count: int = 0
 	for kind: StringName in unlocked:
+		if not _is_normal(kind):
+			continue
 		var count: int = _count_of(kind)
 		if best == &"" or count < best_count:
 			best = kind
@@ -60,9 +62,9 @@ func least_owned_kind(unlocked: Array[StringName]) -> StringName:
 	return best
 
 
-## Gold price of the next upgrade of [param record], or -1 at the top level.
+## Gold price of the next upgrade of [param record], or -1 at the top level or for a legendary.
 func upgrade_cost(record: TowerRecord, cost_factor: float) -> int:
-	if record.level >= TowerRecord.MAX_LEVEL:
+	if record.legendary or record.level >= TowerRecord.MAX_LEVEL:
 		return -1
 	return roundi(_stats.upgrade_costs[record.level - 1] * cost_factor)
 
@@ -93,7 +95,7 @@ func try_upgrade(record: TowerRecord, branch: StringName, gold_available: int, c
 ## evolution. Whether the player owns the required item or card is checked by the
 ## caller ([method EvolutionRules.status]).
 func evolve(record: TowerRecord) -> bool:
-	if not _records.has(record) or record.evolved or record.level < TowerRecord.MAX_LEVEL:
+	if not _records.has(record) or record.legendary or record.evolved or record.level < TowerRecord.MAX_LEVEL:
 		return false
 	var def: TowerDef = _stats.def_of(record.kind)
 	if def == null or not def.has_evolution(record.branch):
@@ -101,6 +103,38 @@ func evolve(record: TowerRecord) -> bool:
 	record.evolved = true
 	changed.emit()
 	return true
+
+
+## Fuses [param a] (the tower whose panel is open) and [param b] into a new legendary of
+## [param legendary_id] (towers T2d): both records leave the reserve for good and one
+## legendary record (free, top level, not placed) takes their place, remembering their kinds
+## and branches in [member TowerRecord.fused_from]. The purchase counts (prices) do not move.
+## Returns the new record, or [code]null[/code] when refused: unknown records, the same record
+## twice, an unknown or normal legendary id, or a pair that [FusionRules] does not accept.
+## The distance between the two towers is checked by the caller.
+func fuse(a: TowerRecord, b: TowerRecord, legendary_id: StringName) -> TowerRecord:
+	if a == null or b == null or a == b or not _records.has(a) or not _records.has(b):
+		return null
+	var def: TowerDef = _stats.def_of(legendary_id)
+	if def == null or not def.legendary:
+		return null
+	var partners: Array[TowerRecord] = [b]
+	var legendaries: Array[TowerDef] = [def]
+	if FusionRules.options(a, partners, legendaries).is_empty():
+		return null
+	_records.erase(a)
+	_records.erase(b)
+	var record := TowerRecord.new()
+	record.id = _next_id
+	_next_id += 1
+	record.kind = legendary_id
+	record.is_free = true
+	record.legendary = true
+	record.level = TowerRecord.MAX_LEVEL
+	record.fused_from = {"a": {"kind": a.kind, "branch": a.branch}, "b": {"kind": b.kind, "branch": b.branch}}
+	_records.append(record)
+	changed.emit()
+	return record
 
 
 ## Every owned tower, placed or not, in purchase order.
@@ -153,6 +187,12 @@ func _add(kind: StringName, is_free: bool) -> TowerRecord:
 	_records.append(record)
 	changed.emit()
 	return record
+
+
+## True if [param kind] is a known tower type that is not legendary.
+func _is_normal(kind: StringName) -> bool:
+	var def: TowerDef = _stats.def_of(kind)
+	return def != null and not def.legendary
 
 
 func _count_of(kind: StringName) -> int:

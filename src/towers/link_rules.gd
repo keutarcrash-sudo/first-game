@@ -4,7 +4,9 @@
 ## ([code]"*"[/code] = any other kind). A tower profits only once from each link type:
 ## with several partners for the same link, the closest one counts (ties: the first in
 ## the [code]placed[/code] order).
-## A placed tower is [code]{ "id": int, "kind": StringName, "position": Vector2 }[/code]; a
+## A placed tower is [code]{ "id": int, "kind": StringName, "position": Vector2 }[/code], plus
+## an optional [code]"kinds": Array[StringName][/code] (towers T2d: a legendary counts as its two
+## source kinds, [method FusionRules.link_kinds]) that replaces [code]"kind"[/code]; a
 ## link is the data of [member TowerStats.links] ([code]"id"[/code], [code]"towers"[/code]
 ## of two kinds, colour and values).
 class_name LinkRules
@@ -30,7 +32,7 @@ static func compute(placed: Array[Dictionary], links: Array[Dictionary], distanc
 static func links_for(tower: Dictionary, placed: Array[Dictionary], links: Array[Dictionary], distance: float) -> Array[Dictionary]:
 	var found: Array[Dictionary] = []
 	var id: int = int(tower["id"])
-	var kind: StringName = tower["kind"]
+	var kinds: Array[StringName] = kinds_of(tower)
 	var at: Vector2 = tower["position"]
 	var reach: float = distance * distance
 	for link: Dictionary in links:
@@ -41,8 +43,7 @@ static func links_for(tower: Dictionary, placed: Array[Dictionary], links: Array
 			var other_id: int = int(other["id"])
 			if other_id == id:
 				continue
-			var other_kind: StringName = other["kind"]
-			if not matches(link, kind, other_kind):
+			if not _any_matches(link, kinds, kinds_of(other)):
 				continue
 			var gap: float = at.distance_squared_to(other["position"] as Vector2)
 			if gap <= reach and gap < best_distance:
@@ -80,6 +81,28 @@ static func pairs(by_tower: Dictionary) -> Array[Vector2i]:
 			if not result.has(pair):
 				result.append(pair)
 	return result
+
+
+## The kinds a placed tower entry counts as: its [code]"kinds"[/code] when given and not
+## empty, else its [code]"kind"[/code].
+static func kinds_of(tower: Dictionary) -> Array[StringName]:
+	var kinds: Array[StringName] = []
+	var listed: Variant = tower.get("kinds")
+	if listed is Array:
+		for kind: Variant in listed:
+			kinds.append(StringName(String(kind)))
+	if kinds.is_empty():
+		kinds.append(StringName(String(tower.get("kind", ""))))
+	return kinds
+
+
+## True if some kind of [param kinds_a] and some kind of [param kinds_b] form [param link].
+static func _any_matches(link: Dictionary, kinds_a: Array[StringName], kinds_b: Array[StringName]) -> bool:
+	for a: StringName in kinds_a:
+		for b: StringName in kinds_b:
+			if matches(link, a, b):
+				return true
+	return false
 
 
 static func _fits(wanted: StringName, kind: StringName) -> bool:

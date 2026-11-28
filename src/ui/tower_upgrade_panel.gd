@@ -3,7 +3,9 @@
 ## branch buttons at level 1, a "Niveau 3" button at level 2, and "Reprendre". At
 ## level 3 (towers T2b): « ÉVOLUER ! » when the evolution's item or card is owned,
 ## else « Évolue avec : … » or « Évolution réservée à … » greyed out; once evolved,
-## the evolution's name in gold.
+## the evolution's name in gold. Towers T2d: an evolved tower lists every fusion possible with
+## a neighbour (« FUSIONNER avec … → … », [method set_fusion_source]); a legendary's panel shows
+## only its name and "Reprendre".
 ## The upgrade buttons are greyed out while the gold is short. Display only: it
 ## emits requests and the game ([code]main.gd[/code]) applies them. Escape closes it.
 class_name TowerUpgradePanel
@@ -14,6 +16,9 @@ extends PanelContainer
 signal upgrade_requested(record: TowerRecord, branch: StringName)
 ## Emitted when the player clicks « ÉVOLUER ! » for [param record] (towers T2b).
 signal evolve_requested(record: TowerRecord)
+## Emitted when the player clicks « FUSIONNER » (towers T2d): [param record] (the tower of
+## the panel) and its neighbour [param partner] become the legendary [param legendary_id].
+signal fuse_requested(record: TowerRecord, partner: TowerRecord, legendary_id: StringName)
 ## Emitted when the player clicks "Reprendre".
 signal pick_up_requested(record: TowerRecord)
 ## Emitted when the panel closes, whatever the reason.
@@ -35,6 +40,8 @@ const TEXT_COLOR := Color(0.9, 0.95, 1.0)
 const SHORT_COLOR := Color(1.0, 0.3, 0.3)
 const DISABLED_COLOR := Color(0.5, 0.5, 0.55)
 const EVOLVED_COLOR := Color(1.0, 0.82, 0.2)
+const LEGENDARY_COLOR := Color(1.0, 0.55, 0.95)
+const FUSION_BUTTON_SIZE := Vector2(320.0, 36.0)
 const FRAME_WIDTH := 3
 const FRAME_RADIUS := 8
 
@@ -46,6 +53,7 @@ var _record: TowerRecord
 var _hero_spec: StringName = &""
 var _column: VBoxContainer
 var _refresh_queued: bool = false
+var _fusion_source: Callable  # TowerRecord -> Array[Dictionary] ([method TowerPlacer.fusion_options]).
 
 
 func _ready() -> void:
@@ -75,6 +83,14 @@ func setup(stats: TowerStats, reserve: TowerReserve, modifiers: PlayerModifiers,
 	state.gold_changed.connect(_refresh_if_open.unbind(1))
 	reserve.changed.connect(_refresh_if_open)
 	modifiers.changed.connect(_refresh_if_open)
+
+
+## Sets what lists the fusions of a placed tower (towers T2d): called with a [TowerRecord],
+## returns [code]Array[Dictionary][/code] of [code]{ "legendary": StringName, "partner": TowerRecord }[/code]
+## ([method TowerPlacer.fusion_options]). No fusion is listed before it is set.
+func set_fusion_source(source: Callable) -> void:
+	_fusion_source = source
+	_refresh_if_open()
 
 
 ## Sets the specialization id of the hero of this run, to tell an evolution reserved
@@ -160,6 +176,9 @@ func _rebuild() -> void:
 	for child: Node in _column.get_children():
 		_column.remove_child(child)
 		child.queue_free()
+	if _record.legendary:
+		_rebuild_legendary()
+		return
 	var kind_name: String = kind_label(_stats, _record.kind)
 	var title: String = "%s — niveau %d" % [kind_name, _record.level]
 	if _record.branch != &"":
@@ -169,6 +188,7 @@ func _rebuild() -> void:
 	if cost < 0:
 		_column.add_child(_make_label("Niveau maximal", TEXT_FONT_SIZE, TEXT_COLOR))
 		_add_evolution_rows()
+		_add_fusion_rows()
 	else:
 		var short: bool = _state.gold < cost
 		var next_text: String = "Choisir une branche" if _record.level == 1 else "Branche renforcée"
@@ -211,6 +231,41 @@ func _add_evolution_rows() -> void:
 		_column.add_child(_make_label("Évolution réservée à %s" % hero, TEXT_FONT_SIZE, DISABLED_COLOR))
 
 
+## The panel of a legendary (towers T2d): its name, « Tour légendaire » and "Reprendre".
+func _rebuild_legendary() -> void:
+	_column.add_child(_make_label(kind_label(_stats, _record.kind), TITLE_FONT_SIZE, LEGENDARY_COLOR))
+	_column.add_child(_make_label("Tour légendaire", TEXT_FONT_SIZE, EVOLVED_COLOR))
+	var pick_up := _make_button("Reprendre")
+	pick_up.pressed.connect(_on_pick_up_pressed)
+	_column.add_child(pick_up)
+
+
+## One « FUSIONNER avec <partner> → <legendary> » button per fusion possible (towers T2d).
+func _add_fusion_rows() -> void:
+	if not _record.evolved or not _fusion_source.is_valid():
+		return
+	var options: Array = _fusion_source.call(_record)
+	for option: Dictionary in options:
+		var partner: TowerRecord = option["partner"]
+		var legendary_id: StringName = option["legendary"]
+		var text: String = "FUSIONNER avec %s → %s" % [_tower_name(partner), kind_label(_stats, legendary_id)]
+		var button: Button = _make_button(text)
+		button.custom_minimum_size = FUSION_BUTTON_SIZE
+		button.add_theme_color_override(&"font_color", LEGENDARY_COLOR)
+		button.pressed.connect(_on_fuse_pressed.bind(partner, legendary_id))
+		_column.add_child(button)
+
+
+## Name of [param record] in a fusion button: its evolution's name once evolved, else its kind.
+func _tower_name(record: TowerRecord) -> String:
+	var def: TowerDef = _stats.def_of(record.kind)
+	if def != null and record.evolved:
+		var evolution: String = def.evolution_name(record.branch)
+		if not evolution.is_empty():
+			return evolution
+	return kind_label(_stats, record.kind)
+
+
 func _has_card(card_id: String) -> bool:
 	return _modifiers.stacks_of(card_id) > 0
 
@@ -251,6 +306,14 @@ func _on_upgrade_pressed(branch: StringName) -> void:
 func _on_evolve_pressed() -> void:
 	if _record != null:
 		evolve_requested.emit(_record)
+
+
+func _on_fuse_pressed(partner: TowerRecord, legendary_id: StringName) -> void:
+	if _record == null:
+		return
+	var record: TowerRecord = _record
+	close()
+	fuse_requested.emit(record, partner, legendary_id)
 
 
 func _on_pick_up_pressed() -> void:

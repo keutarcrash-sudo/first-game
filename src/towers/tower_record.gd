@@ -23,3 +23,9 @@ var is_free: bool = false
 ## True once the tower has evolved (towers T2b): for life, reserve included; it keeps
 ## its branch and its level 3 bonuses.
 var evolved: bool = false
+## True for a legendary tower (towers T2d), born of a fusion ([method TowerReserve.fuse]):
+## one record for life, never upgraded, evolved or fused again.
+var legendary: bool = false
+## Legendary only: the two towers fused into it, [code]"a"[/code] (the tower whose panel was
+## open) and [code]"b"[/code] (its partner), each [code]{ "kind": StringName, "branch": StringName }[/code].
+var fused_from: Dictionary = {}

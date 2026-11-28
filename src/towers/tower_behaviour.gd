@@ -93,7 +93,9 @@ class TowerContext:
 		return none
 
 
-## The behaviour of id [param behaviour], or [code]null[/code] (after an error) if unknown.
+## The behaviour of id [param behaviour] (the 6 legendary behaviours of
+## [constant TowerStats.LEGENDARY_BEHAVIOUR_KEYS] included), or [code]null[/code] (after an
+## error) if unknown.
 static func create(behaviour: StringName) -> TowerBehaviour:
 	match behaviour:
 		&"shooter":
@@ -108,6 +110,8 @@ static func create(behaviour: StringName) -> TowerBehaviour:
 			return MortarBehaviour.new()
 		&"amplifier":
 			return AmplifierBehaviour.new()
+		&"thermal_shock", &"storm", &"vortex", &"sky_artillery", &"eruption", &"network_core":
+			return TowerBehaviour.new()  # Legendaries (towers T2d): placeholders, they do nothing yet.
 	push_error("TowerBehaviour: unknown behaviour '%s'." % behaviour)
 	return null
 

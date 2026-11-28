@@ -3,7 +3,7 @@
 ## [TowerBehaviour], created from its [TowerDef] in [method setup] and ticked every
 ## physics frame; the range ring follows [method TowerBehaviour.range_now]. The image is
 ## a [DirectionalSprite] child, drawn after (so over) the halo, which turns gold once
-## the tower has evolved (towers T2b).
+## the tower has evolved (towers T2b), and pulses in rainbow colours for a legendary (towers T2d).
 class_name Tower
 extends Node2D
 
@@ -15,6 +15,13 @@ const HALO_EDGE_ALPHA := 0.7
 const HALO_EDGE_WIDTH := 3.0
 ## Halo colour of an evolved tower (towers T2b).
 const EVOLVED_HALO_COLOR := Color(1.0, 0.82, 0.2)
+## Rainbow halo of a legendary (towers T2d): edge segments, hue turns per second, pulse.
+const RAINBOW_SEGMENTS := 12
+const RAINBOW_ARC_POINTS := 5
+const RAINBOW_TURN_SPEED := 0.25
+const RAINBOW_PULSE_SPEED := 3.0
+const RAINBOW_PULSE_AMOUNT := 0.12
+const RAINBOW_SATURATION := 0.75
 
 ## Body radius in pixels (placement footprint and halo size).
 var radius: float
@@ -23,6 +30,8 @@ var attack_range: float
 var _halo_color: Color
 var _record: TowerRecord
 var _drawn_evolved: bool = false
+var _legendary: bool = false
+var _rainbow_time: float = 0.0
 var _sprite: DirectionalSprite
 var _behaviour: TowerBehaviour
 
@@ -35,6 +44,7 @@ func setup(def: TowerDef, record: TowerRecord, ctx: TowerBehaviour.TowerContext)
 	_halo_color = def.color
 	_record = record
 	_drawn_evolved = record.evolved
+	_legendary = record.legendary
 	_behaviour = TowerBehaviour.create(def.behaviour)
 	if _behaviour == null:
 		set_physics_process(false)
@@ -73,15 +83,38 @@ func _physics_process(delta: float) -> void:
 	if not is_equal_approx(current_range, attack_range):
 		attack_range = current_range
 		queue_redraw()  # The range ring follows (items, étape 5a).
+	if _legendary:
+		_rainbow_time += delta
+		queue_redraw()  # The rainbow halo turns and pulses (towers T2d).
 	_behaviour.physics_tick(delta)
 
 
 func _draw() -> void:
+	if _legendary:
+		_draw_rainbow_halo()
+	else:
+		_draw_halo()
+	draw_arc(Vector2.ZERO, attack_range, 0.0, TAU, RING_POINTS, RING_COLOR, RING_WIDTH)
+	if _behaviour != null:
+		_behaviour.draw(self)
+
+
+func _draw_halo() -> void:
 	var halo: Color = EVOLVED_HALO_COLOR if _drawn_evolved else _halo_color
 	var fill := Color(halo, HALO_FILL_ALPHA)
 	var edge := Color(halo, HALO_EDGE_ALPHA)
 	draw_circle(Vector2.ZERO, radius, fill)
 	draw_arc(Vector2.ZERO, radius, 0.0, TAU, RING_POINTS, edge, HALO_EDGE_WIDTH, true)
-	draw_arc(Vector2.ZERO, attack_range, 0.0, TAU, RING_POINTS, RING_COLOR, RING_WIDTH)
-	if _behaviour != null:
-		_behaviour.draw(self)
+
+
+## The halo of a legendary: a pulsing disc whose colour turns, edged by rainbow segments.
+func _draw_rainbow_halo() -> void:
+	var base_hue: float = fposmod(_rainbow_time * RAINBOW_TURN_SPEED, 1.0)
+	var pulse: float = 1.0 + RAINBOW_PULSE_AMOUNT * sin(_rainbow_time * RAINBOW_PULSE_SPEED)
+	var halo_radius: float = radius * pulse
+	draw_circle(Vector2.ZERO, halo_radius, Color.from_hsv(base_hue, RAINBOW_SATURATION, 1.0, HALO_FILL_ALPHA))
+	var step: float = TAU / RAINBOW_SEGMENTS
+	for i: int in RAINBOW_SEGMENTS:
+		var hue: float = fposmod(base_hue + float(i) / RAINBOW_SEGMENTS, 1.0)
+		var color := Color.from_hsv(hue, RAINBOW_SATURATION, 1.0, HALO_EDGE_ALPHA)
+		draw_arc(Vector2.ZERO, halo_radius, i * step, (i + 1) * step, RAINBOW_ARC_POINTS, color, HALO_EDGE_WIDTH, true)

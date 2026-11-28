@@ -261,7 +261,7 @@ func _ready() -> void:
 	_reserve = TowerReserve.new(towers)  # Empty at the start of a run.
 	_placer.setup(towers, _state, _field_rect, _crystal, _towers, _enemies, _bullets, rules, modifiers, designator, _reserve)
 	var tower_sheets: Dictionary = {}  # Tower id -> SpriteSheet; a tower whose sheet fails is shown without an image.
-	for def: TowerDef in towers.defs():
+	for def: TowerDef in towers.defs() + towers.legendary_defs():  # Legendaries reuse a sheet (towers T2d).
 		var tower_sheet: SpriteSheet = _sheet_for(def.sheet_path)
 		if tower_sheet != null:
 			tower_sheets[def.id] = tower_sheet
@@ -288,15 +288,18 @@ func _ready() -> void:
 	upgrade_panel.upgrade_requested.connect(_on_tower_upgrade_requested)
 	upgrade_panel.pick_up_requested.connect(_placer.pick_up)
 	upgrade_panel.evolve_requested.connect(_on_tower_evolve_requested)
+	upgrade_panel.set_fusion_source(_placer.fusion_options)  # Fusions (towers T2d).
+	upgrade_panel.fuse_requested.connect(_on_tower_fuse_requested)
 	_caster = AbilityCaster.new()
 	add_child(_caster)
 	_caster.set_impact(_impact)
 	_caster.setup(_state, _hero, _enemies, _bullets, _field_rect, modifiers, rules)
 	_hud.bind_abilities(_caster, bar_style)
-	if OS.is_debug_build():  # Mode test (F1-F4), never in the published export.
+	if OS.is_debug_build():  # Mode test (F1-F5), never in the published export.
 		_cheats = DebugCheats.new()
 		add_child(_cheats)
 		_cheats.setup(_state, modifiers, towers, _catalog, _item_catalog, _crystal, _hud)
+		_cheats.set_tower_build(_reserve, _placer)  # F5 (towers T2d).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup(_skill_tree)
@@ -670,6 +673,14 @@ func _on_tower_evolve_requested(record: TowerRecord) -> void:
 	if _hud.upgrade_panel().evolution_status(record) != EvolutionRules.READY:
 		return
 	_reserve.evolve(record)
+
+
+## Fuses [param record] and [param partner] into the legendary [param legendary_id] (towers
+## T2d): free, only in BUILD, checked again by [method TowerPlacer.fuse].
+func _on_tower_fuse_requested(record: TowerRecord, partner: TowerRecord, legendary_id: StringName) -> void:
+	if _state.phase != GameState.Phase.BUILD:
+		return
+	_placer.fuse(record, partner, legendary_id)
 
 
 ## Checks that every evolution of [param towers] names an existing item or card and

@@ -4,7 +4,9 @@
 ## [code]links[/code] (links between neighbouring towers, towers T2c), the
 ## [code]towers[/code] section (tower id -> [TowerDef]: label, behaviour, base_cost,
 ## range, radius, sheet, height_px, optional colours, the behaviour values and the
-## branches) and [code]starting_unlocked[/code] (tower ids buildable from the start).
+## branches), the [code]legendaries[/code] section (towers T2d: legendary id -> [TowerDef]
+## with [member TowerDef.legendary], never bought; see [method legendary_defs]) and
+## [code]starting_unlocked[/code] (tower ids buildable from the start).
 ## Every required value must be a positive number; any error returns [code]null[/code]
 ## and names the file and the key.
 ## Units: cost in gold, range / radius / distances in pixels, speed in pixels per
@@ -29,6 +31,21 @@ const BEHAVIOUR_KEYS := {
 	"mortar": ["min_range", "interval", "flight", "damage", "blast_radius", "slowed_mult"],
 	"amplifier": ["damage_bonus"],
 }
+## Known behaviours of the legendary towers (towers T2d): behaviour -> the values they must carry.
+const LEGENDARY_BEHAVIOUR_KEYS := {
+	"thermal_shock": ["radius_aura", "tick", "burn_dps", "burn_duration", "freeze", "blast_damage", "blast_radius"],
+	"storm": ["range", "interval", "damage", "jumps", "jump_range", "freeze", "shard_damage", "shard_hops"],
+	"vortex": ["radius_aura", "pull_speed", "pull_stop", "dps"],
+	"sky_artillery": ["interval", "shells", "damage", "blast_radius", "flight"],
+	"eruption": ["interval", "range", "geysers", "damage", "burn_dps", "burn_duration", "stun", "geyser_radius"],
+	"network_core": ["damage_bonus"],
+}
+## Keys every legendary carries, whatever its behaviour.
+const LEGENDARY_NUMBER_KEYS := ["radius", "height_px"]
+## Legendary keys that are not values of the behaviour.
+const LEGENDARY_META_KEYS := ["label", "behaviour", "sheet", "height_px", "radius", "range", "color", "icon_color", "link_kinds", "fusion"]
+## Kind or branch wildcard of a legendary's [code]fusion[/code] and [code]link_kinds[/code].
+const FUSION_ANY := &"*"
 ## Branches and keys a behaviour's code reads: behaviour -> branch id -> keys
 ## ([code]label[/code] is a string, the others positive numbers).
 const BRANCH_KEYS := {
@@ -133,15 +150,27 @@ var link_distance: float
 var links: Array[Dictionary] = []
 
 var _defs: Array[TowerDef] = []
-var _by_id: Dictionary = {}  # StringName -> TowerDef.
+var _legendary_defs: Array[TowerDef] = []
+var _by_id: Dictionary = {}  # StringName -> TowerDef (normal and legendary).
 
 
-## Every tower type, in file order.
+## Every normal tower type, in file order (never the legendaries).
 func defs() -> Array[TowerDef]:
 	return _defs.duplicate()
 
 
-## The tower type [param id], or [code]null[/code] if unknown.
+## Every legendary tower type (towers T2d), in file order.
+func legendary_defs() -> Array[TowerDef]:
+	return _legendary_defs.duplicate()
+
+
+## True if [param id] is a legendary tower type (towers T2d).
+func is_legendary(id: StringName) -> bool:
+	var def: TowerDef = def_of(id)
+	return def != null and def.legendary
+
+
+## The tower type [param id], normal or legendary, or [code]null[/code] if unknown.
 func def_of(id: StringName) -> TowerDef:
 	return _by_id.get(id) as TowerDef
 
@@ -241,6 +270,12 @@ static func from_data(data: Variant, path: String) -> TowerStats:
 			push_error("TowerStats: key 'starting_unlocked' in '%s' names an unknown tower (%s)." % [path, tower_id])
 			return null
 		stats.starting_unlocked.append(StringName(tower_id as String))
+	var legendaries_read: Array[TowerDef] = _read_legendaries(data, stats._by_id, path)
+	if legendaries_read.is_empty():
+		return null
+	for def: TowerDef in legendaries_read:
+		stats._legendary_defs.append(def)
+		stats._by_id[def.id] = def
 	var links_read: Array[Dictionary] = _read_links(data, stats._by_id, path)
 	if links_read.is_empty():
 		return null
@@ -447,6 +482,134 @@ static func _read_evolution(raw: Variant, where: String, required: Array, path: 
 			push_error("TowerStats: key '%s.%s' is missing in '%s'." % [where, key, path])
 			return {}
 	return evolution
+
+
+## Returns the validated [code]legendaries[/code] section (towers T2d) as [TowerDef]s in
+## file order, or an empty array after printing an error. [param towers] maps the normal
+## tower ids (StringName) to their [TowerDef]; a legendary id must not reuse one. Every
+## behaviour of [constant LEGENDARY_BEHAVIOUR_KEYS] needs one legendary.
+static func _read_legendaries(data: Dictionary, towers: Dictionary, path: String) -> Array[TowerDef]:
+	var result: Array[TowerDef] = []
+	if not data.get("legendaries") is Dictionary or (data["legendaries"] as Dictionary).is_empty():
+		push_error("TowerStats: section 'legendaries' is missing or empty in '%s'." % path)
+		return result
+	var section: Dictionary = data["legendaries"]
+	var behaviours: Dictionary = {}  # Behaviour (String) -> true.
+	for legendary_id: String in section:
+		if towers.has(StringName(legendary_id)):
+			push_error("TowerStats: key 'legendaries.%s' in '%s' reuses the id of a tower." % [legendary_id, path])
+			result.clear()
+			return result
+		var def: TowerDef = _read_legendary(legendary_id, section[legendary_id], towers, path)
+		if def == null:
+			result.clear()
+			return result
+		behaviours[String(def.behaviour)] = true
+		result.append(def)
+	for behaviour: String in LEGENDARY_BEHAVIOUR_KEYS:
+		if not behaviours.has(behaviour):
+			push_error("TowerStats: section 'legendaries' in '%s' has no legendary of behaviour '%s'." % [path, behaviour])
+			result.clear()
+			return result
+	return result
+
+
+## Validates legendary [param legendary_id]; returns [code]null[/code] after printing an
+## error. [param towers] maps the normal tower ids to their [TowerDef].
+static func _read_legendary(legendary_id: String, raw: Variant, towers: Dictionary, path: String) -> TowerDef:
+	var where: String = "legendaries.%s" % legendary_id
+	if not raw is Dictionary:
+		push_error("TowerStats: key '%s' in '%s' must be an object." % [where, path])
+		return null
+	var legendary: Dictionary = raw
+	for key: String in ["label", "behaviour", "sheet"]:
+		if not legendary.get(key) is String or (legendary[key] as String).is_empty():
+			push_error("TowerStats: key '%s.%s' in '%s' must be a non-empty string." % [where, key, path])
+			return null
+	var behaviour: String = legendary["behaviour"]
+	if not LEGENDARY_BEHAVIOUR_KEYS.has(behaviour):
+		push_error("TowerStats: key '%s.behaviour' in '%s' names an unknown legendary behaviour '%s'." % [where, path, behaviour])
+		return null
+	var def := TowerDef.new()
+	def.id = StringName(legendary_id)
+	def.label = legendary["label"]
+	def.behaviour = StringName(behaviour)
+	def.sheet_path = legendary["sheet"]
+	def.legendary = true
+	for key: String in legendary:
+		if LEGENDARY_META_KEYS.has(key) and key != "range":
+			continue
+		var value: Variant = legendary[key]
+		if not (value is float or value is int) or value <= 0:
+			push_error("TowerStats: key '%s.%s' in '%s' must be a positive number (got %s)." % [where, key, path, value])
+			return null
+		if key != "range":
+			def.values[key] = value
+	for key: String in LEGENDARY_NUMBER_KEYS + (LEGENDARY_BEHAVIOUR_KEYS[behaviour] as Array):
+		var value: Variant = legendary.get(key)
+		if value == null:
+			push_error("TowerStats: key '%s.%s' is missing in '%s'." % [where, key, path])
+			return null
+		if not (value is float or value is int) or value <= 0:
+			push_error("TowerStats: key '%s.%s' in '%s' must be a positive number (got %s)." % [where, key, path, value])
+			return null
+	def.radius = legendary["radius"]
+	def.height_px = legendary["height_px"]
+	def.range = float(legendary.get("range", 0.0))
+	for key: String in ["color", "icon_color"]:
+		if legendary.has(key) and not _is_color(legendary[key]):
+			push_error("TowerStats: key '%s.%s' in '%s' must be an array of 3 numbers in [0, 1]." % [where, key, path])
+			return null
+	if legendary.has("color"):
+		def.color = _to_color(legendary["color"])
+	def.icon_color = _to_color(legendary["icon_color"]) if legendary.has("icon_color") else def.color
+	var kinds: Variant = legendary.get("link_kinds")
+	if not kinds is Array or (kinds as Array).size() != 2:
+		push_error("TowerStats: key '%s.link_kinds' in '%s' must be an array of 2 tower ids." % [where, path])
+		return null
+	for kind: Variant in kinds:
+		if not kind is String or (kind != String(FUSION_ANY) and not towers.has(StringName(kind as String))):
+			push_error("TowerStats: key '%s.link_kinds' in '%s' names an unknown tower (%s); use a tower id or \"*\"." % [where, path, kind])
+			return null
+		def.link_kinds.append(StringName(kind as String))
+	if not legendary.get("fusion") is Dictionary:
+		push_error("TowerStats: key '%s.fusion' is missing in '%s' (or is not an object)." % [where, path])
+		return null
+	for side: String in ["a", "b"]:
+		var part: Dictionary = _read_fusion_side((legendary["fusion"] as Dictionary).get(side), "%s.fusion.%s" % [where, side], towers, path)
+		if part.is_empty():
+			return null
+		def.fusion[side] = part
+	if (def.fusion["a"] as Dictionary)["kind"] == FUSION_ANY:
+		push_error("TowerStats: key '%s.fusion.a.kind' in '%s' must be a tower id (only 'b' may be \"*\")." % [where, path])
+		return null
+	return def
+
+
+## Returns one validated side of a legendary's [code]fusion[/code] as
+## [code]{ "kind": StringName, "branch": StringName }[/code], or an empty dictionary after
+## printing an error: [code]kind[/code] a tower id or [code]"*"[/code], [code]branch[/code]
+## [code]"*"[/code] or a branch of that tower that has an evolution ([code]"*"[/code] when the kind is).
+static func _read_fusion_side(raw: Variant, where: String, towers: Dictionary, path: String) -> Dictionary:
+	if not raw is Dictionary:
+		push_error("TowerStats: key '%s' is missing in '%s' (or is not an object)." % [where, path])
+		return {}
+	var kind: Variant = (raw as Dictionary).get("kind")
+	var branch: Variant = (raw as Dictionary).get("branch")
+	if not kind is String or (kind != String(FUSION_ANY) and not towers.has(StringName(kind as String))):
+		push_error("TowerStats: key '%s.kind' in '%s' must be a tower id or \"*\" (got %s)." % [where, path, kind])
+		return {}
+	if not branch is String:
+		push_error("TowerStats: key '%s.branch' in '%s' must be a branch id or \"*\" (got %s)." % [where, path, branch])
+		return {}
+	var kind_id := StringName(kind as String)
+	var branch_id := StringName(branch as String)
+	if branch_id != FUSION_ANY:
+		var def: TowerDef = towers.get(kind_id) as TowerDef
+		if def == null or not def.has_evolution(branch_id):
+			push_error("TowerStats: key '%s.branch' in '%s' must be an evolving branch of '%s' or \"*\" (got '%s')." % [where, path, kind, branch])
+			return {}
+	return {"kind": kind_id, "branch": branch_id}
 
 
 ## Returns the validated [code]links.list[/code] of [param data] (see [member links]), or an

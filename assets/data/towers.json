@@ -218,5 +218,43 @@
 			}
 		}
 	},
+	"legendaries": {
+		"choc_thermique": {
+			"label": "Choc thermique", "behaviour": "thermal_shock", "sheet": "res://assets/sprites/frost_tower", "height_px": 132.0, "radius": 18.0,
+			"color": [1.0, 0.55, 0.85], "link_kinds": ["cannon", "frost"],
+			"fusion": { "a": { "kind": "cannon", "branch": "incendiaire" }, "b": { "kind": "frost", "branch": "blizzard" } },
+			"radius_aura": 180.0, "tick": 1.0, "burn_dps": 8.0, "burn_duration": 3.0, "freeze": 0.5, "blast_damage": 40.0, "blast_radius": 70.0
+		},
+		"tempete_electrique": {
+			"label": "Tempête électrique", "behaviour": "storm", "sheet": "res://assets/sprites/tesla", "height_px": 132.0, "radius": 18.0,
+			"color": [0.5, 0.85, 1.0], "link_kinds": ["tesla", "frost"],
+			"fusion": { "a": { "kind": "tesla", "branch": "surtension" }, "b": { "kind": "frost", "branch": "eclats" } },
+			"range": 260.0, "interval": 1.0, "damage": 20.0, "jumps": 6, "jump_range": 120.0, "freeze": 0.4, "shard_damage": 12.0, "shard_hops": 3
+		},
+		"vortex_de_feu": {
+			"label": "Vortex de feu", "behaviour": "vortex", "sheet": "res://assets/sprites/flamethrower", "height_px": 132.0, "radius": 18.0,
+			"color": [1.0, 0.5, 0.3], "link_kinds": ["flamethrower", "tesla"],
+			"fusion": { "a": { "kind": "flamethrower", "branch": "napalm" }, "b": { "kind": "tesla", "branch": "arc" } },
+			"radius_aura": 200.0, "pull_speed": 60.0, "pull_stop": 40.0, "dps": 12.0
+		},
+		"artillerie_celeste": {
+			"label": "Artillerie céleste", "behaviour": "sky_artillery", "sheet": "res://assets/sprites/mortar", "height_px": 132.0, "radius": 18.0,
+			"color": [0.4, 0.95, 1.0], "link_kinds": ["mortar", "cannon"],
+			"fusion": { "a": { "kind": "mortar", "branch": "grappe" }, "b": { "kind": "cannon", "branch": "perforant" } },
+			"interval": 2.5, "shells": 6, "damage": 40.0, "blast_radius": 90.0, "flight": 1.0
+		},
+		"eruption": {
+			"label": "Éruption", "behaviour": "eruption", "sheet": "res://assets/sprites/mortar", "height_px": 132.0, "radius": 18.0,
+			"color": [1.0, 0.35, 0.15], "link_kinds": ["flamethrower", "mortar"],
+			"fusion": { "a": { "kind": "flamethrower", "branch": "souffle" }, "b": { "kind": "mortar", "branch": "sismique" } },
+			"interval": 3.0, "range": 300.0, "geysers": 5, "damage": 30.0, "burn_dps": 6.0, "burn_duration": 3.0, "stun": 0.4, "geyser_radius": 50.0
+		},
+		"coeur_du_reseau": {
+			"label": "Cœur du réseau", "behaviour": "network_core", "sheet": "res://assets/sprites/amplifier", "height_px": 132.0, "radius": 18.0,
+			"color": [0.9, 0.6, 1.0], "link_kinds": ["amplifier", "*"],
+			"fusion": { "a": { "kind": "amplifier", "branch": "*" }, "b": { "kind": "*", "branch": "*" } },
+			"damage_bonus": 0.25
+		}
+	},
 	"starting_unlocked": ["cannon", "frost"]
 }

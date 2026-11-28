@@ -32,6 +32,15 @@ var branches: Dictionary = {}
 ## Evolutions (towers T2b), branch id (StringName) -> Dictionary: [code]name[/code], one of
 ## [code]requires_item[/code] / [code]requires_card[/code] (Strings) and the evolved values.
 var evolutions: Dictionary = {}
+## True for a legendary tower (towers T2d, section [code]legendaries[/code]): never bought,
+## upgraded, evolved or fused; no branches, base cost 0.
+var legendary: bool = false
+## Legendary only: the two kinds it counts as for the links, [code]&"*"[/code] standing for
+## the kind of the tower fused with it ([member TowerRecord.fused_from]).
+var link_kinds: Array[StringName] = []
+## Legendary only: its fusion pair, [code]"a"[/code] and [code]"b"[/code] each
+## [code]{ "kind": StringName, "branch": StringName }[/code] ([code]&"*"[/code] = any; see [FusionRules]).
+var fusion: Dictionary = {}
 ## Filled by [method TowerStats.resolve_evolutions]: branch id -> display name of the
 ## required item or card, its specialization id, and that specialization's display name.
 var _requirement_names: Dictionary = {}

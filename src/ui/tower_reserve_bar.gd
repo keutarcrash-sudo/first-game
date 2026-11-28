@@ -4,7 +4,8 @@
 ## field ([signal record_chosen], wired to [method TowerPlacer.select_record]).
 ## Display only: it never changes the reserve. When the towers do not fit its width,
 ## the last icon becomes a "+N" counter, so the bar never runs off-screen. An evolved
-## tower (towers T2b) carries a golden star, and its evolution's name shows on hover.
+## tower (towers T2b) carries a golden star, and its evolution's name shows on hover; a
+## legendary (towers T2d) carries a multicoloured star.
 class_name TowerReserveBar
 extends HBoxContainer
 
@@ -28,6 +29,8 @@ const STAR_RADIUS := 6.0
 const STAR_INNER_RATIO := 0.45
 ## Gap in pixels between the star and the icon's top right corner.
 const STAR_MARGIN := 3.0
+## Saturation of the multicoloured star of a legendary (towers T2d).
+const RAINBOW_SATURATION := 0.8
 
 var _reserve: TowerReserve
 var _placer: TowerPlacer
@@ -57,6 +60,8 @@ func setup(reserve: TowerReserve, placer: TowerPlacer, stats: TowerStats) -> voi
 ## Short text of an icon: type letter (of [param kind_label]), level, and the first letter of the branch.
 static func icon_text(record: TowerRecord, kind_label: String, branch_label: String) -> String:
 	var kind_text: String = kind_label
+	if record.legendary:
+		return "%s L" % kind_text.left(1)  # L: légendaire (towers T2d).
 	var text: String = "%s %d" % [kind_text.left(1), record.level]
 	if branch_label != "":
 		text += " %s" % branch_label.left(1)
@@ -118,13 +123,17 @@ func _make_icon(record: TowerRecord, selected: bool) -> Button:
 	button.add_theme_stylebox_override(&"hover", _frame(frame_color, BG_HOVER_COLOR, width))
 	button.add_theme_stylebox_override(&"pressed", _frame(SELECTED_COLOR, BG_HOVER_COLOR, SELECTED_FRAME_WIDTH))
 	button.pressed.connect(_on_icon_pressed.bind(record))
-	if record.evolved:
+	if record.legendary:
+		button.add_child(_make_star(true))
+	elif record.evolved:
 		button.add_child(_make_star())
 	return button
 
 
 ## Hover text of an icon: the level, then the branch and the evolution's name when known.
 static func icon_tooltip(record: TowerRecord, branch_label: String, evolution_name: String) -> String:
+	if record.legendary:
+		return "Tour légendaire"
 	var text: String = "Niveau %d" % record.level
 	if branch_label != "":
 		text += " · %s" % branch_label
@@ -133,8 +142,9 @@ static func icon_tooltip(record: TowerRecord, branch_label: String, evolution_na
 	return text
 
 
-## A small golden star drawn in the top right corner of an icon (no font glyph needed).
-func _make_star() -> Control:
+## A small golden star drawn in the top right corner of an icon (no font glyph needed);
+## multicoloured, one hue per point, when [param rainbow] (a legendary, towers T2d).
+func _make_star(rainbow: bool = false) -> Control:
 	var star := Control.new()
 	star.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	star.size = Vector2(STAR_RADIUS, STAR_RADIUS) * 2.0
@@ -144,7 +154,13 @@ func _make_star() -> Control:
 		var reach: float = STAR_RADIUS if i % 2 == 0 else STAR_RADIUS * STAR_INNER_RATIO
 		var angle: float = -PI / 2.0 + i * PI / 5.0
 		points.append(Vector2(STAR_RADIUS, STAR_RADIUS) + Vector2.from_angle(angle) * reach)
-	star.draw.connect(func() -> void: star.draw_colored_polygon(points, STAR_COLOR))
+	if rainbow:
+		var colors := PackedColorArray()
+		for i: int in points.size():
+			colors.append(Color.from_hsv(float(i) / points.size(), RAINBOW_SATURATION, 1.0))
+		star.draw.connect(func() -> void: star.draw_polygon(points, colors))
+	else:
+		star.draw.connect(func() -> void: star.draw_colored_polygon(points, STAR_COLOR))
 	return star
 
 
