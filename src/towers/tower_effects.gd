@@ -17,12 +17,20 @@
 ## ([code]burn_dps[/code] for [code]burn_duration[/code] s, burner id -1) on the enemies within
 ## [code]blast_radius[/code]; one burst per death, however many Fournaise cover it, one effect
 ## of the [ChainLimiter]. It adds to the card Brasier éternel ([CardEffects]), which is separate.
+## Towers T2d, Choc thermique (legendary, behaviour [code]thermal_shock[/code]): an enemy that
+## dies both burning and frozen (from any source) within the aura of such a placed tower
+## explodes: [code]blast_damage[/code] on the enemies within [code]blast_radius[/code]; one blast
+## per death, however many Choc thermique cover it, one effect of the [ChainLimiter], so the
+## blasts can chain (a blast kill burning and frozen in an aura explodes in turn) within the cap.
 class_name TowerEffects
 extends Node
 
 const INCENDIAIRE := &"incendiaire"
 const ECLATS := &"eclats"
 const SOUFFLE := &"souffle"
+const THERMAL_SHOCK := &"thermal_shock"
+const THERMAL_WORD := "KRAK !"
+const THERMAL_COLOR := Color(1.0, 0.55, 0.9)
 const FURNACE_WORD := "FOUF !"
 const FURNACE_COLOR := Color(1.0, 0.4, 0.1)
 const VISUAL_RADIUS_RATIO := 0.5  # The burst is drawn at half the effect radius: a small one.
@@ -133,6 +141,10 @@ func _on_enemy_died(at: Vector2, was_burning: bool, was_frozen: bool, enemy: Ene
 		var furnace: TowerRecord = _furnace_covering(at)
 		if furnace != null:
 			_furnace_blast.call_deferred(at, furnace.id, furnace.kind)
+	if was_burning and was_frozen:
+		var shock: TowerRecord = _thermal_shock_covering(at)
+		if shock != null:
+			_thermal_blast.call_deferred(at, shock.id, shock.kind)
 	if was_frozen:
 		var frost: TowerRecord = _record_with(enemy.last_freezer_id(), ECLATS, 2)
 		if frost != null:
@@ -201,6 +213,45 @@ func _furnace_blast(at: Vector2, furnace_id: int, kind: StringName) -> void:
 		enemy.take_damage(damage, false, &"area", false, true)
 		if not enemy.is_queued_for_deletion():
 			enemy.apply_burn(duration, dps, -1, 1.0, true)
+
+
+## The record of a placed Choc thermique (towers T2d) whose aura covers [param at] (the first
+## one found), or null.
+func _thermal_shock_covering(at: Vector2) -> TowerRecord:
+	if not _tower_of.is_valid() or not _records.is_valid():
+		return null
+	var records: Dictionary = _records.call()
+	for id: int in records:
+		var record := records[id] as TowerRecord
+		if record == null or not record.legendary:
+			continue
+		var def: TowerDef = _stats.def_of(record.kind)
+		if def == null or def.behaviour != THERMAL_SHOCK:
+			continue
+		var tower := _tower_of.call(id) as Tower
+		if tower != null and tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
+			return record
+	return null
+
+
+## Choc thermique (towers T2d): the blast of an enemy that died burning and frozen at [param at],
+## if the cap allows one more effect this frame. Damage x the cards, the amplifier
+## [code]damage[/code] bonus at that tower and its Fondations factor.
+func _thermal_blast(at: Vector2, shock_id: int, kind: StringName) -> void:
+	if not _limiter.try_consume(Engine.get_process_frames()):
+		return
+	var def: TowerDef = _stats.def_of(kind)
+	if def == null:
+		return
+	var radius: float = float(def.values["blast_radius"])
+	var damage: float = float(def.values["blast_damage"]) * _modifiers.damage_multiplier() * _damage_factor(shock_id)
+	if _amp_of.is_valid():
+		damage *= 1.0 + float((_amp_of.call(shock_id) as Dictionary)["damage"])
+	_show(at, THERMAL_WORD, THERMAL_COLOR, radius)
+	for enemy: Enemy in _living_enemies_near(at, radius):
+		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+			continue  # Killed earlier in this same loop.
+		enemy.take_damage(damage, false, &"area", false, true)
 
 
 func _shatter(at: Vector2, frost_id: int, kind: StringName, freezes: bool, avalanche: bool) -> void:

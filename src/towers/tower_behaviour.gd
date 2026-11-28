@@ -110,7 +110,13 @@ static func create(behaviour: StringName) -> TowerBehaviour:
 			return MortarBehaviour.new()
 		&"amplifier":
 			return AmplifierBehaviour.new()
-		&"thermal_shock", &"storm", &"vortex", &"sky_artillery", &"eruption", &"network_core":
+		&"thermal_shock":
+			return ThermalShockBehaviour.new()
+		&"storm":
+			return StormBehaviour.new()
+		&"vortex":
+			return VortexBehaviour.new()
+		&"sky_artillery", &"eruption", &"network_core":
 			return TowerBehaviour.new()  # Legendaries (towers T2d): placeholders, they do nothing yet.
 	push_error("TowerBehaviour: unknown behaviour '%s'." % behaviour)
 	return null

@@ -3,7 +3,7 @@
 ## [TowerBehaviour], created from its [TowerDef] in [method setup] and ticked every
 ## physics frame; the range ring follows [method TowerBehaviour.range_now]. The image is
 ## a [DirectionalSprite] child, drawn after (so over) the halo, which turns gold once
-## the tower has evolved (towers T2b), and pulses in rainbow colours for a legendary (towers T2d).
+## the tower has evolved (towers T2b), and pulses in rainbow colours, under a sparkle crown, for a legendary (towers T2d).
 class_name Tower
 extends Node2D
 
@@ -22,6 +22,14 @@ const RAINBOW_TURN_SPEED := 0.25
 const RAINBOW_PULSE_SPEED := 3.0
 const RAINBOW_PULSE_AMOUNT := 0.12
 const RAINBOW_SATURATION := 0.75
+## Sparkle crown of a legendary (spec §2.3): sparkles turning around the halo, their distance
+## (x the body radius), size in pixels, turns per second and twinkle speed.
+const SPARKLE_COUNT := 6
+const SPARKLE_DISTANCE := 1.45
+const SPARKLE_SIZE := 4.0
+const SPARKLE_TURN_SPEED := 0.15
+const SPARKLE_TWINKLE_SPEED := 5.0
+const SPARKLE_WIDTH := 1.5
 
 ## Body radius in pixels (placement footprint and halo size).
 var radius: float
@@ -118,3 +126,18 @@ func _draw_rainbow_halo() -> void:
 		var hue: float = fposmod(base_hue + float(i) / RAINBOW_SEGMENTS, 1.0)
 		var color := Color.from_hsv(hue, RAINBOW_SATURATION, 1.0, HALO_EDGE_ALPHA)
 		draw_arc(Vector2.ZERO, halo_radius, i * step, (i + 1) * step, RAINBOW_ARC_POINTS, color, HALO_EDGE_WIDTH, true)
+	_draw_sparkle_crown(base_hue)
+
+
+## The sparkle crown of a legendary: small four-point stars turning and twinkling around the halo.
+func _draw_sparkle_crown(base_hue: float) -> void:
+	var turn: float = _rainbow_time * SPARKLE_TURN_SPEED * TAU
+	for i: int in SPARKLE_COUNT:
+		var angle: float = turn + TAU * float(i) / SPARKLE_COUNT
+		var at: Vector2 = Vector2.from_angle(angle) * radius * SPARKLE_DISTANCE
+		var twinkle: float = 0.5 + 0.5 * sin(_rainbow_time * SPARKLE_TWINKLE_SPEED + float(i) * 1.7)
+		var size: float = SPARKLE_SIZE * (0.5 + 0.5 * twinkle)
+		var hue: float = fposmod(base_hue + float(i) / SPARKLE_COUNT, 1.0)
+		var color := Color.from_hsv(hue, 0.4, 1.0, 0.5 + 0.5 * twinkle)
+		draw_line(at + Vector2(-size, 0.0), at + Vector2(size, 0.0), color, SPARKLE_WIDTH, true)
+		draw_line(at + Vector2(0.0, -size), at + Vector2(0.0, size), color, SPARKLE_WIDTH, true)
