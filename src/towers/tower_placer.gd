@@ -22,6 +22,8 @@
 ## [method boost_near] boosts the placed towers near the hero for [member TowerStats.ult_boost_duration]
 ## seconds (an outline in the hero's colour); their direct hits read it through
 ## [member TowerBehaviour.TowerContext.ult_effect_of]; all boosts end when the phase leaves COMBAT.
+## Towers T3: each placed tower gets the hero of [method set_hero] to revive it once wrecked; a
+## wreck has no links, gives no amplifier bonus and gets no ultimate boost (a running one ends).
 class_name TowerPlacer
 extends Node2D
 
@@ -71,6 +73,7 @@ var _path_factors: Dictionary = {}  # Record id -> damage factor fixed at its pl
 var _boosts: Dictionary = {}  # Record id -> seconds of ultimate boost left (towers T2d).
 var _boost_spec: StringName = &""  # Specialization id of the hero whose ultimate boosted them.
 var _boost_rng: RandomNumberGenerator  # Rolls the boosted towers' crits; null = the global randf().
+var _hero: Hero  # Revives the wrecks (towers T3); handed to each tower at its placement.
 
 
 ## Gives the placer its tuning values, the game state (gold and phase), the arena,
@@ -115,6 +118,12 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 	set_physics_process(false)  # Only while a tower is boosted.
 
 
+## Gives the placer the [param hero] who revives the wrecked towers (towers T3): handed to each
+## tower placed from now on ([method Tower.set_revive]). Call once, before the first placement.
+func set_hero(hero: Hero) -> void:
+	_hero = hero
+
+
 ## Gives the generator the boosted towers roll their critical hits with (towers T2d).
 func set_boost_rng(rng: RandomNumberGenerator) -> void:
 	_boost_rng = rng
@@ -123,7 +132,7 @@ func set_boost_rng(rng: RandomNumberGenerator) -> void:
 ## The ultimate of the hero of specialization [param spec_id] was cast at [param hero_position]
 ## (towers T2d): the towers placed then within [member TowerStats.ult_boost_radius] of it are
 ## boosted for [member TowerStats.ult_boost_duration] seconds (a new cast restarts the time).
-## Nothing outside COMBAT or for a hero without a boost.
+## Nothing outside COMBAT or for a hero without a boost. Wrecks are never boosted (towers T3).
 func boost_near(hero_position: Vector2, spec_id: StringName) -> void:
 	if _state == null or _state.phase != GameState.Phase.COMBAT:
 		return
@@ -131,7 +140,9 @@ func boost_near(hero_position: Vector2, spec_id: StringName) -> void:
 		return
 	var positions: Dictionary = {}
 	for id: int in _tower_nodes:
-		positions[id] = (_tower_nodes[id] as Tower).global_position
+		var tower: Tower = _tower_nodes[id]
+		if not tower.is_wrecked():
+			positions[id] = tower.global_position
 	var reached: Array[int] = UltBoostRules.boosted(positions, hero_position, _stats.ult_boost_radius)
 	if reached.is_empty():
 		return
@@ -572,6 +583,9 @@ func _place(record: TowerRecord, spot: Vector2) -> void:
 	else:
 		_report_missing_sheet(record.kind)
 	tower.position = spot
+	tower.set_revive(_hero, _stats.revive_radius, _stats.revive_time, _stats.revive_fraction)  # Towers T3.
+	tower.wrecked.connect(_on_tower_wrecked.bind(record.id))
+	tower.revived.connect(_on_tower_revived.bind(record.id))
 	_towers.add_child(tower)
 	_tower_nodes[record.id] = tower
 	if tower.behaviour() is AmplifierBehaviour:
@@ -608,7 +622,7 @@ func links_of(record: TowerRecord) -> Array[Dictionary]:
 	return found
 
 
-## The placed towers as [LinkRules] entries.
+## The placed towers as [LinkRules] entries; wrecks are left out: they have no links (towers T3).
 func _link_entries() -> Array[Dictionary]:
 	var placed: Array[Dictionary] = []
 	for id: int in _tower_nodes:
@@ -616,6 +630,8 @@ func _link_entries() -> Array[Dictionary]:
 		if record == null:
 			continue
 		var tower: Tower = _tower_nodes[id]
+		if tower.is_wrecked():
+			continue
 		placed.append({"id": id, "kind": record.kind, "kinds": FusionRules.link_kinds(record, _stats.def_of(record.kind)), "position": tower.position})
 	return placed
 
@@ -665,7 +681,8 @@ func amp_of_tower(id: int) -> Dictionary:
 ## also [code]"shared"[/code], the light states of the other towers boosted by the Nexus
 ## amplifiers covering it ([method NexusRules.shared_states]; the tower of [param self_id]
 ## gives none of its own). Towers T2d: a Cœur du réseau ([NetworkCoreBehaviour]) is one of
-## these amplifiers and covers the whole field ([method _covers]).
+## these amplifiers and covers the whole field ([method _covers]). Towers T3: a wrecked amplifier
+## (Nexus and Cœur du réseau included) gives nothing until it is revived.
 func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 	if _amplifier_count <= 0:
 		return AmplifierRules.neutral()
@@ -676,7 +693,7 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 			continue
 		var tower: Tower = _tower_nodes[id]
 		var amplifier := tower.behaviour() as AmplifierBehaviour
-		if amplifier == null:
+		if amplifier == null or tower.is_wrecked():
 			continue
 		if _covers(tower, at):
 			var boost: Dictionary = amplifier.boost()
@@ -718,14 +735,14 @@ func _resonance_bonus(self_id: int, amplifier_id: int) -> float:
 
 ## The states shared with the tower of record id [param self_id] by the Nexus towers
 ## [param nexuses]: every non-amplifier tower within one of their ranges counts (every one for
-## a Cœur du réseau shared by a Nexus).
+## a Cœur du réseau shared by a Nexus); a wreck does nothing, so shares nothing (towers T3).
 func _nexus_shared(nexuses: Array[Tower], self_id: int) -> Array[Dictionary]:
 	var boosted: Array[Dictionary] = []
 	for id: int in _tower_nodes:
 		if id == self_id:
 			continue
 		var tower: Tower = _tower_nodes[id]
-		if tower.behaviour() is AmplifierBehaviour:
+		if tower.behaviour() is AmplifierBehaviour or tower.is_wrecked():
 			continue
 		var record: TowerRecord = _records.get(id) as TowerRecord
 		if record == null:
@@ -736,3 +753,22 @@ func _nexus_shared(nexuses: Array[Tower], self_id: int) -> Array[Dictionary]:
 				break
 	var values: Dictionary = (nexuses[0].behaviour() as AmplifierBehaviour).nexus_values()
 	return NexusRules.shared_states(boosted, values, self_id)
+
+
+## The tower of record id [param id] became a wreck (towers T3): it loses its links (its
+## partners theirs with it) and any running ultimate boost (outline off). Its amplifier
+## bonuses stop at once ([method _amp_at] skips wrecks).
+func _on_tower_wrecked(id: int) -> void:
+	if _boosts.has(id):
+		_boosts.erase(id)
+		var tower: Tower = _tower_nodes.get(id) as Tower
+		if tower != null:
+			tower.set_boost_outline(Color(0.0, 0.0, 0.0, 0.0))
+		if _boosts.is_empty():
+			set_physics_process(false)
+	_refresh_links()
+
+
+## A wreck was revived (towers T3): its links form again.
+func _on_tower_revived(_id: int) -> void:
+	_refresh_links()

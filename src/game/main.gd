@@ -260,6 +260,7 @@ func _ready() -> void:
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: designator.clear())
 	_reserve = TowerReserve.new(towers)  # Empty at the start of a run.
 	_placer.setup(towers, _state, _field_rect, _crystal, _towers, _enemies, _bullets, rules, modifiers, designator, _reserve)
+	_placer.set_hero(_hero)  # The hero revives the wrecked towers (towers T3).
 	var tower_sheets: Dictionary = {}  # Tower id -> SpriteSheet; a tower whose sheet fails is shown without an image.
 	for def: TowerDef in towers.defs() + towers.legendary_defs():  # Legendaries reuse a sheet (towers T2d).
 		var tower_sheet: SpriteSheet = _sheet_for(def.sheet_path)
