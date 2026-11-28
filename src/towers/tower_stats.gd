@@ -18,6 +18,14 @@ const DESIGNATION_KEYS := ["click_margin"]
 const RESERVE_KEYS := ["price_step"]
 const FREEZE_KEYS := ["dwell", "duration", "cooldown", "frozen_vulnerability"]
 const CHAIN_KEYS := ["max_per_frame"]
+const ULT_BOOST_KEYS := ["radius", "duration"]
+## Numeric keys of each hero's block of the ult_boost section (towers T2d), by specialization id;
+## each block also has a [code]color[/code] (the outline of the boosted towers).
+const ULT_BOOST_HERO_KEYS := {
+	"archer": ["crit_chance", "crit_mult"],
+	"maitre_feu": ["burn_dps", "burn_duration"],
+	"maitre_eau": ["wet", "slow", "slow_duration"],
+}
 ## Keys every tower carries, whatever its behaviour.
 const TOWER_NUMBER_KEYS := ["base_cost", "range", "radius", "height_px"]
 ## Tower keys that are not values of the behaviour.
@@ -143,6 +151,10 @@ var frozen_vulnerability: float
 var chain_max_per_frame: int
 ## Largest distance in pixels between the centres of two linked towers (towers T2c).
 var link_distance: float
+## Ultimate boost (towers T2d): pixels from the hero within which the placed towers are boosted
+## when the ultimate is cast, and seconds the boost lasts.
+var ult_boost_radius: float
+var ult_boost_duration: float
 ## The links, in file order (towers T2c): each the file's object with [code]id[/code] and
 ## [code]label[/code] (String), [code]towers[/code] (two StringName kinds, [code]&"*"[/code]
 ## = any other kind, see [LinkRules]), [code]color[/code] (a [Color]) and its numeric values
@@ -152,6 +164,22 @@ var links: Array[Dictionary] = []
 var _defs: Array[TowerDef] = []
 var _legendary_defs: Array[TowerDef] = []
 var _by_id: Dictionary = {}  # StringName -> TowerDef (normal and legendary).
+var _ult_boost_heroes: Dictionary = {}  # StringName spec id -> Dictionary of its numeric values.
+var _ult_boost_colors: Dictionary = {}  # StringName spec id -> Color of the boosted towers' outline.
+
+
+## The ultimate boost values of the hero of [param spec_id] (its block of the
+## [code]ult_boost[/code] section, read by [method UltBoostRules.hit_effect]), or an empty
+## Dictionary for a hero without a boost. Shared: never modify.
+func ult_boost_values(spec_id: StringName) -> Dictionary:
+	var values: Dictionary = _ult_boost_heroes.get(spec_id, {})
+	return values
+
+
+## Colour of the outline of the towers boosted by the hero of [param spec_id]; transparent for
+## a hero without a boost.
+func ult_boost_color(spec_id: StringName) -> Color:
+	return _ult_boost_colors.get(spec_id, Color(0.0, 0.0, 0.0, 0.0))
 
 
 ## Every normal tower type, in file order (never the legendaries).
@@ -247,6 +275,26 @@ static func from_data(data: Variant, path: String) -> TowerStats:
 	var chain: Dictionary = _read_section(data, "chain", CHAIN_KEYS, path)
 	if reserve.is_empty() or freeze.is_empty() or chain.is_empty():
 		return null
+	var ult_boost: Dictionary = _read_section(data, "ult_boost", ULT_BOOST_KEYS, path)
+	if ult_boost.is_empty():
+		return null
+	var hero_boosts: Dictionary = {}
+	for spec_id: String in ULT_BOOST_HERO_KEYS:
+		var block: Dictionary = _read_section(ult_boost, spec_id, ULT_BOOST_HERO_KEYS[spec_id], path + " (section 'ult_boost')")
+		if block.is_empty():
+			return null
+		if not _is_color(block.get("color")):
+			push_error("TowerStats: key 'ult_boost.%s.color' in '%s' must be an array of 3 numbers in [0, 1]." % [spec_id, path])
+			return null
+		hero_boosts[spec_id] = block
+	var water_slow: float = float((hero_boosts["maitre_eau"] as Dictionary)["slow"])
+	if water_slow > 1.0:
+		push_error("TowerStats: key 'ult_boost.maitre_eau.slow' in '%s' must be at most 1 (a speed factor, got %s)." % [path, water_slow])
+		return null
+	var crit_chance: float = float((hero_boosts["archer"] as Dictionary)["crit_chance"])
+	if crit_chance > 1.0:
+		push_error("TowerStats: key 'ult_boost.archer.crit_chance' in '%s' must be at most 1 (got %s)." % [path, crit_chance])
+		return null
 	if not _is_whole(reserve["price_step"], "reserve.price_step", path):
 		return null
 	if not _is_whole(chain["max_per_frame"], "chain.max_per_frame", path):
@@ -289,6 +337,15 @@ static func from_data(data: Variant, path: String) -> TowerStats:
 	stats.freeze_cooldown = freeze["cooldown"]
 	stats.frozen_vulnerability = freeze["frozen_vulnerability"]
 	stats.chain_max_per_frame = int(chain["max_per_frame"])
+	stats.ult_boost_radius = float(ult_boost["radius"])
+	stats.ult_boost_duration = float(ult_boost["duration"])
+	for spec_id: String in hero_boosts:
+		var block: Dictionary = hero_boosts[spec_id]
+		var values: Dictionary = {}
+		for key: String in ULT_BOOST_HERO_KEYS[spec_id]:
+			values[key] = float(block[key])
+		stats._ult_boost_heroes[StringName(spec_id)] = values
+		stats._ult_boost_colors[StringName(spec_id)] = _to_color(block["color"] as Array)
 	return stats
 
 

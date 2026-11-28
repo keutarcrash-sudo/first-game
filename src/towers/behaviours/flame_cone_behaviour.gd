@@ -109,7 +109,7 @@ func physics_tick(delta: float) -> void:
 	for enemy: Enemy in inside:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue
-		enemy.take_dot_damage(dps * delta, &"tower_dot", true)
+		_ctx.tower_dot_hit(enemy, dps * delta, &"tower_dot", _record)  # Ultimate boost (towers T2d).
 		if enemy.is_queued_for_deletion():
 			continue
 		enemy.apply_burn(burn_duration, burn_dps, -1, stack_max, true)

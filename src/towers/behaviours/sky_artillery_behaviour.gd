@@ -68,6 +68,7 @@ func _fire(at: Vector2, damage: float, blast_radius: float, amp: Dictionary) -> 
 	shell.enemies = _ctx.enemies
 	shell.ground = _ctx.ground if _ctx.ground != null else _ctx.bullets
 	shell.chain_limiter = _ctx.chain_limiter
+	shell.tower_hit = _ctx.tower_hit.bind(_record)  # Ultimate boost (towers T2d).
 	shell.from = _tower.global_position
 	shell.to = at
 	shell.flight = _number("flight")

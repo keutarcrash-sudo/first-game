@@ -148,7 +148,7 @@ func _burst(at: Vector2) -> void:
 	for enemy: Enemy in hit:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue
-		enemy.take_damage(damage, false, &"area", false, true)
+		_ctx.tower_hit(enemy, damage, &"area", _record)  # Ultimate boost (towers T2d).
 		if enemy.is_queued_for_deletion():
 			continue
 		enemy.apply_burn(burn_duration, burn_dps, _record.id, 1.0, true)

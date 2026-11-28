@@ -30,6 +30,11 @@ const SPARKLE_SIZE := 4.0
 const SPARKLE_TURN_SPEED := 0.15
 const SPARKLE_TWINKLE_SPEED := 5.0
 const SPARKLE_WIDTH := 1.5
+## Faint outline of a tower boosted by the hero's ultimate (towers T2d): pixels past the body
+## radius, alpha and width.
+const BOOST_OUTLINE_GAP := 5.0
+const BOOST_OUTLINE_ALPHA := 0.55
+const BOOST_OUTLINE_WIDTH := 2.5
 
 ## Body radius in pixels (placement footprint and halo size).
 var radius: float
@@ -42,6 +47,7 @@ var _legendary: bool = false
 var _rainbow_time: float = 0.0
 var _sprite: DirectionalSprite
 var _behaviour: TowerBehaviour
+var _boost_color := Color(0.0, 0.0, 0.0, 0.0)  # Outline of the ultimate boost; transparent = none.
 
 
 ## Sets the tower type [param def], its [param record] (shared, never copied: level and
@@ -68,6 +74,13 @@ func set_visual(sheet: SpriteSheet, height_px: float) -> void:
 		add_child(_sprite)
 	_sprite.setup(sheet, height_px, true)
 	_sprite.play(&"idle")
+
+
+## Shows the faint outline of the ultimate boost in [param color] (the hero's), or hides it
+## when [param color] is transparent (towers T2d).
+func set_boost_outline(color: Color) -> void:
+	_boost_color = color
+	queue_redraw()
 
 
 ## What this tower does, or [code]null[/code] for an unknown behaviour.
@@ -103,6 +116,8 @@ func _draw() -> void:
 	else:
 		_draw_halo()
 	draw_arc(Vector2.ZERO, attack_range, 0.0, TAU, RING_POINTS, RING_COLOR, RING_WIDTH)
+	if _boost_color.a > 0.0:
+		draw_arc(Vector2.ZERO, radius + BOOST_OUTLINE_GAP, 0.0, TAU, RING_POINTS, Color(_boost_color, BOOST_OUTLINE_ALPHA), BOOST_OUTLINE_WIDTH, true)
 	if _behaviour != null:
 		_behaviour.draw(self)
 

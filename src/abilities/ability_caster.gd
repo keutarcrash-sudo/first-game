@@ -6,6 +6,9 @@ extends Node
 
 ## Emitted when a cooldown changes its displayed second, and after a cast.
 signal cooldowns_changed
+## Emitted after a successful cast of the ultimate (slot [code]&"r"[/code]) with the hero's
+## position at that moment (towers T2d: the towers near it are boosted).
+signal ultimate_cast(position: Vector2)
 
 const ACTIONS := {
 	&"primary": &"ability_primary",
@@ -167,6 +170,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cooldown_totals[slot] = _cooldowns[slot]
 		get_viewport().set_input_as_handled()
 		cooldowns_changed.emit()
+		if slot == &"r" and _hero != null:
+			ultimate_cast.emit(_hero.global_position)
 		return
 
 
