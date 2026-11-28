@@ -556,6 +556,26 @@ func force_freeze(duration: float, tower_id: int = -1) -> void:
 	_refresh_look()
 
 
+## Short freeze of [param seconds] (towers T2c, Supraconducteur): respects the freeze
+## cooldown already running (nothing during it) but does not arm one, so the frost towers'
+## freeze is not delayed (no cooldown follows it). A freeze already running is only extended,
+## keeping the cooldown that follows it. A new freeze forgets the tower that froze last
+## ([method last_freezer_id] becomes -1).
+func brief_freeze(seconds: float) -> void:
+	if is_queued_for_deletion() or seconds <= 0.0:
+		return
+	if _frozen_left <= 0.0:
+		if _freeze_cooldown_left > 0.0:
+			return
+		_last_freezer_id = -1
+		_freeze_cooldown_after = 0.0  # None is armed when it ends.
+	elif _frozen_left >= seconds:
+		return
+	_frozen_left = maxf(_frozen_left, seconds)
+	_push_left = 0.0
+	_refresh_look()
+
+
 ## Shoves the enemy by [param offset] pixels, spread over [param duration] seconds, on top
 ## of its walk (étape 3a, Vague). Does nothing while frozen or stunned. A new push replaces the
 ## current one. While pushed, the position stays inside [param bounds] (a global rect)

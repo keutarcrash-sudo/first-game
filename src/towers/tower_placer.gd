@@ -79,6 +79,7 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 	_ctx.designator = designator
 	_ctx.state = state
 	_ctx.amp_at = _amp_at
+	_ctx.links_at = links_of
 	var unlocked: Array[StringName] = modifiers.unlocked_towers()
 	_kind = unlocked[0] if not unlocked.is_empty() else stats.defs()[0].id
 	_refresh_preview_behaviour()
@@ -475,7 +476,11 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		if amplifier == null:
 			continue
 		if tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
-			boosts.append(amplifier.boost())
+			var boost: Dictionary = amplifier.boost()
+			var resonance: float = _resonance_bonus(self_id, id)
+			if resonance > 0.0:  # Résonance (towers T2c): this amplifier's damage bonus for this tower.
+				boost["damage"] = maxf(float(boost.get("damage", 0.0)), resonance)
+			boosts.append(boost)
 			if amplifier.is_nexus():
 				nexuses.append(tower)
 	var result: Dictionary = AmplifierRules.combine(boosts)
@@ -484,6 +489,20 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		if not shared.is_empty():
 			result["shared"] = shared
 	return result
+
+
+## Résonance (towers T2c), read from the boosted tower's side: the [code]damage_bonus[/code]
+## of its resonance link when its partner is the amplifier of record id [param amplifier_id],
+## else 0. The tower of [param self_id] (not placed: no link) has one resonance at most.
+func _resonance_bonus(self_id: int, amplifier_id: int) -> float:
+	if not _links.has(self_id):
+		return 0.0
+	var entries: Array[Dictionary] = _links[self_id]
+	for entry: Dictionary in entries:
+		var link: Dictionary = entry["link"]
+		if String(link["id"]) == "resonance" and int(entry["partner"]) == amplifier_id:
+			return float(link["damage_bonus"])
+	return 0.0
 
 
 ## The states shared with the tower of record id [param self_id] by the Nexus towers

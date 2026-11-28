@@ -9,6 +9,8 @@
 ## Amplifier bonuses at the shot: damage x (1 + damage), interval / (1 + rate), crater
 ## lifetime x (1 + state). « Balles lourdes » multiplies the damage, « Surcharge » shortens
 ## the interval at level 3.
+## Towers T2c, Barrage link ([method TowerBehaviour.TowerContext.link_of]): interval / (1 +
+## [code]rate_bonus[/code]), multiplied with the other bonuses.
 ## Towers T2b, Bombardement (evolved Grappe): [code]shells[/code] shells per shot, on as many
 ## different enemies of the ring as possible; the extra ones fall within [code]spread[/code]
 ## px of the target. Every shell past the first counts against the [ChainLimiter] (dropped past
@@ -55,6 +57,9 @@ func physics_tick(delta: float) -> void:
 	if _is_evolved(GRAPPE):
 		_bombard(target, amp)
 	_cooldown = _number("interval", 1.0) / (1.0 + float(amp["rate"]))
+	var barrage: Dictionary = _ctx.link_of(_record, "barrage")
+	if not barrage.is_empty():
+		_cooldown /= 1.0 + float(barrage["rate_bonus"])  # Barrage (towers T2c), multiplied with the other bonuses.
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		_cooldown *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 

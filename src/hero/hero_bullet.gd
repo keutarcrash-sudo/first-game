@@ -31,6 +31,7 @@ var _wet_duration := 0.0
 var _shared_states: Array = []  # Nexus states set at each hit (towers T2b, NexusRules.shared_states).
 var _color := COLOR
 var _on_crit: Callable  # Called (deferred) on each critical hit; invalid = none (Tir en rafale).
+var _on_enemy_hit: Callable  # Called after each enemy hit with (position, instance id); invalid = none (Obus chargés).
 
 
 ## Sets the damage source tag (for example [code]&"cannon"[/code]) and the combo
@@ -70,6 +71,13 @@ func set_color(color: Color) -> void:
 ## Calls [param callback] (deferred, no argument) at each critical hit of this arrow. Call before adding the bullet to the tree.
 func set_on_crit(callback: Callable) -> void:
 	_on_crit = callback
+
+
+## Calls [param callback] after each enemy hit with the enemy's global position (Vector2)
+## and instance id (int), even when the hit killed it (towers T2c, Obus chargés). Call
+## before adding the bullet to the tree.
+func set_on_enemy_hit(callback: Callable) -> void:
+	_on_enemy_hit = callback
 
 
 ## Lets the projectile hit [param count] different enemies (at least 1) before
@@ -158,6 +166,8 @@ func _on_hit(target: Node2D) -> void:
 			NexusRules.apply_states(enemy, _shared_states)
 		if enemy != null and crit:
 			enemy.apply_mark(_archer.mark_duration())
+		if enemy != null and _on_enemy_hit.is_valid():
+			_on_enemy_hit.call(enemy.global_position, enemy.get_instance_id())
 	_hits_left -= 1
 	if _hits_left <= 0:
 		queue_free()

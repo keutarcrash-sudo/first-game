@@ -12,18 +12,30 @@
 ## Towers T2b, Canon de siège (evolved Perforant): shells hit [code]pierce_total[/code] enemies
 ## (all of them), damage x [code]damage_mult[/code], range and shell reach x [code]range_mult[/code],
 ## shells drawn [constant SIEGE_SHELL_SCALE] times bigger. Volcan acts at death ([TowerEffects]).
+## Towers T2c links, read at every shot ([method TowerBehaviour.TowerContext.link_of]): Barrage,
+## interval / (1 + [code]rate_bonus[/code]), multiplied with the other bonuses; Obus chargés,
+## every shell hit sends a spark of [code]spark_damage[/code] (x the shell's damage multipliers)
+## to the nearest other enemy within [code]spark_range[/code], one [ChainLimiter] effect each,
+## drawn as a short line for [constant SPARK_SECONDS].
 class_name ShooterBehaviour
 extends TowerBehaviour
 
 const INCENDIAIRE := &"incendiaire"
 const PERFORANT := &"perforant"
 const SIEGE_SHELL_SCALE := 2.0  # Look of the Canon de siège shells: radius x 2 ("obus géants").
+const BARRAGE := "barrage"
+const OBUS_CHARGES := "obus_charges"
+## Seconds a spark line stays visible, and its look.
+const SPARK_SECONDS := 0.12
+const SPARK_COLOR := Color(1.0, 0.9, 0.3, 0.95)
+const SPARK_WIDTH := 2.0
 
 var _tower: Tower
 var _def: TowerDef
 var _record: TowerRecord
 var _ctx: TowerBehaviour.TowerContext
 var _cooldown := 0.0
+var _sparks: Array[Dictionary] = []  # Visible sparks: { "from": Vector2, "to": Vector2 (world), "left": float }.
 
 
 ## See [method TowerBehaviour.setup].
@@ -42,6 +54,8 @@ func range_now() -> float:
 
 ## Counts the cooldown down and fires when it is over and an enemy is in range.
 func physics_tick(delta: float) -> void:
+	if not _sparks.is_empty():
+		_tick_sparks(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	if _cooldown > 0.0:
 		return
@@ -53,8 +67,66 @@ func physics_tick(delta: float) -> void:
 	var amp: Dictionary = _ctx.amp_at.call(_tower.global_position, _record.id)
 	_fire(target, amp)
 	_cooldown = _number("fire_interval") * _ctx.modifiers.cannon_interval_factor() / (1.0 + float(amp["rate"]))
+	var barrage: Dictionary = _ctx.link_of(_record, BARRAGE)
+	if not barrage.is_empty():
+		_cooldown /= 1.0 + float(barrage["rate_bonus"])  # Barrage (towers T2c).
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		_cooldown *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
+
+
+## The visible sparks (Obus chargés) as short lines.
+func draw(canvas: CanvasItem) -> void:
+	for spark: Dictionary in _sparks:
+		var from: Vector2 = _tower.to_local(spark["from"] as Vector2)
+		var to: Vector2 = _tower.to_local(spark["to"] as Vector2)
+		canvas.draw_line(from, to, SPARK_COLOR, SPARK_WIDTH, true)
+
+
+## Counts the spark lines down, drops the ended ones and redraws (also once after the last).
+func _tick_sparks(delta: float) -> void:
+	var kept: Array[Dictionary] = []
+	for spark: Dictionary in _sparks:
+		var left: float = float(spark["left"]) - delta
+		if left > 0.0:
+			spark["left"] = left
+			kept.append(spark)
+	_sparks = kept
+	_tower.queue_redraw()
+
+
+## Obus chargés: a spark of [param damage] from the enemy hit at [param from] (instance id
+## [param hit_id], left out) to the nearest other living enemy within [param spark_range],
+## if the [ChainLimiter] allows one more effect this frame. A tower hit ([code]by_tower[/code]).
+func _spark(from: Vector2, hit_id: int, damage: float, spark_range: float) -> void:
+	if not is_instance_valid(_tower):
+		return
+	var target: Enemy = _nearest_other(from, spark_range, hit_id)
+	if target == null:
+		return
+	var limiter: ChainLimiter = _ctx.chain_limiter
+	if limiter != null and not limiter.try_consume(Engine.get_process_frames()):
+		return
+	var to: Vector2 = target.global_position
+	target.take_damage(damage, false, &"cannon", false, true)
+	_sparks.append({"from": from, "to": to, "left": SPARK_SECONDS})
+	_tower.queue_redraw()
+
+
+## The living enemy nearest to [param at] within [param max_distance] whose instance id is
+## not [param skip_id], or null.
+func _nearest_other(at: Vector2, max_distance: float, skip_id: int) -> Enemy:
+	var nearest: Enemy = null
+	var nearest_sq: float = max_distance * max_distance
+	var enemies: Node2D = _ctx.enemies
+	for i: int in enemies.get_child_count():
+		var enemy := enemies.get_child(i) as Enemy
+		if enemy == null or enemy.is_queued_for_deletion() or enemy.get_instance_id() == skip_id:
+			continue
+		var distance_sq: float = at.distance_squared_to(enemy.global_position)
+		if distance_sq <= nearest_sq:
+			nearest_sq = distance_sq
+			nearest = enemy
+	return nearest
 
 
 ## The designated enemy when it is within this tower's range, else null.
@@ -107,7 +179,8 @@ func _fire_shell(direction: Vector2, branch: StringName, amp: Dictionary) -> voi
 	var modifiers: PlayerModifiers = _ctx.modifiers
 	var state_factor: float = 1.0 + float(amp["state"])  # Catalyseur.
 	var siege: bool = _is_siege()
-	var damage: float = _number("damage") * modifiers.damage_multiplier() * (1.0 + float(amp["damage"]))
+	var damage_factor: float = modifiers.damage_multiplier() * (1.0 + float(amp["damage"]))
+	var damage: float = _number("damage") * damage_factor
 	var max_range: float = _number("bullet_max_range")
 	var radius: float = _number("bullet_radius")
 	if siege:
@@ -129,6 +202,9 @@ func _fire_shell(direction: Vector2, branch: StringName, amp: Dictionary) -> voi
 		bullet.set_pierce(int(_evolution_number("pierce_total")))
 	elif branch == PERFORANT:
 		bullet.set_pierce(int(_branch_number(PERFORANT, "pierce_total")))
+	var charged: Dictionary = _ctx.link_of(_record, OBUS_CHARGES)
+	if not charged.is_empty():
+		bullet.set_on_enemy_hit(_spark.bind(float(charged["spark_damage"]) * damage_factor, float(charged["spark_range"])))
 	var shared: Variant = amp.get("shared")
 	if shared is Array:
 		bullet.set_shared_states(shared as Array)  # Nexus (towers T2b).

@@ -15,6 +15,9 @@
 ## [ChainLimiter]. Champ magnétique (evolved Arc): every physics frame, the enemies in range
 ## are pulled toward the tower ([method Enemy.pull_towards], [code]pull_speed[/code], stopping
 ## at [code]pull_stop[/code]), stunned ones included.
+## Towers T2c links, read at every bolt ([method TowerBehaviour.TowerContext.link_of]):
+## Plasma, damage x [code]burning_mult[/code] on a burning enemy; Supraconducteur, the first
+## enemy of each bolt is frozen [code]freeze[/code] seconds ([method Enemy.brief_freeze]).
 class_name ChainLightningBehaviour
 extends TowerBehaviour
 
@@ -95,9 +98,13 @@ func _strike_chain(first: Enemy, amp: Dictionary) -> void:
 	var strikes: int = int(_number("jumps", 0.0)) + 1
 	var jump_range: float = _number("jump_range", 0.0)
 	var struck: Dictionary = {}  # Instance ids of the enemies these bolts already hit.
+	var plasma: Dictionary = _ctx.link_of(_record, "plasma")
+	var burning_mult: float = float(plasma["burning_mult"]) if not plasma.is_empty() else 1.0
+	var supra: Dictionary = _ctx.link_of(_record, "supraconducteur")
+	var freeze: float = float(supra["freeze"]) if not supra.is_empty() else 0.0
 	_bolt = PackedVector2Array()  # Built in place by _run_bolt: a packed array argument would be a copy.
 	_bolt.append(_tower.global_position)
-	var last: Vector2 = _run_bolt(_tower.global_position, first, strikes, damage, wet_mult, stun, jump_range, struck, amp)
+	var last: Vector2 = _run_bolt(_tower.global_position, first, strikes, damage, wet_mult, stun, jump_range, struck, amp, burning_mult, freeze)
 	if _is_evolved(SURTENSION):
 		for i: int in int(_evolution_number(SURTENSION, "second_bolt")):
 			var next: Enemy = _nearest_enemy(last, jump_range, struck)
@@ -107,7 +114,7 @@ func _strike_chain(first: Enemy, amp: Dictionary) -> void:
 			if limiter != null and not limiter.try_consume(Engine.get_process_frames()):
 				break
 			# The line goes on from the last enemy struck, so the polyline stays connected.
-			last = _run_bolt(last, next, strikes, damage, wet_mult, stun, jump_range, struck, amp)
+			last = _run_bolt(last, next, strikes, damage, wet_mult, stun, jump_range, struck, amp, burning_mult, freeze)
 	var direction: Vector2 = _tower.global_position.direction_to(first.global_position) if is_instance_valid(first) else Vector2.ZERO
 	if direction != Vector2.ZERO:
 		_tower.set_facing(direction.angle())
@@ -119,7 +126,9 @@ func _strike_chain(first: Enemy, amp: Dictionary) -> void:
 ## [param struck] within [param jump_range], [param strikes] strikes in all. Adds every enemy
 ## struck to [param struck] and the broken line to [member _bolt]; returns the position of the
 ## last enemy struck. Each strike also sets the Nexus states of [param amp] (towers T2b).
-func _run_bolt(from: Vector2, first: Enemy, strikes: int, damage: float, wet_mult: float, stun: float, jump_range: float, struck: Dictionary, amp: Dictionary) -> Vector2:
+## Towers T2c: damage x [param burning_mult] on a burning enemy (Plasma); [param first] is
+## frozen [param freeze] seconds when above 0 (Supraconducteur).
+func _run_bolt(from: Vector2, first: Enemy, strikes: int, damage: float, wet_mult: float, stun: float, jump_range: float, struck: Dictionary, amp: Dictionary, burning_mult: float, freeze: float) -> Vector2:
 	var enemy: Enemy = first
 	var strikes_left: int = strikes
 	while enemy != null and strikes_left > 0:
@@ -129,7 +138,11 @@ func _run_bolt(from: Vector2, first: Enemy, strikes: int, damage: float, wet_mul
 		_bolt.append_array(_broken_segment(from, at))
 		from = at
 		var dealt: float = damage * (wet_mult if enemy.has_state(&"wet") else 1.0)
+		if enemy.has_state(&"burning"):
+			dealt *= burning_mult  # Plasma (1 without the link).
 		enemy.take_damage(dealt, false, &"cannon", false, true)
+		if freeze > 0.0 and enemy == first and is_instance_valid(enemy):
+			enemy.brief_freeze(freeze)  # Supraconducteur; ignored on an enemy that just died.
 		if stun > 0.0 and is_instance_valid(enemy):
 			enemy.stun(stun)  # Ignored on an enemy that just died.
 		NexusRules.apply_amp(enemy, amp)  # Ignored on an enemy that just died.
