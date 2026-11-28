@@ -121,7 +121,9 @@ func limiter() -> ChainLimiter:
 
 
 ## The record of tower [param id] when it has [param branch] (a branch id belongs to one
-## tower type) and at least [param level]; null otherwise.
+## tower type) and at least [param level]; null otherwise, also when that tower is a wreck
+## (towers T3: a wreck does nothing, so its death effects — level 3 explosion, Volcan, Éclats,
+## Avalanche — do not go off).
 func _record_with(id: int, branch: StringName, level: int) -> TowerRecord:
 	if id < 0 or not _records.is_valid():
 		return null
@@ -129,7 +131,18 @@ func _record_with(id: int, branch: StringName, level: int) -> TowerRecord:
 	var record := records.get(id) as TowerRecord
 	if record == null or record.branch != branch or record.level < level or _stats.def_of(record.kind) == null:
 		return null
+	if _is_wrecked(id):
+		return null
 	return record
+
+
+## True when the placed tower of record id [param id] is a wreck (towers T3); false without a
+## tower source or when it is not placed.
+func _is_wrecked(id: int) -> bool:
+	if not _tower_of.is_valid():
+		return false
+	var tower := _tower_of.call(id) as Tower
+	return tower != null and tower.is_wrecked()
 
 
 # The dying enemy is still valid here (its deletion is only queued): its last burner and freezer are read now.
@@ -175,7 +188,7 @@ func _explode(at: Vector2, cannon_id: int, kind: StringName, volcano: bool) -> v
 
 
 ## The record of a placed evolved level 3 Souffle flamethrower whose range covers [param at]
-## (the first one found), or null.
+## (the first one found), or null; a wreck covers nothing (towers T3).
 func _furnace_covering(at: Vector2) -> TowerRecord:
 	if not _tower_of.is_valid() or not _records.is_valid():
 		return null
@@ -187,7 +200,7 @@ func _furnace_covering(at: Vector2) -> TowerRecord:
 		if _stats.def_of(record.kind) == null:
 			continue
 		var tower := _tower_of.call(id) as Tower
-		if tower != null and tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
+		if tower != null and not tower.is_wrecked() and tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
 			return record
 	return null
 
@@ -216,7 +229,7 @@ func _furnace_blast(at: Vector2, furnace_id: int, kind: StringName) -> void:
 
 
 ## The record of a placed Choc thermique (towers T2d) whose aura covers [param at] (the first
-## one found), or null.
+## one found), or null; a wreck covers nothing (towers T3).
 func _thermal_shock_covering(at: Vector2) -> TowerRecord:
 	if not _tower_of.is_valid() or not _records.is_valid():
 		return null
@@ -229,7 +242,7 @@ func _thermal_shock_covering(at: Vector2) -> TowerRecord:
 		if def == null or def.behaviour != THERMAL_SHOCK:
 			continue
 		var tower := _tower_of.call(id) as Tower
-		if tower != null and tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
+		if tower != null and not tower.is_wrecked() and tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
 			return record
 	return null
 
