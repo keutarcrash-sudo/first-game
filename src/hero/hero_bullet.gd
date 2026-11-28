@@ -150,6 +150,7 @@ func _on_hit(target: Node2D) -> void:
 		var dealt: float = damage
 		var enemy := target as Enemy
 		var crit: bool = _archer != null and (_guaranteed_crit or _archer.roll_crit())
+		var heavy: bool = crit  # Only the archer's own crit is a heavy hit (hit-stop); a tower's ult crit is not.
 		if crit:
 			if _on_crit.is_valid():
 				_on_crit.call_deferred()  # Deferred: it adds an arrow, inside a physics signal.
@@ -167,8 +168,8 @@ func _on_hit(target: Node2D) -> void:
 				dealt *= proc.multiplier
 				_show_effect(target, Vector2.ZERO, "×%s" % String.num(proc.multiplier), ProcEffect.COLOR)
 		if enemy != null:
-			# A critical kill is a heavy one; the source only picks the damage number's colour.
-			enemy.take_damage(dealt, crit, &"cannon" if _source == &"cannon" else &"hero", crit, _source == &"cannon")
+			# The archer's critical kill is a heavy one; the source only picks the damage number's colour.
+			enemy.take_damage(dealt, heavy, &"cannon" if _source == &"cannon" else &"hero", crit, _source == &"cannon")
 		else:
 			target.call(&"take_damage", dealt)
 		# After the hit, so this bullet's own combo ignores its burn or mark; both ignore an enemy the hit killed.

@@ -99,7 +99,7 @@ class TowerContext:
 			enemy.take_damage(amount, false, source, false, true)
 			return
 		var crit: bool = effect["crit"]
-		enemy.take_damage(amount * float(effect["crit_mult"]), crit, source, crit, true)
+		enemy.take_damage(amount * float(effect["crit_mult"]), false, source, crit, true)  # Not heavy: no hit-stop on tower crits.
 		UltBoostRules.apply_after_hit(enemy, effect)
 
 	## The continuous damage of a flame cone ([method Enemy.take_dot_damage]) with the ultimate
