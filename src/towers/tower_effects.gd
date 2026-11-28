@@ -43,6 +43,7 @@ var _amp_of: Callable  # Record id -> amplifier bonuses at that tower; unset = n
 var _ground: Node2D  # Layer of the lava pools; null = the enemies' parent.
 var _state: GameState  # The lava pools vanish when its phase leaves COMBAT; may be null.
 var _tower_of: Callable  # Record id -> placed Tower node or null (Fournaise range); unset = no Fournaise.
+var _damage_factor_of: Callable  # TowerRecord -> damage factor fixed at its placement (Fondations); unset = 1.
 
 
 ## Watches every enemy added under [param enemies_parent]. [param stats] gives the branch values
@@ -79,6 +80,24 @@ func set_ground(ground: Node2D, state: GameState) -> void:
 ## Fournaise, whose range is that of the tower.
 func set_tower_source(tower_of: Callable) -> void:
 	_tower_of = tower_of
+
+
+## Gives the damage factor fixed at the placement of each tower (towers T2c, Fondations
+## renforcées): [param factor_of] is called with a [TowerRecord] and returns it
+## ([method TowerPlacer.path_factor_of]). Every death effect of a tower (Volcan explosion and
+## lava, Éclats and Avalanche shards, Fournaise burst and burn) is multiplied by it.
+func set_damage_factor_source(factor_of: Callable) -> void:
+	_damage_factor_of = factor_of
+
+
+## The damage factor of the tower of record id [param id] (Fondations renforcées), 1 when unset or unknown.
+func _damage_factor(id: int) -> float:
+	if not _damage_factor_of.is_valid() or not _records.is_valid():
+		return 1.0
+	var record := (_records.call() as Dictionary).get(id) as TowerRecord
+	if record == null:
+		return 1.0
+	return float(_damage_factor_of.call(record))
 
 
 func _on_enemy_added(node: Node) -> void:
@@ -124,22 +143,23 @@ func _on_enemy_died(at: Vector2, was_burning: bool, was_frozen: bool, enemy: Ene
 func _explode(at: Vector2, cannon_id: int, kind: StringName, volcano: bool) -> void:
 	if not _limiter.try_consume(Engine.get_process_frames()):
 		return
+	var factor: float = _damage_factor(cannon_id)  # Fondations renforcées (towers T2c).
 	if volcano:
-		_lay_lava(at, kind)
+		_lay_lava(at, kind, factor)
 	var radius: float = _value(kind, INCENDIAIRE, "l3_explosion_radius")
-	var damage: float = _value(kind, INCENDIAIRE, "l3_explosion_damage") * _modifiers.damage_multiplier()
+	var damage: float = _value(kind, INCENDIAIRE, "l3_explosion_damage") * _modifiers.damage_multiplier() * factor
 	var duration: float = _value(kind, INCENDIAIRE, "burn_duration")
 	if _modifiers.burn_duration() > 0.0:
 		duration *= _value(kind, INCENDIAIRE, "card_duration_mult")
-	var dps: float = _value(kind, INCENDIAIRE, "burn_dps")
+	var dps: float = _value(kind, INCENDIAIRE, "burn_dps") * factor
 	_show(at, EXPLOSION_WORD, EXPLOSION_COLOR, radius)
 	for enemy: Enemy in _living_enemies_near(at, radius):
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue  # Killed earlier in this same loop.
 		# Hit first, then burn: only an enemy already burning from this branch explodes when killed here.
-		enemy.take_damage(damage, false, &"area")
+		enemy.take_damage(damage, false, &"area", false, true)
 		if not enemy.is_queued_for_deletion():
-			enemy.apply_burn(duration, dps, cannon_id)
+			enemy.apply_burn(duration, dps, cannon_id, 1.0, true)
 
 
 ## The record of a placed evolved level 3 Souffle flamethrower whose range covers [param at]
@@ -167,8 +187,9 @@ func _furnace_blast(at: Vector2, furnace_id: int, kind: StringName) -> void:
 	if not _limiter.try_consume(Engine.get_process_frames()):
 		return
 	var radius: float = _evolution_value(kind, SOUFFLE, "blast_radius")
-	var damage: float = _evolution_value(kind, SOUFFLE, "blast_damage") * _modifiers.damage_multiplier()
-	var dps: float = _evolution_value(kind, SOUFFLE, "burn_dps")
+	var factor: float = _damage_factor(furnace_id)  # Fondations renforcées (towers T2c).
+	var damage: float = _evolution_value(kind, SOUFFLE, "blast_damage") * _modifiers.damage_multiplier() * factor
+	var dps: float = _evolution_value(kind, SOUFFLE, "burn_dps") * factor
 	var duration: float = _evolution_value(kind, SOUFFLE, "burn_duration")
 	if _amp_of.is_valid():
 		duration *= 1.0 + float((_amp_of.call(furnace_id) as Dictionary)["state"])
@@ -177,16 +198,17 @@ func _furnace_blast(at: Vector2, furnace_id: int, kind: StringName) -> void:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue
 		# Hit first, then burn: only an enemy already burning sets off a new burst when killed here.
-		enemy.take_damage(damage, false, &"area")
+		enemy.take_damage(damage, false, &"area", false, true)
 		if not enemy.is_queued_for_deletion():
-			enemy.apply_burn(duration, dps, -1)
+			enemy.apply_burn(duration, dps, -1, 1.0, true)
 
 
 func _shatter(at: Vector2, frost_id: int, kind: StringName, freezes: bool, avalanche: bool) -> void:
 	if not _limiter.try_consume(Engine.get_process_frames()):
 		return
 	var radius: float = _value(kind, ECLATS, "shard_radius")
-	var damage: float = _value(kind, ECLATS, "shard_damage") * _modifiers.damage_multiplier()
+	var damage: float = _value(kind, ECLATS, "shard_damage") * _modifiers.damage_multiplier() \
+		* _damage_factor(frost_id)  # Fondations renforcées (towers T2c); the Avalanche hops reuse it.
 	var freeze: float = _value(kind, ECLATS, "l3_shard_freeze") + _modifiers.freeze_duration_bonus()
 	if _amp_of.is_valid():
 		freeze *= 1.0 + float((_amp_of.call(frost_id) as Dictionary)["state"])
@@ -203,7 +225,7 @@ func _shatter(at: Vector2, frost_id: int, kind: StringName, freezes: bool, avala
 
 ## One shard hit on [param enemy]: [param damage], then (level 3) the freeze of [param freeze] s.
 func _shard_hit(enemy: Enemy, damage: float, freezes: bool, freeze: float, frost_id: int) -> void:
-	enemy.take_damage(damage, false, &"area")
+	enemy.take_damage(damage, false, &"area", false, true)
 	if freezes and not enemy.is_queued_for_deletion():
 		enemy.freeze_from(freeze, _stats.freeze_cooldown, frost_id)
 
@@ -243,15 +265,16 @@ func _nearest_unhit(at: Vector2, max_distance: float, skip: Dictionary) -> Enemy
 	return nearest
 
 
-## Volcan (towers T2b): a [LavaPool] at [param at], if the cap allows one more effect this frame.
-func _lay_lava(at: Vector2, kind: StringName) -> void:
+## Volcan (towers T2b): a [LavaPool] at [param at], if the cap allows one more effect this frame;
+## its dps x [param factor] (Fondations renforcées of the cannon).
+func _lay_lava(at: Vector2, kind: StringName, factor: float) -> void:
 	if not is_instance_valid(_enemies) or not _limiter.try_consume(Engine.get_process_frames()):
 		return
 	var layer: Node = _ground if is_instance_valid(_ground) else _enemies.get_parent()
 	var pool := LavaPool.new()
 	pool.setup(
 		_evolution_value(kind, INCENDIAIRE, "lava_radius"), _evolution_value(kind, INCENDIAIRE, "lava_duration"),
-		_evolution_value(kind, INCENDIAIRE, "lava_dps") * _modifiers.damage_multiplier(), _state, _enemies
+		_evolution_value(kind, INCENDIAIRE, "lava_dps") * _modifiers.damage_multiplier() * factor, _state, _enemies
 	)
 	layer.add_child(pool)
 	pool.global_position = at

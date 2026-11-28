@@ -1,6 +1,7 @@
 ## Tuning values of the towers (story 004, towers T1, towers T2a). Loaded once from a
 ## JSON file: the shared blocks [code]designation[/code], [code]reserve[/code] (prices),
-## [code]freeze[/code] (freeze rules) and [code]chain[/code] (chain-reaction cap), the
+## [code]freeze[/code] (freeze rules), [code]chain[/code] (chain-reaction cap) and
+## [code]links[/code] (links between neighbouring towers, towers T2c), the
 ## [code]towers[/code] section (tower id -> [TowerDef]: label, behaviour, base_cost,
 ## range, radius, sheet, height_px, optional colours, the behaviour values and the
 ## branches) and [code]starting_unlocked[/code] (tower ids buildable from the start).
@@ -87,6 +88,21 @@ const EVOLUTION_KEYS := {
 }
 ## String keys of an evolution block.
 const EVOLUTION_TEXT_KEYS := ["name", "requires_item", "requires_card"]
+## Links between towers (towers T2c): link id -> the numeric keys its code reads. Every
+## link of this table is required; [code]id[/code], [code]label[/code], [code]towers[/code]
+## and [code]color[/code] are required for all.
+const LINK_KEYS := {
+	"vapeur": ["interval", "cloud_radius", "cloud_duration", "slow", "wet", "search_radius"],
+	"supraconducteur": ["freeze"],
+	"bombe_incendiaire": ["burn_dps", "burn_duration"],
+	"obus_charges": ["spark_damage", "spark_range"],
+	"grele": ["slow", "slow_duration"],
+	"barrage": ["rate_bonus"],
+	"plasma": ["burning_mult"],
+	"resonance": ["damage_bonus"],
+}
+## Keys of a link that are not positive numbers.
+const LINK_META_KEYS := ["id", "label", "towers", "color"]
 ## Number of upgrade costs: level 1 -> 2, then level 2 -> 3.
 const UPGRADE_COUNT := 2
 
@@ -108,6 +124,13 @@ var freeze_cooldown: float
 var frozen_vulnerability: float
 ## Most chain effects (explosions, shards) resolved in one frame.
 var chain_max_per_frame: int
+## Largest distance in pixels between the centres of two linked towers (towers T2c).
+var link_distance: float
+## The links, in file order (towers T2c): each the file's object with [code]id[/code] and
+## [code]label[/code] (String), [code]towers[/code] (two StringName kinds, [code]&"*"[/code]
+## = any other kind, see [LinkRules]), [code]color[/code] (a [Color]) and its numeric values
+## ([code]slow[/code] is a speed factor). Shared: never modify.
+var links: Array[Dictionary] = []
 
 var _defs: Array[TowerDef] = []
 var _by_id: Dictionary = {}  # StringName -> TowerDef.
@@ -218,6 +241,11 @@ static func from_data(data: Variant, path: String) -> TowerStats:
 			push_error("TowerStats: key 'starting_unlocked' in '%s' names an unknown tower (%s)." % [path, tower_id])
 			return null
 		stats.starting_unlocked.append(StringName(tower_id as String))
+	var links_read: Array[Dictionary] = _read_links(data, stats._by_id, path)
+	if links_read.is_empty():
+		return null
+	stats.links = links_read
+	stats.link_distance = float((data["links"] as Dictionary)["distance"])
 	stats.designation_click_margin = designation["click_margin"]
 	stats.price_step = int(reserve["price_step"])
 	stats.upgrade_costs = costs_read
@@ -419,6 +447,96 @@ static func _read_evolution(raw: Variant, where: String, required: Array, path: 
 			push_error("TowerStats: key '%s.%s' is missing in '%s'." % [where, key, path])
 			return {}
 	return evolution
+
+
+## Returns the validated [code]links.list[/code] of [param data] (see [member links]), or an
+## empty array after printing an error. [param towers] maps the known tower ids
+## (StringName) to their [TowerDef]. Checks [code]links.distance[/code] too.
+static func _read_links(data: Dictionary, towers: Dictionary, path: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not data.get("links") is Dictionary:
+		push_error("TowerStats: section 'links' is missing in '%s'." % path)
+		return result
+	var section: Dictionary = data["links"]
+	var distance: Variant = section.get("distance")
+	if not (distance is float or distance is int) or distance <= 0:
+		push_error("TowerStats: key 'links.distance' in '%s' must be a positive number (got %s)." % [path, distance])
+		return result
+	if not section.get("list") is Array or (section["list"] as Array).is_empty():
+		push_error("TowerStats: key 'links.list' in '%s' must be a non-empty array." % path)
+		return result
+	var seen: Dictionary = {}  # Link id (String) -> true.
+	var list: Array = section["list"]
+	for index: int in list.size():
+		var where: String = "links.list[%d]" % index
+		var link: Dictionary = _read_link(list[index], where, towers, path)
+		if link.is_empty():
+			result.clear()
+			return result
+		var id: String = link["id"]
+		if seen.has(id):
+			push_error("TowerStats: key '%s.id' in '%s' reuses the link id '%s'." % [where, path, id])
+			result.clear()
+			return result
+		seen[id] = true
+		result.append(link)
+	for id: String in LINK_KEYS:
+		if not seen.has(id):
+			push_error("TowerStats: key 'links.list' in '%s' has no link '%s'." % [path, id])
+			result.clear()
+			return result
+	return result
+
+
+## Returns the validated link [param raw] ([param where] names it), or an empty dictionary
+## after printing an error: non-empty [code]id[/code] and [code]label[/code], [code]towers[/code]
+## two different kinds that are tower ids or [code]"*"[/code] (not both), [code]color[/code]
+## an HTML colour, the [constant LINK_KEYS] of its id, positive numbers for the other keys
+## and [code]slow[/code] at most 1.
+static func _read_link(raw: Variant, where: String, towers: Dictionary, path: String) -> Dictionary:
+	if not raw is Dictionary:
+		push_error("TowerStats: key '%s' in '%s' must be an object." % [where, path])
+		return {}
+	var link: Dictionary = (raw as Dictionary).duplicate()
+	for key: String in ["id", "label", "color"]:
+		if not link.get(key) is String or (link[key] as String).is_empty():
+			push_error("TowerStats: key '%s.%s' in '%s' must be a non-empty string." % [where, key, path])
+			return {}
+	var id: String = link["id"]
+	where = "links.%s" % id
+	if not Color.html_is_valid(link["color"] as String):
+		push_error("TowerStats: key '%s.color' in '%s' must be an HTML colour like \"#ff9a1f\" (got '%s')." % [where, path, link["color"]])
+		return {}
+	link["color"] = Color.html(link["color"] as String)
+	var pair: Variant = link.get("towers")
+	if not pair is Array or (pair as Array).size() != 2:
+		push_error("TowerStats: key '%s.towers' in '%s' must be an array of 2 tower ids." % [where, path])
+		return {}
+	var kinds: Array = []
+	for kind: Variant in pair:
+		if not kind is String or (kind != String(LinkRules.ANY) and not towers.has(StringName(kind as String))):
+			push_error("TowerStats: key '%s.towers' in '%s' names an unknown tower (%s); use a tower id or \"*\"." % [where, path, kind])
+			return {}
+		kinds.append(StringName(kind as String))
+	if kinds[0] == kinds[1]:
+		push_error("TowerStats: key '%s.towers' in '%s' must name two different kinds (got %s)." % [where, path, pair])
+		return {}
+	link["towers"] = kinds
+	for key: String in link:
+		if LINK_META_KEYS.has(key):
+			continue
+		var value: Variant = link[key]
+		if not (value is float or value is int) or value <= 0:
+			push_error("TowerStats: key '%s.%s' in '%s' must be a positive number (got %s)." % [where, key, path, value])
+			return {}
+	if link.has("slow") and float(link["slow"]) > 1.0:
+		push_error("TowerStats: key '%s.slow' in '%s' must be at most 1 (got %s)." % [where, path, link["slow"]])
+		return {}
+	for key: String in (LINK_KEYS.get(id, []) as Array):
+		if not link.has(key):
+			push_error("TowerStats: key '%s.%s' is missing in '%s'." % [where, key, path])
+			return {}
+	return link
 
 
 ## True if [param value] is an array of 3 numbers between 0 and 1 (red, green, blue).

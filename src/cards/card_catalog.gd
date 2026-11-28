@@ -48,6 +48,14 @@ const EFFECT_NUMBER_KEYS := {
 	"evolution_key": [],
 	"tier3_fire_rate_bonus": ["value"],
 	"gold_per_kill_mult": ["value"],
+	# Towers T2c relics (items.json); Tourelles jumelles and Fondations are read in Task 4.
+	"twin_turrets": [],
+	"mortar_twin_offset": ["value"],
+	"ult_refund_on_tower_kill": ["value"],
+	"gold_on_tower_kill": ["value"],
+	"path_tower_damage_bonus": ["value"],
+	"path_distance": ["value"],
+	"field_kit": [],
 	# Flags: only stored in PlayerModifiers here; their gameplay reads them elsewhere.
 	"burst_on_crit": ["chance"],
 	"ghost_arrows": [],

@@ -163,4 +163,42 @@ func _run_items() -> String:
 		heavy.take_item(_item("shield_%d" % i, {"type": "crystal_damage_reduction", "value": 0.5}))
 	if not is_equal_approx(heavy.crystal_damage_factor(), 0.1):
 		return "crystal_damage_floor"
+	return _run_relics()
+
+
+## Towers T2c relics: each reader gives its value; Mécano multiplies with Plans d'ingénieur.
+func _run_relics() -> String:
+	var mods := PlayerModifiers.new(null)
+	if mods.twin_turrets() or mods.has_field_kit() or mods.gold_on_tower_kill() != 0 or not is_equal_approx(mods.ult_refund_on_tower_kill(), 0.0):
+		return "relic_readers_default"
+	var mecano: ItemDef = _item("mecano", {"type": "upgrade_cost_mult", "value": 0.7})
+	mods.take_item(mecano)
+	if not is_equal_approx(mods.upgrade_cost_factor(), 0.7) or not is_equal_approx(mods.tower_cost_factor(), 1.0):
+		return "mecano_alone"
+	mods.take_item(_item("plans_ingenieur", {"type": "tower_cost_mult", "value": 0.8}))
+	if not is_equal_approx(mods.upgrade_cost_factor(), 0.7 * 0.8):
+		return "mecano_with_plans"
+	var twin: ItemDef = _item("tourelles_jumelles", {"type": "twin_turrets"})
+	twin.effects.append({"type": "mortar_twin_offset", "value": 40})
+	mods.take_item(twin)
+	if not mods.twin_turrets() or not is_equal_approx(mods.mortar_twin_offset(), 40.0):
+		return "tourelles_jumelles"
+	mods.take_item(_item("batterie", {"type": "ult_refund_on_tower_kill", "value": 0.5}))
+	if not is_equal_approx(mods.ult_refund_on_tower_kill(), 0.5):
+		return "batterie"
+	mods.take_item(_item("recyclage", {"type": "gold_on_tower_kill", "value": 1}))
+	if mods.gold_on_tower_kill() != 1:
+		return "recyclage"
+	var fondations: ItemDef = _item("fondations", {"type": "path_tower_damage_bonus", "value": 0.2})
+	fondations.effects.append({"type": "path_distance", "value": 100})
+	mods.take_item(fondations)
+	if not is_equal_approx(mods.path_tower_damage_bonus(), 0.2) or not is_equal_approx(mods.path_distance(), 100.0):
+		return "fondations"
+	var kits: Array[int] = [0]
+	mods.field_kit_requested.connect(func() -> void: kits[0] += 1)
+	var kit: ItemDef = _item("kit_de_terrain", {"type": "field_kit"})
+	mods.take_item(kit)
+	mods.take_item(kit)  # Second take ignored: no second kit now.
+	if not mods.has_field_kit() or kits[0] != 1:
+		return "kit_de_terrain"
 	return ""

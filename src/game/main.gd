@@ -157,6 +157,9 @@ func _ready() -> void:
 	modifiers.heal_requested.connect(_crystal.heal)
 	modifiers.hero_heal_requested.connect(_hero.health().heal)
 	modifiers.free_tower_requested.connect(_on_free_tower_requested)
+	modifiers.field_kit_requested.connect(_give_field_kit)
+	# Batterie (towers T2c): a tower kill takes time off the ultimate's (R) cooldown.
+	_spawner.enemy_killed_by_tower.connect(func(_position: Vector2) -> void: _caster.reduce_cooldown(&"r", modifiers.ult_refund_on_tower_kill()))
 	_hero.health().set_regen_active(false)
 	_spawner.wave_started.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(true))
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(false))
@@ -272,6 +275,7 @@ func _ready() -> void:
 	tower_effects.set_amp_source(_placer.amp_of_tower)
 	tower_effects.set_ground(hazards, _state)  # Volcan lava pools (towers T2b).
 	tower_effects.set_tower_source(_placer.tower_of)  # Fournaise range (towers T2b).
+	tower_effects.set_damage_factor_source(_placer.path_factor_of)  # Fondations renforcées (towers T2c).
 	_hud.bind_tower_build(towers, modifiers, _reserve, _placer, _state)
 	_hud.tower_kind_chosen.connect(_placer.select_purchase)
 	_hud.reserve_record_chosen.connect(_placer.select_record)
@@ -460,6 +464,8 @@ func _end_card_choice() -> void:
 	if _world_run.is_final_wave(_state.waves_completed):
 		_world_run.world += 1
 		_world_run.start_world(_map_generator.generate(_rng))
+		if _modifiers.has_field_kit():
+			_give_field_kit()
 		_hud.show_banner(WORLD_BANNER % _world_run.world)
 		# The map covers the HUD layer: it opens once the banner has been seen.
 		get_tree().create_timer(CrystalHud.BANNER_SECONDS).timeout.connect(_open_new_world_map)
@@ -628,10 +634,11 @@ func _end_place() -> void:
 		_state.begin_build()
 
 
-## Shows the prepared wave's path and its preview text, and the « VAGUE FINALE ! »
+## Shows the prepared wave's path and its preview text (and hands the path to the placer), and the « VAGUE FINALE ! »
 ## banner when it is the last wave of its world.
 func _on_wave_prepared(wave_number: int, composition: Dictionary, path: CrystalPath) -> void:
 	_path_view.show_path(path)
+	_placer.set_path(path)  # Fondations renforcées (towers T2c).
 	if _decor != null:
 		_decor.show_path(path)
 	_hud.show_wave_preview(wave_number, composition)
@@ -720,6 +727,15 @@ func _on_upgrade_clicked(upgrade_id: String) -> void:
 func _on_replay_pressed() -> void:
 	get_tree().paused = false
 	get_tree().reload_current_scene()
+
+
+## Kit de terrain (towers T2c): a free base tower of each unlocked kind (amplifier included)
+## joins the reserve; when the item is taken, then at each new world.
+func _give_field_kit() -> void:
+	if _reserve == null or _modifiers == null:
+		return
+	for kind: StringName in _modifiers.unlocked_towers():
+		_reserve.add_free(kind)
 
 
 ## « Tour de renfort »: a free base tower of the least owned unlocked kind joins the reserve.

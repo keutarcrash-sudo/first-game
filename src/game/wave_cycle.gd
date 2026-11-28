@@ -43,6 +43,7 @@ func setup(state: GameState, spawner: WaveSpawner, economy: EconomyStats, modifi
 	spawner.wave_started.connect(_on_wave_started)
 	spawner.wave_finished.connect(_on_wave_finished)
 	spawner.enemy_killed.connect(_on_enemy_killed)
+	spawner.enemy_killed_by_tower.connect(_on_enemy_killed_by_tower)
 	state.phase_changed.connect(_on_phase_changed)
 	if state.phase == GameState.Phase.BUILD:
 		_prepare_wave()
@@ -83,3 +84,11 @@ func _on_wave_finished(_wave_number: int) -> void:
 func _on_enemy_killed(position: Vector2) -> void:
 	_state.kills += 1
 	_gold_field.drop(position, _modifiers.gold_per_kill(_economy.gold_per_kill + _modifiers.gold_per_kill_bonus()))
+
+
+## Recyclage (towers T2c): its gold is added after the gold multipliers, dropped on the ground
+## where the enemy fell like the rest of the gold.
+func _on_enemy_killed_by_tower(position: Vector2) -> void:
+	var bonus: int = _modifiers.gold_on_tower_kill()
+	if bonus > 0:
+		_gold_field.drop(position, bonus)

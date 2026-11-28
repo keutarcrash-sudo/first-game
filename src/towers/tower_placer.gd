@@ -8,7 +8,14 @@
 ## over the arena (BUILD fits the arena clear of the HUD, so the cursor over the HUD
 ## or past the arena shows no stray red ring). Placed towers are
 ## children of the towers node; at the end of a wave they go back to the reserve
-## ([method return_all_towers]).
+## ([method return_all_towers]). Towers T2c: keeps the links between the placed towers
+## ([LinkRules]), recomputed at every placement, pick-up and end of wave, served by
+## [method links_of] and drawn by a [LinkLines] under the towers; the preview also shows
+## the links the tower would form at the cursor. Fondations renforcées (towers T2c): the
+## wave path comes through [method set_path]; a tower placed within
+## [method PlayerModifiers.path_distance] of it does all its damage x (1 +
+## [method PlayerModifiers.path_tower_damage_bonus]), fixed at the placement (not an amplifier),
+## served by [method path_factor_of].
 class_name TowerPlacer
 extends Node2D
 
@@ -28,6 +35,10 @@ const VALID_COLOR := Color(0.5, 1.0, 0.6, 0.55)
 const INVALID_COLOR := Color(1.0, 0.4, 0.4, 0.55)
 const RING_WIDTH := 2.0
 const RING_POINTS := 48
+## Record id of the preview ghost in the link rules (real ids start at 1).
+const PREVIEW_ID := -1
+const PREVIEW_LINK_ALPHA := 0.6
+const PREVIEW_LINK_WIDTH := 3.0
 
 var _stats: TowerStats
 var _state: GameState
@@ -47,6 +58,10 @@ var _tower_nodes: Dictionary = {}  # id -> Tower node of the placed towers.
 var _amplifier_count: int = 0  # Placed towers whose behaviour is an amplifier (none: _amp_at returns neutral at once).
 var _selected_record: TowerRecord  # Reserve tower placed by the next click; null = buy _kind.
 var _panel_open: bool = false  # A field click then only dismisses the upgrade panel.
+var _links: Dictionary = {}  # Record id -> Array[Dictionary] of its links ([LinkRules.compute]).
+var _link_lines: LinkLines  # Draws the links; a sibling just under the towers node.
+var _path: CrystalPath  # Path of the prepared wave (Fondations renforcées); null before the first.
+var _path_factors: Dictionary = {}  # Record id -> damage factor fixed at its placement (Fondations).
 
 
 ## Gives the placer its tuning values, the game state (gold and phase), the arena,
@@ -70,9 +85,20 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 	_ctx.designator = designator
 	_ctx.state = state
 	_ctx.amp_at = _amp_at
+	_ctx.links_at = links_of
+	_ctx.tower_of = tower_of
+	_ctx.damage_factor_of = path_factor_of
 	var unlocked: Array[StringName] = modifiers.unlocked_towers()
 	_kind = unlocked[0] if not unlocked.is_empty() else stats.defs()[0].id
 	_refresh_preview_behaviour()
+	_link_lines = LinkLines.new()
+	var parent: Node = towers.get_parent()
+	if parent != null:
+		parent.add_child(_link_lines)
+		parent.move_child(_link_lines, towers.get_index())  # Drawn before (under) the towers.
+		_link_lines.transform = towers.transform
+	else:
+		add_child(_link_lines)
 	state.phase_changed.connect(_on_phase_changed)
 	_on_phase_changed(state.phase)
 
@@ -80,6 +106,21 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 ## Gives every tower the chain-effect cap of the [TowerEffects] ([member TowerBehaviour.TowerContext.chain_limiter]).
 func set_chain_limiter(limiter: ChainLimiter) -> void:
 	_ctx.chain_limiter = limiter
+
+
+## Gives the placer the path of the prepared wave (each [code]wave_prepared[/code]), measured
+## at every later placement for Fondations renforcées.
+func set_path(path: CrystalPath) -> void:
+	_path = path
+
+
+## The damage factor fixed at the placement of the tower of [param record] (Fondations
+## renforcées): 1 + the bonus when it was placed near the wave path, else 1 (also when it is not
+## placed). Read by the behaviours ([member TowerBehaviour.TowerContext.damage_factor_of]).
+func path_factor_of(record: TowerRecord) -> float:
+	if record == null:
+		return 1.0
+	return float(_path_factors.get(record.id, 1.0))
 
 
 ## Gives every tower the ground layer (the hazards node, under the characters) for the mortar
@@ -113,7 +154,9 @@ func return_all_towers() -> void:
 		child.queue_free()
 	_records.clear()
 	_tower_nodes.clear()
+	_path_factors.clear()
 	_amplifier_count = 0
+	_refresh_links()
 	_reserve.return_all()
 	_select_next_waiting(_kind)  # The next build starts with a free reserve tower when one waits.
 
@@ -130,6 +173,8 @@ func pick_up(record: TowerRecord) -> void:
 	tower.queue_free()
 	_records.erase(record.id)
 	_tower_nodes.erase(record.id)
+	_path_factors.erase(record.id)
+	_refresh_links()
 	_reserve.mark_returned(record)
 
 
@@ -204,11 +249,36 @@ func _draw() -> void:
 	if not _field_rect.has_point(mouse):
 		return  # Over the HUD or past the arena: no ring.
 	var radius: float = _stats.radius_of(_kind)
-	var color: Color = VALID_COLOR if _is_spot_valid(mouse, radius) else INVALID_COLOR
+	var valid: bool = _is_spot_valid(mouse, radius)
+	var color: Color = VALID_COLOR if valid else INVALID_COLOR
 	if _preview != null:
 		_preview.tint = color
 	var preview_range: float = 0.0 if _preview_behaviour == null else _preview_behaviour.range_now()
 	draw_arc(mouse, preview_range, 0.0, TAU, RING_POINTS, color, RING_WIDTH)
+	if valid:
+		_draw_link_preview(mouse, radius)  # Only where the tower could stand.
+
+
+## Draws the links the selected tower would form at [param spot] (towers T2c): a faint
+## line to each partner in the link colour and the link names under the ghost.
+func _draw_link_preview(spot: Vector2, radius: float) -> void:
+	if _tower_nodes.is_empty():
+		return
+	var ghost: Dictionary = {"id": PREVIEW_ID, "kind": _kind, "position": spot}
+	var previewed: Array[Dictionary] = LinkRules.links_for(ghost, _link_entries(), _stats.links, _stats.link_distance)
+	if previewed.is_empty():
+		return
+	var names := PackedStringArray()
+	var colors: Array[Color] = []
+	for entry: Dictionary in previewed:
+		var link: Dictionary = entry["link"]
+		var link_color: Color = link["color"]
+		var partner: Tower = _tower_nodes.get(int(entry["partner"])) as Tower
+		if partner != null:
+			draw_line(spot, partner.position, Color(link_color, PREVIEW_LINK_ALPHA), PREVIEW_LINK_WIDTH, true)
+		names.append(String(link["label"]))
+		colors.append(link_color)
+	LinkLines.draw_link_names(self, spot, radius, names, colors)
 
 
 ## Clicks consumed by the HUD buttons never reach this function.
@@ -347,6 +417,78 @@ func _place(record: TowerRecord, spot: Vector2) -> void:
 	_tower_nodes[record.id] = tower
 	if tower.behaviour() is AmplifierBehaviour:
 		_amplifier_count += 1
+	else:
+		_fix_path_factor(record.id, tower.global_position)
+	_refresh_links()
+
+
+## Fondations renforcées: fixes the damage factor of the tower of record id [param id] placed
+## at [param at] (world): 1 + the bonus when [param at] is within the relic's distance of a
+## segment of the wave path; nothing without the relic or a path.
+func _fix_path_factor(id: int, at: Vector2) -> void:
+	var bonus: float = _modifiers.path_tower_damage_bonus()
+	if bonus <= 0.0 or _path == null:
+		return
+	var max_distance: float = _modifiers.path_distance()
+	var points: PackedVector2Array = _path.points
+	for i: int in range(1, points.size()):
+		var nearest: Vector2 = Geometry2D.get_closest_point_to_segment(at, points[i - 1], points[i])
+		if at.distance_squared_to(nearest) <= max_distance * max_distance:
+			_path_factors[id] = 1.0 + bonus
+			return
+
+
+## The links of the placed tower of [param record] (towers T2c): each
+## [code]{ "link": <link data of [member TowerStats.links]>, "partner": int }[/code] (the
+## partner's record id), one per link type; empty when the tower is not placed.
+func links_of(record: TowerRecord) -> Array[Dictionary]:
+	var none: Array[Dictionary] = []
+	if record == null or not _links.has(record.id):
+		return none
+	var found: Array[Dictionary] = _links[record.id]
+	return found
+
+
+## The placed towers as [LinkRules] entries.
+func _link_entries() -> Array[Dictionary]:
+	var placed: Array[Dictionary] = []
+	for id: int in _tower_nodes:
+		var record: TowerRecord = _records.get(id) as TowerRecord
+		if record == null:
+			continue
+		var tower: Tower = _tower_nodes[id]
+		placed.append({"id": id, "kind": record.kind, "position": tower.position})
+	return placed
+
+
+## Recomputes the links of the placed towers and hands the lines and names to draw to
+## the [LinkLines].
+func _refresh_links() -> void:
+	_links = LinkRules.compute(_link_entries(), _stats.links, _stats.link_distance)
+	if _link_lines == null:
+		return
+	var segments: Array[Dictionary] = []
+	var labels: Array[Dictionary] = []
+	var drawn: Dictionary = {}  # Vector2i(smaller id, larger id) -> true.
+	for id: int in _links:
+		var entries: Array[Dictionary] = _links[id]
+		if entries.is_empty():
+			continue
+		var tower: Tower = _tower_nodes[id]
+		var names := PackedStringArray()
+		var colors: Array[Color] = []
+		for entry: Dictionary in entries:
+			var link: Dictionary = entry["link"]
+			names.append(String(link["label"]))
+			colors.append(link["color"] as Color)
+			var partner: int = int(entry["partner"])
+			var pair := Vector2i(mini(id, partner), maxi(id, partner))
+			if drawn.has(pair) or not _tower_nodes.has(partner):
+				continue
+			drawn[pair] = true
+			segments.append({"from": tower.position, "to": (_tower_nodes[partner] as Tower).position, "color": link["color"]})
+		labels.append({"at": tower.position, "radius": tower.radius, "names": names, "colors": colors})
+	_link_lines.show_links(segments, labels)
 
 
 ## The amplifier bonuses at the placed tower of record id [param id] (itself left out), or
@@ -377,7 +519,11 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		if amplifier == null:
 			continue
 		if tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
-			boosts.append(amplifier.boost())
+			var boost: Dictionary = amplifier.boost()
+			var resonance: float = _resonance_bonus(self_id, id)
+			if resonance > 0.0:  # Résonance (towers T2c): this amplifier's damage bonus for this tower.
+				boost["damage"] = maxf(float(boost.get("damage", 0.0)), resonance)
+			boosts.append(boost)
 			if amplifier.is_nexus():
 				nexuses.append(tower)
 	var result: Dictionary = AmplifierRules.combine(boosts)
@@ -386,6 +532,20 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		if not shared.is_empty():
 			result["shared"] = shared
 	return result
+
+
+## Résonance (towers T2c), read from the boosted tower's side: the [code]damage_bonus[/code]
+## of its resonance link when its partner is the amplifier of record id [param amplifier_id],
+## else 0. The tower of [param self_id] (not placed: no link) has one resonance at most.
+func _resonance_bonus(self_id: int, amplifier_id: int) -> float:
+	if not _links.has(self_id):
+		return 0.0
+	var entries: Array[Dictionary] = _links[self_id]
+	for entry: Dictionary in entries:
+		var link: Dictionary = entry["link"]
+		if String(link["id"]) == "resonance" and int(entry["partner"]) == amplifier_id:
+			return float(link["damage_bonus"])
+	return 0.0
 
 
 ## The states shared with the tower of record id [param self_id] by the Nexus towers

@@ -14,6 +14,9 @@ signal died_heavy
 ## Emitted right after [signal died]: where the enemy fell and whether it was burning / frozen at that instant
 ## (cards Brasier éternel and Zéro absolu, see [CardEffects]).
 signal died_with_state(position: Vector2, was_burning: bool, was_frozen: bool)
+## Emitted right after [signal died_with_state] when the killing blow came from a tower
+## (towers T2c: Batterie, Recyclage), see [method KillAttribution.by_tower].
+signal died_by_tower(position: Vector2)
 
 const COLOR := Color(1.0, 0.35, 0.3)  # Disc colour, only used when no sprite sheet was given.
 const DAMAGED_DARKEN := 0.55  # Colour brightness at 0 HP, scaled up to 1 at full HP.
@@ -71,6 +74,7 @@ var _chill_cooldown := 0.0
 var _chill_tower_id := -1
 var _last_freezer_id := -1  # Id of the last tower that froze this enemy; -1 = none.
 var _last_burner_id := -1  # Id of the last cannon whose shells burnt this enemy; -1 = none.
+var _burn_by_tower := false  # The burn was last set or refreshed by a tower (towers T2c).
 
 var _push_left := 0.0  # Seconds of push remaining (étape 3a, Vague).
 var _push_velocity := Vector2.ZERO  # Pixels per second added to the walk while pushed.
@@ -437,9 +441,11 @@ func stun(seconds: float) -> void:
 ## With [param stack_max] above 1 (Napalm level 3) the burn stacks: while the enemy keeps burning
 ## from calls with the same [param damage_per_second], the multiplier grows by 1 per second of
 ## physics frames spent re-applying it, up to [param stack_max] (see [method BurnRules.stacked_dps]).
-func apply_burn(duration: float, damage_per_second: float, burner_id: int = -1, stack_max: float = 1.0) -> void:
+## [param by_tower]: a tower set it; the burn belongs to whoever set or refreshed it last.
+func apply_burn(duration: float, damage_per_second: float, burner_id: int = -1, stack_max: float = 1.0, by_tower: bool = false) -> void:
 	if is_queued_for_deletion():
 		return
+	_burn_by_tower = by_tower
 	var was_burning: bool = _burn_left > 0.0
 	if burner_id >= 0:
 		_last_burner_id = burner_id
@@ -550,6 +556,26 @@ func force_freeze(duration: float, tower_id: int = -1) -> void:
 	_refresh_look()
 
 
+## Short freeze of [param seconds] (towers T2c, Supraconducteur): respects the freeze
+## cooldown already running (nothing during it) but does not arm one, so the frost towers'
+## freeze is not delayed (no cooldown follows it). A freeze already running is only extended,
+## keeping the cooldown that follows it. A new freeze forgets the tower that froze last
+## ([method last_freezer_id] becomes -1).
+func brief_freeze(seconds: float) -> void:
+	if is_queued_for_deletion() or seconds <= 0.0:
+		return
+	if _frozen_left <= 0.0:
+		if _freeze_cooldown_left > 0.0:
+			return
+		_last_freezer_id = -1
+		_freeze_cooldown_after = 0.0  # None is armed when it ends.
+	elif _frozen_left >= seconds:
+		return
+	_frozen_left = maxf(_frozen_left, seconds)
+	_push_left = 0.0
+	_refresh_look()
+
+
 ## Shoves the enemy by [param offset] pixels, spread over [param duration] seconds, on top
 ## of its walk (étape 3a, Vague). Does nothing while frozen or stunned. A new push replaces the
 ## current one. While pushed, the position stays inside [param bounds] (a global rect)
@@ -619,14 +645,16 @@ func _move_pushed(step: Vector2) -> void:
 ## Removes [param amount] hit points; the enemy is freed at zero. A lethal
 ## [param heavy] hit (critical, ability) also emits [signal died_heavy]. [param source]
 ## (&"hero", &"cannon", &"area", &"tower_dot") and [param crit] only choose how the damage number looks.
-func take_damage(amount: float, heavy: bool = false, source: StringName = &"hero", crit: bool = false) -> void:
-	_damage(amount, true, heavy, false, source, crit)
+## [param by_tower]: the hit comes from a tower (towers T2c kill attribution).
+func take_damage(amount: float, heavy: bool = false, source: StringName = &"hero", crit: bool = false, by_tower: bool = false) -> void:
+	_damage(amount, true, heavy, false, source, crit, by_tower)
 
 
 ## Continuous damage (flame cone): like [method take_damage] but without replaying the
 ## hit pose every frame, so the enemy keeps walking while it burns.
-func take_dot_damage(amount: float, source: StringName = &"tower_dot") -> void:
-	_damage(amount, false, false, false, source, false)
+## [param by_tower]: the damage comes from a tower (towers T2c kill attribution).
+func take_dot_damage(amount: float, source: StringName = &"tower_dot", by_tower: bool = false) -> void:
+	_damage(amount, false, false, false, source, false, by_tower)
 
 
 ## Shared by [method take_damage] and the burn (which must not replay the hit pose every frame).
@@ -634,7 +662,9 @@ func take_dot_damage(amount: float, source: StringName = &"tower_dot") -> void:
 ## Combustion (+value on every source while burning) multiplies with the combos already in [param amount],
 ## and so does the frozen vulnerability (towers' base + « Gel mordant », whatever froze the enemy).
 ## The amount removed (after Combustion) is reported to the damage numbers with [param source] and [param crit].
-func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool = false, source: StringName = &"hero", crit: bool = false) -> void:
+## [param by_tower] (ignored for a burn tick, which belongs to the burn's last setter) decides
+## [signal died_by_tower] through [method KillAttribution.by_tower].
+func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool = false, source: StringName = &"hero", crit: bool = false, by_tower: bool = false) -> void:
 	if is_queued_for_deletion():
 		return
 	if (burn_tick or _burn_left > 0.0) and _modifiers != null and _modifiers.has_flag(&"burning_vulnerability"):
@@ -652,6 +682,8 @@ func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool
 		if heavy:
 			died_heavy.emit()
 		died_with_state.emit(global_position, was_burning, _frozen_left > 0.0)
+		if KillAttribution.by_tower(by_tower, burn_tick, _burn_by_tower):
+			died_by_tower.emit(global_position)
 		if is_instance_valid(_damage_numbers):
 			_damage_numbers.flush(self)  # Pending burn / area sum shown now, not lost.
 		queue_free()

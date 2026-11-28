@@ -6,7 +6,9 @@
 ## against the [ChainLimiter]; the ones past the cap are dropped), then a [Crater] when
 ## [member crater_duration] is above 0. The shell vanishes without damage when the
 ## announcement is cancelled (wave end) or the phase leaves COMBAT. Set every member, then add
-## it to the tree (the bullets node).
+## it to the tree (the bullets node). Towers T2c links, on every enemy of the main blast and of
+## the small blasts (not the crater): Bombe incendiaire, a tower burn of [member burn_dps] for
+## [member burn_duration] s; Grêle, a slow to [member hail_slow] for [member hail_duration] s.
 class_name MortarShell
 extends Node2D
 
@@ -51,6 +53,12 @@ var crater_radius: float
 var impact_stun: float = 0.0
 ## Nexus (towers T2b): states set on every enemy of the main blast ([method NexusRules.apply_states]).
 var shared_states: Array = []
+## Bombe incendiaire (towers T2c): burn set on every enemy of a blast (0 seconds: none).
+var burn_dps: float = 0.0
+var burn_duration: float = 0.0
+## Grêle (towers T2c): speed factor and seconds of the slow set on every enemy of a blast (0 seconds: none).
+var hail_slow: float = 1.0
+var hail_duration: float = 0.0
 
 var _time := 0.0
 var _landed := false
@@ -122,7 +130,8 @@ func _explode(center: Vector2) -> void:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue  # Killed earlier in this loop.
 		var slowed: bool = enemy.has_state(&"slowed") or enemy.has_state(&"frozen")
-		enemy.take_damage(damage * (slowed_mult if slowed else 1.0), false, &"cannon")
+		enemy.take_damage(damage * (slowed_mult if slowed else 1.0), false, &"cannon", false, true)
+		_apply_links(enemy)
 		if impact_stun > 0.0 and is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
 			enemy.stun(impact_stun)
 		if not shared_states.is_empty():
@@ -136,12 +145,23 @@ func _explode(center: Vector2) -> void:
 			_show(at, BOMBLET_WORD, bomblet_radius)
 			for enemy: Enemy in _living_enemies_near(at, bomblet_radius):
 				if is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
-					enemy.take_damage(bomblet_damage, false, &"cannon")
+					enemy.take_damage(bomblet_damage, false, &"cannon", false, true)
+					_apply_links(enemy)
 	if crater_duration > 0.0 and is_instance_valid(ground):
 		var crater := Crater.new()
 		crater.setup(crater_radius, crater_duration, crater_slow, state, enemies)
 		ground.add_child(crater)
 		crater.global_position = center
+
+
+## Bombe incendiaire and Grêle on [param enemy], hit by a blast, when it still lives.
+func _apply_links(enemy: Enemy) -> void:
+	if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+		return
+	if burn_duration > 0.0:
+		enemy.apply_burn(burn_duration, burn_dps, -1, 1.0, true)
+	if hail_duration > 0.0:
+		enemy.apply_timed_slow(hail_slow, hail_duration)
 
 
 ## Enemies still alive within [param radius] of [param at] (a snapshot).

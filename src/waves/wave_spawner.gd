@@ -11,6 +11,8 @@ signal wave_started(wave_number: int)
 signal wave_finished(wave_number: int)
 ## Emitted when an enemy is killed (not when one touches the crystal or is freed at the end of the wave).
 signal enemy_killed(position: Vector2)
+## Emitted right after [signal enemy_killed] when a tower dealt the killing blow (towers T2c).
+signal enemy_killed_by_tower(position: Vector2)
 
 # Transitions: IDLE -> SPAWNING (start_wave) -> TRAVELLING (all spawned) -> IDLE (crystal arrived).
 # The crystal arriving ends the wave from SPAWNING or TRAVELLING.
@@ -159,6 +161,7 @@ func _spawn_enemy() -> void:
 	enemy.died.connect(func() -> void:
 		_play_death(enemy, sheet, height)
 		enemy_killed.emit(enemy.global_position))
+	enemy.died_by_tower.connect(func(at: Vector2) -> void: enemy_killed_by_tower.emit(at))
 	_enemies_parent.add_child(enemy)
 
 

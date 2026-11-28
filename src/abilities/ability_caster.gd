@@ -94,6 +94,19 @@ func unlock(slot: StringName) -> void:
 	cooldowns_changed.emit()
 
 
+## Takes [param seconds] off the cooldown running in [param slot], never below 0 (Batterie,
+## towers T2c), and emits [signal cooldowns_changed]. Does nothing when the slot is locked,
+## absent or already ready.
+func reduce_cooldown(slot: StringName, seconds: float) -> void:
+	if not is_unlocked(slot) or seconds <= 0.0:
+		return
+	var left: float = cooldown_left(slot)
+	if left <= 0.0:
+		return
+	_cooldowns[slot] = maxf(left - seconds, 0.0)
+	cooldowns_changed.emit()
+
+
 ## The first of A, E, R that exists and is still locked; [code]&""[/code] when none.
 func next_locked_slot() -> StringName:
 	for slot: StringName in AbilityCatalog.UNLOCK_SLOTS:
