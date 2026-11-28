@@ -117,7 +117,7 @@ func _run_fuse(stats: TowerStats) -> String:
 		return "fuse does not touch the prices"
 	if reserve.upgrade_cost(legend, 1.0) != -1 or reserve.try_upgrade(legend, &"", RICH, 1.0) != -1 or reserve.evolve(legend):
 		return "a legendary is never upgraded or evolved"
-	var kinds: Array[StringName] = [&"tesla", &"choc_thermique"]
+	var kinds: Array[StringName] = [&"choc_thermique", &"tesla"]
 	if reserve.least_owned_kind(kinds) != &"tesla":
 		return "least_owned_kind ignores the legendary"
 	var only_legend: Array[StringName] = [&"choc_thermique"]

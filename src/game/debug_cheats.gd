@@ -137,7 +137,8 @@ func evolve_placed_towers() -> void:
 				continue
 			record.branch = branches[0]
 		record.level = TowerRecord.MAX_LEVEL
-		_reserve.evolve(record)  # Emits the reserve's change (panels, bar).
+		_reserve.evolve(record)
+	_reserve.changed.emit()  # Panels and bar refresh, even when an evolution was refused.
 	_hud.show_banner(BANNER_EVOLVE)
 
 

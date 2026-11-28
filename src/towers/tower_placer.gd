@@ -190,22 +190,36 @@ func _remove_node(id: int) -> void:
 
 
 ## The fusions possible for the placed tower of [param record] (towers T2d): each
-## [code]{ "legendary": StringName, "partner": TowerRecord }[/code] with a placed neighbour whose
-## centre is at most the link distance away ([method FusionRules.options]). None when not placed.
+## [code]{ "legendary": StringName, "partner": TowerRecord, "distance": float }[/code] with a placed
+## neighbour whose centre is at most the link distance away ([method FusionRules.options]; the
+## distance in pixels between the two centres). None when not placed.
 func fusion_options(record: TowerRecord) -> Array[Dictionary]:
 	var none: Array[Dictionary] = []
 	if record == null or not _tower_nodes.has(record.id):
 		return none
 	var at: Vector2 = (_tower_nodes[record.id] as Tower).position
-	var reach: float = _stats.link_distance * _stats.link_distance
+	var options: Array[Dictionary] = FusionRules.options(record, _neighbours_of(record), _stats.legendary_defs())
+	for option: Dictionary in options:  # Tells apart two partners giving the same legendary.
+		var partner: TowerRecord = option["partner"]
+		option["distance"] = at.distance_to((_tower_nodes[partner.id] as Tower).position)
+	return options
+
+
+## The placed records whose centre is at most the link distance from the placed tower of
+## [param record] (itself left out); none when it is not placed.
+func _neighbours_of(record: TowerRecord) -> Array[TowerRecord]:
 	var neighbours: Array[TowerRecord] = []
+	if record == null or not _tower_nodes.has(record.id):
+		return neighbours
+	var at: Vector2 = (_tower_nodes[record.id] as Tower).position
+	var reach: float = _stats.link_distance * _stats.link_distance
 	for id: int in _tower_nodes:
 		if id == record.id:
 			continue
 		var other: TowerRecord = _records.get(id) as TowerRecord
 		if other != null and (_tower_nodes[id] as Tower).position.distance_squared_to(at) <= reach:
 			neighbours.append(other)
-	return FusionRules.options(record, neighbours, _stats.legendary_defs())
+	return neighbours
 
 
 ## Fuses the placed tower of [param record] with its placed neighbour [param partner] into the
@@ -215,7 +229,7 @@ func fusion_options(record: TowerRecord) -> Array[Dictionary]:
 ## [method fusion_options] (nothing changes then).
 func fuse(record: TowerRecord, partner: TowerRecord, legendary_id: StringName) -> TowerRecord:
 	var allowed: bool = false
-	for option: Dictionary in fusion_options(record):
+	for option: Dictionary in FusionRules.options(record, _neighbours_of(record), _stats.legendary_defs()):
 		if option["partner"] == partner and StringName(option["legendary"]) == legendary_id:
 			allowed = true
 			break
@@ -446,13 +460,18 @@ func _record_at(spot: Vector2) -> TowerRecord:
 
 
 ## After a reserve tower is placed, selects the next one of [param kind] still
-## waiting, or falls back to buying that kind.
+## waiting, or falls back to buying that kind. A legendary is never bought (towers T2d): with
+## none of it waiting, the selection falls back to buying the first unlocked kind.
 func _select_next_waiting(kind: StringName) -> void:
 	_selected_record = null
 	for waiting: TowerRecord in _reserve.available():
 		if waiting.kind == kind:
 			_selected_record = waiting
 			break
+	if _selected_record == null and _stats.is_legendary(kind):
+		var unlocked: Array[StringName] = _modifiers.unlocked_towers()
+		_kind = unlocked[0] if not unlocked.is_empty() else _stats.defs()[0].id
+		_apply_preview_sheet()
 	_refresh_preview_behaviour()
 	selection_changed.emit()
 

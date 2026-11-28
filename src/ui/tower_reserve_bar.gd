@@ -61,7 +61,7 @@ func setup(reserve: TowerReserve, placer: TowerPlacer, stats: TowerStats) -> voi
 static func icon_text(record: TowerRecord, kind_label: String, branch_label: String) -> String:
 	var kind_text: String = kind_label
 	if record.legendary:
-		return "%s L" % kind_text.left(1)  # L: légendaire (towers T2d).
+		return "%s L" % kind_text.left(2)  # Two letters (Choc / Cœur…), L: légendaire (towers T2d).
 	var text: String = "%s %d" % [kind_text.left(1), record.level]
 	if branch_label != "":
 		text += " %s" % branch_label.left(1)

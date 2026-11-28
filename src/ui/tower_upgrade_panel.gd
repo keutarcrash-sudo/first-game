@@ -245,10 +245,15 @@ func _add_fusion_rows() -> void:
 	if not _record.evolved or not _fusion_source.is_valid():
 		return
 	var options: Array = _fusion_source.call(_record)
+	var per_legendary: Dictionary = {}  # Legendary id -> number of options giving it.
+	for option: Dictionary in options:
+		per_legendary[option["legendary"]] = int(per_legendary.get(option["legendary"], 0)) + 1
 	for option: Dictionary in options:
 		var partner: TowerRecord = option["partner"]
 		var legendary_id: StringName = option["legendary"]
 		var text: String = "FUSIONNER avec %s → %s" % [_tower_name(partner), kind_label(_stats, legendary_id)]
+		if int(per_legendary[legendary_id]) > 1 and option.has("distance"):
+			text += " (%d px)" % roundi(float(option["distance"]))  # Two partners, same legendary.
 		var button: Button = _make_button(text)
 		button.custom_minimum_size = FUSION_BUTTON_SIZE
 		button.add_theme_color_override(&"font_color", LEGENDARY_COLOR)
