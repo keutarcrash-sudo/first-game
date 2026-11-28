@@ -39,6 +39,52 @@ Dernière couche du chantier des tours : comme les « unions » de Vampire Survi
 - Chaque légendaire reprend l'image de la tour la plus « massive » de sa paire, agrandie de 20 %, avec un halo arc-en-ciel pulsé et une couronne d'étincelles ; pas de nouvelle planche obligatoire.
 - Effets visuels dessinés en code (aura, fissure, geysers, obus célestes), dans le style néon BD.
 
+### 2.4 Précisions (relecture du design)
+
+- **Paires exactes** *(réponse du projet)*. Chaque évolution vient d'une branche précise :
+
+  | Légendaire | Tour 1 | Tour 2 |
+  |---|---|---|
+  | Choc thermique | canon Incendiaire évolué (Volcan) | glace Blizzard évoluée (Cœur de l'hiver) |
+  | Tempête électrique | Tesla Surtension (Orage) | glace Éclats (Avalanche) |
+  | Vortex de feu | lance-flammes Napalm (Dragon) | Tesla Arc (Champ magnétique) |
+  | Artillerie céleste | mortier Grappe (Bombardement) | canon Perforant (Canon de siège) |
+  | Éruption | lance-flammes Souffle (Fournaise) | mortier Sismique (Tremblement) |
+  | Cœur du réseau | amplificateur évolué (Surrégime ou Nexus) | n'importe quelle autre tour évoluée |
+
+  Le panneau peut donc proposer **plusieurs fusions** ; il les liste toutes.
+- **Choc thermique** *(choix de Claude)* :
+  - C'est à sa **mort** qu'un ennemi à la fois brûlé et gelé explose, dans l'aura. Sinon, l'aura ferait exploser chaque ennemi chaque seconde.
+  - Les explosions passent par le plafond par image et peuvent s'enchaîner.
+  - Le gel de l'aura est un gel court qui n'arme pas le temps d'attente.
+- **Cœur du réseau** *(choix de Claude, pour rester lisible)* :
+  - Il **ne tire pas**.
+  - C'est un amplificateur **global** : toutes tes tours posées reçoivent ses bonus, où qu'elles soient. Ces bonus sont ceux de l'amplificateur fusionné : +25 % de dégâts, plus sa cadence s'il était Surrégime, ou le partage d'états s'il était Nexus.
+  - Il se combine avec les autres amplificateurs comme d'habitude : le plus fort l'emporte, bonus par bonus.
+  - La tour sacrifiée avec lui sert de « prix » de la fusion.
+- **Position et image** *(choix de Claude)* :
+  - La légendaire apparaît à la place de la tour dont le panneau est ouvert.
+  - Chaque légendaire a sa planche dans les données, avec un rayon de 18 et une taille ×1,2 :
+
+    | Légendaire | Planche |
+    |---|---|
+    | Choc thermique | glace |
+    | Tempête électrique | Tesla |
+    | Vortex de feu | lance-flammes |
+    | Artillerie céleste | mortier |
+    | Éruption | mortier |
+    | Cœur du réseau | amplificateur |
+- **Liens** *(choix de Claude)* : une légendaire compte comme **ses deux tours d'origine** pour former des liens. Par exemple, le Vortex de feu fait les liens d'un lance-flammes et d'une Tesla.
+- **Portées manquantes** *(choix de Claude)* :
+  - **Tempête électrique** : portée 260, sauts de 120 px.
+  - **Éruption** : fissure vers l'ennemi le plus proche dans 300 px.
+  - **Vortex de feu** : ses 12/s sont des dégâts continus directs, qui s'arrêtent quand l'ennemi sort de l'aura.
+- **Les légendaires et les autres systèmes** *(choix de Claude)* :
+  - Les autres amplificateurs boostent les légendaires, sauf le Cœur du réseau lui-même.
+  - Les légendaires ne s'achètent pas et ne comptent pas comme « type débloqué ». Le Kit de terrain, la Tour de renfort, les boutons d'achat et le mode test F2 les ignorent.
+  - Les effets de mort liés à une branche (Volcan, Fournaise, Avalanche) s'arrêtent une fois la tour fusionnée : la légendaire a ses propres effets.
+- **Mode test** *(choix de Claude)* : nouvelle touche **F5**, qui passe toutes les tours posées au niveau 3 et les fait évoluer. Les fusions deviennent testables en quelques secondes.
+
 ## 3. Boost des tours par l'ultime (R)
 
 Quand le héros lance son **ultime**, les tours posées à **300 px** ou moins de lui sont boostées **5 s** (contour lumineux à la couleur du héros) :
@@ -50,6 +96,12 @@ Quand le héros lance son **ultime**, les tours posées à **300 px** ou moins d
 | Maître de l'eau | Raz-de-marée | les coups des tours **trempent** 2 s et ralentissent de 30 % pendant 1 s |
 
 Les critiques des tours s'affichent en jaune avec « ! » comme ceux du héros.
+
+*Précisions (choix de Claude)* :
+- **Moment du boost** : il est décidé au moment où l'ultime est lancé, pour les tours alors à 300 px ou moins du héros. Il dure 5 s et s'efface à la fin du combat.
+- **Coups concernés** : tous les coups qui font des dégâts (obus, éclairs, explosions, cône de feu), mais pas les tics de brûlure ni de lave.
+- **Critique** : il est tiré par la tour elle-même, en ×2, et ne s'applique que sur un coup direct.
+- **Valeurs** : rangées dans les données, par héros.
 
 ## 4. Non-objectifs
 
@@ -73,4 +125,4 @@ Une seule façon s'impose : prolonger le système générique. Les 6 légendaire
 
 ## 8. Questions ouvertes
 
-Aucune (relecture par le constructeur en cours).
+Aucune (points de relecture tranchés au §2.4 et au §3).
