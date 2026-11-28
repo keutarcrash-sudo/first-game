@@ -246,6 +246,9 @@ func _ready() -> void:
 	_hud.bind_modifiers(modifiers)
 	_hud.bind_items(modifiers, _hero.health())
 	_hud.bind_stats(_hero, modifiers, economy, stats, towers)
+	var alert_pointer := TowerAlertPointer.new()  # Arrow to off-screen towers under attack (towers T3).
+	_hud.add_child(alert_pointer)
+	alert_pointer.setup(_towers, _state, towers.alert_window)
 	_card_screen = CardChoiceScreen.new()
 	add_child(_card_screen)
 	_card_screen.setup(_rarities, _ability_catalog)
