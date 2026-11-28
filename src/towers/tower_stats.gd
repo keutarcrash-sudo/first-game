@@ -1,6 +1,7 @@
 ## Tuning values of the towers (story 004, towers T1, towers T2a). Loaded once from a
 ## JSON file: the shared blocks [code]designation[/code], [code]reserve[/code] (prices),
-## [code]freeze[/code] (freeze rules), [code]chain[/code] (chain-reaction cap) and
+## [code]freeze[/code] (freeze rules), [code]chain[/code] (chain-reaction cap),
+## [code]durability[/code] (life and revive of the towers, towers T3) and
 ## [code]links[/code] (links between neighbouring towers, towers T2c), the
 ## [code]towers[/code] section (tower id -> [TowerDef]: label, behaviour, base_cost,
 ## range, radius, sheet, height_px, optional colours, the behaviour values and the
@@ -19,6 +20,8 @@ const RESERVE_KEYS := ["price_step"]
 const FREEZE_KEYS := ["dwell", "duration", "cooldown", "frozen_vulnerability"]
 const CHAIN_KEYS := ["max_per_frame"]
 const ULT_BOOST_KEYS := ["radius", "duration"]
+## Keys of the durability section (towers T3); [code]revive_fraction[/code] is at most 1.
+const DURABILITY_KEYS := ["base_hp", "evolved_mult", "legendary_mult", "revive_radius", "revive_time", "revive_fraction", "hit_flash", "alert_window"]
 ## Numeric keys of each hero's block of the ult_boost section (towers T2d), by specialization id;
 ## each block also has a [code]color[/code] (the outline of the boosted towers).
 const ULT_BOOST_HERO_KEYS := {
@@ -155,6 +158,22 @@ var link_distance: float
 ## when the ultimate is cast, and seconds the boost lasts.
 var ult_boost_radius: float
 var ult_boost_duration: float
+## Hit points of a basic tower (towers T3); see [method max_hp_for].
+var base_hp: float
+## Multiplier of [member base_hp] for an evolved tower.
+var evolved_hp_mult: float
+## Multiplier of [member base_hp] for a legendary tower (it wins over evolved).
+var legendary_hp_mult: float
+## Pixels from a wreck's centre within which the hero revives it.
+var revive_radius: float
+## Seconds the hero must stay within [member revive_radius] without a break.
+var revive_time: float
+## Fraction of its maximum hit points a revived tower comes back with, in ]0, 1].
+var revive_fraction: float
+## Seconds of the red flash of a tower that is hit.
+var hit_flash: float
+## Seconds after a hit during which an off-screen tower shows a red arrow at the screen edge.
+var alert_window: float
 ## The links, in file order (towers T2c): each the file's object with [code]id[/code] and
 ## [code]label[/code] (String), [code]towers[/code] (two StringName kinds, [code]&"*"[/code]
 ## = any other kind, see [LinkRules]), [code]color[/code] (a [Color]) and its numeric values
@@ -180,6 +199,16 @@ func ult_boost_values(spec_id: StringName) -> Dictionary:
 ## a hero without a boost.
 func ult_boost_color(spec_id: StringName) -> Color:
 	return _ult_boost_colors.get(spec_id, Color(0.0, 0.0, 0.0, 0.0))
+
+
+## Maximum hit points of the tower [param record] (towers T3): [member base_hp], times
+## [member legendary_hp_mult] for a legendary, else times [member evolved_hp_mult] once evolved.
+func max_hp_for(record: TowerRecord) -> float:
+	if record.legendary:
+		return base_hp * legendary_hp_mult
+	if record.evolved:
+		return base_hp * evolved_hp_mult
+	return base_hp
 
 
 ## Every normal tower type, in file order (never the legendaries).
@@ -278,6 +307,12 @@ static func from_data(data: Variant, path: String) -> TowerStats:
 	var ult_boost: Dictionary = _read_section(data, "ult_boost", ULT_BOOST_KEYS, path)
 	if ult_boost.is_empty():
 		return null
+	var durability: Dictionary = _read_section(data, "durability", DURABILITY_KEYS, path)
+	if durability.is_empty():
+		return null
+	if float(durability["revive_fraction"]) > 1.0:
+		push_error("TowerStats: key 'durability.revive_fraction' in '%s' must be at most 1 (got %s)." % [path, durability["revive_fraction"]])
+		return null
 	var hero_boosts: Dictionary = {}
 	for spec_id: String in ULT_BOOST_HERO_KEYS:
 		var block: Dictionary = _read_section(ult_boost, spec_id, ULT_BOOST_HERO_KEYS[spec_id], path + " (section 'ult_boost')")
@@ -339,6 +374,14 @@ static func from_data(data: Variant, path: String) -> TowerStats:
 	stats.chain_max_per_frame = int(chain["max_per_frame"])
 	stats.ult_boost_radius = float(ult_boost["radius"])
 	stats.ult_boost_duration = float(ult_boost["duration"])
+	stats.base_hp = float(durability["base_hp"])
+	stats.evolved_hp_mult = float(durability["evolved_mult"])
+	stats.legendary_hp_mult = float(durability["legendary_mult"])
+	stats.revive_radius = float(durability["revive_radius"])
+	stats.revive_time = float(durability["revive_time"])
+	stats.revive_fraction = float(durability["revive_fraction"])
+	stats.hit_flash = float(durability["hit_flash"])
+	stats.alert_window = float(durability["alert_window"])
 	for spec_id: String in hero_boosts:
 		var block: Dictionary = hero_boosts[spec_id]
 		var values: Dictionary = {}
