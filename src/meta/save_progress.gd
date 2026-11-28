@@ -8,10 +8,33 @@ extends RefCounted
 ## Format version written in the file. A file with another version is ignored.
 const SAVE_VERSION := 1
 
-## Points not spent yet. Never negative.
+## Format 2 (skill web, arbre A): what one hero owns on the [SkillWeb].
+## Its start node is implicit (always placed, never listed in [member nodes]).
+class HeroProgress extends RefCounted:
+	## Crystals available to spend. Never negative.
+	var crystals: int = 0
+	## Crystals earned in total; never goes down, sets the hero's level.
+	var earned: int = 0
+	## Ids of the placed web nodes (not the start), in placing order.
+	var nodes := PackedStringArray()
+
+## Points not spent yet. Never negative. Format 1, removed in arbre A Task 3.
 var total_points := 0
-## Ids of the owned upgrades, in purchase order.
+## Ids of the owned upgrades, in purchase order. Format 1, removed in arbre A Task 3.
 var owned_ids := PackedStringArray()
+## Format 2: progression of each hero, spec id -> [SaveProgress.HeroProgress].
+## Use [method hero] to read or create an entry.
+var heroes: Dictionary = {}
+## Format 2: spec ids unlocked by the old tree, kept whatever the levels.
+var legacy_unlocked := PackedStringArray()
+
+
+## Format 2: the progression of the hero [param spec_id], created empty (and
+## stored) if it is not there yet.
+func hero(spec_id: String) -> SaveProgress.HeroProgress:
+	if not heroes.has(spec_id):
+		heroes[spec_id] = HeroProgress.new()
+	return heroes[spec_id] as HeroProgress
 
 
 ## Reads the progression at [param path]. A missing file gives an empty

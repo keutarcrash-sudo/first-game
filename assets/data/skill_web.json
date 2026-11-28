@@ -1,0 +1,935 @@
+{
+	"crystals": {
+		"base": 5,
+		"waves_per_extra": 2,
+		"intact_bonus": 5
+	},
+	"levels": {
+		"first_step": 20,
+		"step_growth": 5,
+		"base_slots": 4
+	},
+	"respec_refund": 0.5,
+	"sizes": {
+		"small": 5,
+		"notable": 15,
+		"keystone": 40
+	},
+	"hero_unlocks": [
+		{
+			"spec_id": "maitre_feu",
+			"level": 3
+		},
+		{
+			"spec_id": "maitre_eau",
+			"level": 6
+		}
+	],
+	"legacy": {
+		"prices": {
+			"cristal_renforce": 10,
+			"cristal_blinde": 25,
+			"bourse_depart": 10,
+			"depart_en_trombe": 25,
+			"arsenal_feu": 10,
+			"arsenal_glace": 25,
+			"spec_maitre_feu": 15,
+			"spec_maitre_eau": 15
+		},
+		"spec_unlocks": {
+			"spec_maitre_feu": "maitre_feu",
+			"spec_maitre_eau": "maitre_eau"
+		}
+	},
+	"nodes": [
+		{
+			"id": "ar_depart",
+			"display_name": "Départ de l'archer",
+			"description": "Point de départ de l'archer.",
+			"size": "start",
+			"start_for": "archer",
+			"position": [
+				80,
+				750
+			],
+			"links": [
+				"ar_critique_1"
+			],
+			"effects": []
+		},
+		{
+			"id": "ar_critique_1",
+			"display_name": "Visée sûre",
+			"description": "+3 % de chances de coup critique.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				220,
+				750
+			],
+			"links": [
+				"ar_critique_2",
+				"ar_marque_1"
+			],
+			"effects": [
+				{
+					"type": "crit_chance_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ar_critique_2",
+			"display_name": "Visée sûre",
+			"description": "+3 % de chances de coup critique.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				360,
+				650
+			],
+			"links": [
+				"ar_degats_crit",
+				"ar_cadence_1"
+			],
+			"effects": [
+				{
+					"type": "crit_chance_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ar_degats_crit",
+			"display_name": "Pointe affûtée",
+			"description": "Les coups critiques font +0,15 × de dégâts.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				500,
+				580
+			],
+			"links": [
+				"ar_oeil"
+			],
+			"effects": [
+				{
+					"type": "crit_multiplier_bonus",
+					"value": 0.15
+				}
+			]
+		},
+		{
+			"id": "ar_oeil",
+			"display_name": "Œil exercé",
+			"description": "+8 % de chances de coup critique et +0,25 × de dégâts critiques.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				480,
+				440
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "crit_chance_bonus",
+					"value": 0.08
+				},
+				{
+					"type": "crit_multiplier_bonus",
+					"value": 0.25
+				}
+			]
+		},
+		{
+			"id": "ar_marque_1",
+			"display_name": "Marque tenace",
+			"description": "La marque dure 0,5 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				360,
+				850
+			],
+			"links": [
+				"ar_marque_2",
+				"ar_cadence_1"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ar_marque_2",
+			"display_name": "Marque tenace",
+			"description": "La marque dure 0,5 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				500,
+				920
+			],
+			"links": [
+				"ar_traverse"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ar_traverse",
+			"display_name": "Flèches perçantes",
+			"description": "Les flèches traversent 1 ennemi de plus.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				480,
+				1060
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "pierce_bonus",
+					"value": 1
+				}
+			]
+		},
+		{
+			"id": "ar_cadence_1",
+			"display_name": "Main rapide",
+			"description": "+4 % de cadence de tir du héros.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				520,
+				750
+			],
+			"links": [
+				"ar_cadence_2"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "ar_cadence_2",
+			"display_name": "Main rapide",
+			"description": "+4 % de cadence de tir du héros.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				660,
+				780
+			],
+			"links": [
+				"ce_prix_tours"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "fe_depart",
+			"display_name": "Départ du Maître du feu",
+			"description": "Point de départ du Maître du feu.",
+			"size": "start",
+			"start_for": "maitre_feu",
+			"position": [
+				1000,
+				70
+			],
+			"links": [
+				"fe_braise_1"
+			],
+			"effects": []
+		},
+		{
+			"id": "fe_braise_1",
+			"display_name": "Braises",
+			"description": "+0,5 dégât par seconde de brûlure.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1000,
+				190
+			],
+			"links": [
+				"fe_braise_2",
+				"fe_duree_1"
+			],
+			"effects": [
+				{
+					"type": "burn_dps_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "fe_braise_2",
+			"display_name": "Braises",
+			"description": "+0,5 dégât par seconde de brûlure.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				880,
+				280
+			],
+			"links": [
+				"fe_puissance_1",
+				"fe_cadence"
+			],
+			"effects": [
+				{
+					"type": "burn_dps_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "fe_puissance_1",
+			"display_name": "Flamme vive",
+			"description": "+4 % de dégâts du héros.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				780,
+				360
+			],
+			"links": [
+				"fe_combustion"
+			],
+			"effects": [
+				{
+					"type": "hero_damage_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "fe_combustion",
+			"display_name": "Combustion",
+			"description": "Les ennemis en feu subissent +10 % de dégâts.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				680,
+				280
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "burning_vulnerability",
+					"value": 0.1
+				}
+			]
+		},
+		{
+			"id": "fe_duree_1",
+			"display_name": "Feu couvant",
+			"description": "La brûlure dure 0,25 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1120,
+				280
+			],
+			"links": [
+				"fe_duree_2",
+				"fe_cadence"
+			],
+			"effects": [
+				{
+					"type": "burn_duration_bonus",
+					"value": 0.25
+				}
+			]
+		},
+		{
+			"id": "fe_duree_2",
+			"display_name": "Feu couvant",
+			"description": "La brûlure dure 0,25 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1220,
+				360
+			],
+			"links": [
+				"fe_propagation"
+			],
+			"effects": [
+				{
+					"type": "burn_duration_bonus",
+					"value": 0.25
+				}
+			]
+		},
+		{
+			"id": "fe_propagation",
+			"display_name": "Incendie",
+			"description": "Un ennemi qui meurt en brûlant enflamme ses voisins proches.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				1320,
+				280
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "burn_spread_on_death",
+					"radius": 60.0
+				}
+			]
+		},
+		{
+			"id": "fe_cadence",
+			"display_name": "Tir ardent",
+			"description": "+4 % de cadence de tir du héros.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1000,
+				380
+			],
+			"links": [
+				"fe_puissance_2"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "fe_puissance_2",
+			"display_name": "Flamme vive",
+			"description": "+4 % de dégâts du héros.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1000,
+				480
+			],
+			"links": [
+				"ce_peau_dure"
+			],
+			"effects": [
+				{
+					"type": "hero_damage_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "ea_depart",
+			"display_name": "Départ du Maître de l'eau",
+			"description": "Point de départ du Maître de l'eau.",
+			"size": "start",
+			"start_for": "maitre_eau",
+			"position": [
+				1920,
+				750
+			],
+			"links": [
+				"ea_trempe_1"
+			],
+			"effects": []
+		},
+		{
+			"id": "ea_trempe_1",
+			"display_name": "Bruine",
+			"description": "Le trempé dure 0,5 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1780,
+				750
+			],
+			"links": [
+				"ea_trempe_2",
+				"ea_gel_1"
+			],
+			"effects": [
+				{
+					"type": "wet_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ea_trempe_2",
+			"display_name": "Bruine",
+			"description": "Le trempé dure 0,5 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1640,
+				650
+			],
+			"links": [
+				"ea_glace",
+				"ea_froid"
+			],
+			"effects": [
+				{
+					"type": "wet_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ea_glace",
+			"display_name": "Givre",
+			"description": "Les tours de glace ralentissent 5 % plus fort.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1500,
+				580
+			],
+			"links": [
+				"ea_grand_froid"
+			],
+			"effects": [
+				{
+					"type": "frost_slow_factor_mult",
+					"value": 0.95,
+					"min_factor": 0.2
+				}
+			]
+		},
+		{
+			"id": "ea_grand_froid",
+			"display_name": "Grand froid",
+			"description": "Les tours de glace ralentissent 15 % plus fort.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				1520,
+				440
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "frost_slow_factor_mult",
+					"value": 0.85,
+					"min_factor": 0.2
+				}
+			]
+		},
+		{
+			"id": "ea_gel_1",
+			"display_name": "Gel durable",
+			"description": "Le gel dure 0,2 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1640,
+				850
+			],
+			"links": [
+				"ea_gel_2",
+				"ea_froid"
+			],
+			"effects": [
+				{
+					"type": "freeze_duration_bonus",
+					"value": 0.2
+				}
+			]
+		},
+		{
+			"id": "ea_gel_2",
+			"display_name": "Gel durable",
+			"description": "Le gel dure 0,2 s de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1500,
+				920
+			],
+			"links": [
+				"ea_gel_mordant"
+			],
+			"effects": [
+				{
+					"type": "freeze_duration_bonus",
+					"value": 0.2
+				}
+			]
+		},
+		{
+			"id": "ea_gel_mordant",
+			"display_name": "Gel mordant",
+			"description": "Les ennemis gelés subissent +10 % de dégâts.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				1520,
+				1060
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "frozen_vulnerability_bonus",
+					"value": 0.1
+				}
+			]
+		},
+		{
+			"id": "ea_froid",
+			"display_name": "Souffle froid",
+			"description": "+3 % de portée des tours de glace.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1480,
+				750
+			],
+			"links": [
+				"ea_cadence"
+			],
+			"effects": [
+				{
+					"type": "frost_range_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ea_cadence",
+			"display_name": "Flot rapide",
+			"description": "+4 % de cadence de tir du héros.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1340,
+				780
+			],
+			"links": [
+				"ce_pillage"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "ce_cristal_1",
+			"display_name": "Cristal renforcé",
+			"description": "+10 PV max pour le cristal.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1000,
+				800
+			],
+			"links": [
+				"ce_peau_dure",
+				"ce_pillage",
+				"ce_portee",
+				"ce_prix_tours"
+			],
+			"effects": [
+				{
+					"type": "crystal_max_hp_bonus",
+					"value": 10
+				}
+			]
+		},
+		{
+			"id": "ce_peau_dure",
+			"display_name": "Peau dure",
+			"description": "+10 PV max pour le héros.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1000,
+				600
+			],
+			"links": [
+				"ce_pas_leger",
+				"ce_bourse_1"
+			],
+			"effects": [
+				{
+					"type": "hero_max_hp_bonus",
+					"value": 10
+				}
+			]
+		},
+		{
+			"id": "ce_pas_leger",
+			"display_name": "Pas léger",
+			"description": "Le héros se déplace 3 % plus vite.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1140,
+				660
+			],
+			"links": [
+				"ce_pillage"
+			],
+			"effects": [
+				{
+					"type": "move_speed_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ce_pillage",
+			"display_name": "Pillage",
+			"description": "+1 or par ennemi tué.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1200,
+				800
+			],
+			"links": [
+				"ce_aimant"
+			],
+			"effects": [
+				{
+					"type": "gold_per_kill_bonus",
+					"value": 1
+				}
+			]
+		},
+		{
+			"id": "ce_aimant",
+			"display_name": "Aimant",
+			"description": "La portée de ramassage de l'or augmente de 10 %.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1140,
+				940
+			],
+			"links": [
+				"ce_portee",
+				"ce_plus_de_choix"
+			],
+			"effects": [
+				{
+					"type": "pickup_radius_mult",
+					"value": 1.1
+				}
+			]
+		},
+		{
+			"id": "ce_portee",
+			"display_name": "Longue-vue",
+			"description": "+3 % de portée des tours.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1000,
+				1000
+			],
+			"links": [
+				"ce_ameliorations",
+				"ce_cristal_2"
+			],
+			"effects": [
+				{
+					"type": "tower_range_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ce_ameliorations",
+			"display_name": "Bricoleur",
+			"description": "Les améliorations de tours coûtent 3 % moins cher.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				860,
+				940
+			],
+			"links": [
+				"ce_prix_tours",
+				"ce_arsenal"
+			],
+			"effects": [
+				{
+					"type": "upgrade_cost_mult",
+					"value": 0.97
+				}
+			]
+		},
+		{
+			"id": "ce_prix_tours",
+			"display_name": "Bâtisseur",
+			"description": "Les tours coûtent 3 % moins cher.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				800,
+				800
+			],
+			"links": [
+				"ce_bourse_1"
+			],
+			"effects": [
+				{
+					"type": "tower_cost_mult",
+					"value": 0.97
+				}
+			]
+		},
+		{
+			"id": "ce_bourse_1",
+			"display_name": "Petite bourse",
+			"description": "+15 pièces d'or au début de la partie.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				860,
+				660
+			],
+			"links": [
+				"ce_bourse_2"
+			],
+			"effects": [
+				{
+					"type": "starting_gold_bonus",
+					"value": 15
+				}
+			]
+		},
+		{
+			"id": "ce_bourse_2",
+			"display_name": "Petite bourse",
+			"description": "+15 pièces d'or au début de la partie.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				760,
+				600
+			],
+			"links": [
+				"ce_depart_en_trombe"
+			],
+			"effects": [
+				{
+					"type": "starting_gold_bonus",
+					"value": 15
+				}
+			]
+		},
+		{
+			"id": "ce_depart_en_trombe",
+			"display_name": "Départ en trombe",
+			"description": "Choix d'une carte avant la vague 1.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				720,
+				480
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "start_card_choice"
+				}
+			]
+		},
+		{
+			"id": "ce_cristal_2",
+			"display_name": "Cristal renforcé",
+			"description": "+10 PV max pour le cristal.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1000,
+				1120
+			],
+			"links": [
+				"ce_cristal_blinde"
+			],
+			"effects": [
+				{
+					"type": "crystal_max_hp_bonus",
+					"value": 10
+				}
+			]
+		},
+		{
+			"id": "ce_cristal_blinde",
+			"display_name": "Cristal blindé",
+			"description": "+40 PV max pour le cristal.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				1000,
+				1260
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "crystal_max_hp_bonus",
+					"value": 40
+				}
+			]
+		},
+		{
+			"id": "ce_plus_de_choix",
+			"display_name": "Plus de choix",
+			"description": "Une carte de plus proposée à chaque choix.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				1280,
+				1060
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "cards_offered_bonus",
+					"value": 1
+				}
+			]
+		},
+		{
+			"id": "ce_arsenal",
+			"display_name": "Arsenal",
+			"description": "Ajoute « Canons incendiaires » et « Tir brisant » aux cartes possibles.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				720,
+				1080
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "unlock_cards",
+					"card_ids": [
+						"munitions_incendiaires",
+						"tir_brisant"
+					]
+				}
+			]
+		}
+	]
+}
