@@ -13,6 +13,8 @@
 ## Towers T2b, Dragon (evolved Napalm): the cone opens to the evolution's
 ## [code]angle_degrees[/code] (360): the fire burns all around the tower, without aiming, and
 ## is drawn as a ring. Fournaise (evolved Souffle) is a death effect: see [TowerEffects].
+## Towers T2c: Fondations renforcées multiplies the dps and the burn by
+## [method TowerBehaviour.TowerContext.damage_factor]. Vapeur is set off by the frost side of the pair.
 class_name FlameConeBehaviour
 extends TowerBehaviour
 
@@ -75,9 +77,11 @@ func physics_tick(delta: float) -> void:
 	var modifiers: PlayerModifiers = _ctx.modifiers
 	var dps: float = _number("dps", 0.0) * modifiers.damage_multiplier() \
 		* (1.0 + float(amp["damage"])) * (1.0 + float(amp["rate"]))
+	var path_factor: float = _ctx.damage_factor(_record)  # Fondations renforcées (towers T2c): all its damage.
+	dps *= path_factor
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		dps /= modifiers.tier3_fire_rate_factor()  # « Surcharge »: an interval factor, so it divides.
-	var burn_dps: float = _number("burn_dps", 0.0)
+	var burn_dps: float = _number("burn_dps", 0.0) * path_factor
 	var burn_duration: float = _number("burn_duration", 0.0) * (1.0 + float(amp["state"]))  # Catalyseur.
 	var stack_max: float = _number("stack_max", 1.0)  # Only Napalm level 3 has it (l3_stack_max).
 	var push_speed: float = _number("push_speed", 0.0)  # Only Souffle has it.

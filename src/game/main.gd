@@ -633,10 +633,11 @@ func _end_place() -> void:
 		_state.begin_build()
 
 
-## Shows the prepared wave's path and its preview text, and the « VAGUE FINALE ! »
+## Shows the prepared wave's path and its preview text (and hands the path to the placer), and the « VAGUE FINALE ! »
 ## banner when it is the last wave of its world.
 func _on_wave_prepared(wave_number: int, composition: Dictionary, path: CrystalPath) -> void:
 	_path_view.show_path(path)
+	_placer.set_path(path)  # Fondations renforcées (towers T2c).
 	if _decor != null:
 		_decor.show_path(path)
 	_hud.show_wave_preview(wave_number, composition)

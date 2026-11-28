@@ -11,7 +11,11 @@
 ## ([method return_all_towers]). Towers T2c: keeps the links between the placed towers
 ## ([LinkRules]), recomputed at every placement, pick-up and end of wave, served by
 ## [method links_of] and drawn by a [LinkLines] under the towers; the preview also shows
-## the links the tower would form at the cursor.
+## the links the tower would form at the cursor. Fondations renforcées (towers T2c): the
+## wave path comes through [method set_path]; a tower placed within
+## [method PlayerModifiers.path_distance] of it does all its damage x (1 +
+## [method PlayerModifiers.path_tower_damage_bonus]), fixed at the placement (not an amplifier),
+## served by [method path_factor_of].
 class_name TowerPlacer
 extends Node2D
 
@@ -56,6 +60,8 @@ var _selected_record: TowerRecord  # Reserve tower placed by the next click; nul
 var _panel_open: bool = false  # A field click then only dismisses the upgrade panel.
 var _links: Dictionary = {}  # Record id -> Array[Dictionary] of its links ([LinkRules.compute]).
 var _link_lines: LinkLines  # Draws the links; a sibling just under the towers node.
+var _path: CrystalPath  # Path of the prepared wave (Fondations renforcées); null before the first.
+var _path_factors: Dictionary = {}  # Record id -> damage factor fixed at its placement (Fondations).
 
 
 ## Gives the placer its tuning values, the game state (gold and phase), the arena,
@@ -80,6 +86,8 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 	_ctx.state = state
 	_ctx.amp_at = _amp_at
 	_ctx.links_at = links_of
+	_ctx.tower_of = tower_of
+	_ctx.damage_factor_of = path_factor_of
 	var unlocked: Array[StringName] = modifiers.unlocked_towers()
 	_kind = unlocked[0] if not unlocked.is_empty() else stats.defs()[0].id
 	_refresh_preview_behaviour()
@@ -98,6 +106,21 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 ## Gives every tower the chain-effect cap of the [TowerEffects] ([member TowerBehaviour.TowerContext.chain_limiter]).
 func set_chain_limiter(limiter: ChainLimiter) -> void:
 	_ctx.chain_limiter = limiter
+
+
+## Gives the placer the path of the prepared wave (each [code]wave_prepared[/code]), measured
+## at every later placement for Fondations renforcées.
+func set_path(path: CrystalPath) -> void:
+	_path = path
+
+
+## The damage factor fixed at the placement of the tower of [param record] (Fondations
+## renforcées): 1 + the bonus when it was placed near the wave path, else 1 (also when it is not
+## placed). Read by the behaviours ([member TowerBehaviour.TowerContext.damage_factor_of]).
+func path_factor_of(record: TowerRecord) -> float:
+	if record == null:
+		return 1.0
+	return float(_path_factors.get(record.id, 1.0))
 
 
 ## Gives every tower the ground layer (the hazards node, under the characters) for the mortar
@@ -131,6 +154,7 @@ func return_all_towers() -> void:
 		child.queue_free()
 	_records.clear()
 	_tower_nodes.clear()
+	_path_factors.clear()
 	_amplifier_count = 0
 	_refresh_links()
 	_reserve.return_all()
@@ -149,6 +173,7 @@ func pick_up(record: TowerRecord) -> void:
 	tower.queue_free()
 	_records.erase(record.id)
 	_tower_nodes.erase(record.id)
+	_path_factors.erase(record.id)
 	_refresh_links()
 	_reserve.mark_returned(record)
 
@@ -392,7 +417,25 @@ func _place(record: TowerRecord, spot: Vector2) -> void:
 	_tower_nodes[record.id] = tower
 	if tower.behaviour() is AmplifierBehaviour:
 		_amplifier_count += 1
+	else:
+		_fix_path_factor(record.id, tower.global_position)
 	_refresh_links()
+
+
+## Fondations renforcées: fixes the damage factor of the tower of record id [param id] placed
+## at [param at] (world): 1 + the bonus when [param at] is within the relic's distance of a
+## segment of the wave path; nothing without the relic or a path.
+func _fix_path_factor(id: int, at: Vector2) -> void:
+	var bonus: float = _modifiers.path_tower_damage_bonus()
+	if bonus <= 0.0 or _path == null:
+		return
+	var max_distance: float = _modifiers.path_distance()
+	var points: PackedVector2Array = _path.points
+	for i: int in range(1, points.size()):
+		var nearest: Vector2 = Geometry2D.get_closest_point_to_segment(at, points[i - 1], points[i])
+		if at.distance_squared_to(nearest) <= max_distance * max_distance:
+			_path_factors[id] = 1.0 + bonus
+			return
 
 
 ## The links of the placed tower of [param record] (towers T2c): each

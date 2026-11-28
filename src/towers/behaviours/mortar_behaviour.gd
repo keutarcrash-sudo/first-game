@@ -10,7 +10,13 @@
 ## lifetime x (1 + state). « Balles lourdes » multiplies the damage, « Surcharge » shortens
 ## the interval at level 3.
 ## Towers T2c, Barrage link ([method TowerBehaviour.TowerContext.link_of]): interval / (1 +
-## [code]rate_bonus[/code]), multiplied with the other bonuses.
+## [code]rate_bonus[/code]), multiplied with the other bonuses. Bombe incendiaire: every enemy of
+## a blast (main and Grappe ones, not the craters) burns [code]burn_dps[/code] (x the damage
+## factors) for [code]burn_duration[/code] s; Grêle: every such enemy is slowed to [code]slow[/code]
+## for [code]slow_duration[/code] s. Relics: Tourelles jumelles doubles the main shell only (not
+## the Bombardement ones), the second landing [method PlayerModifiers.mortar_twin_offset] px
+## further along the shot; Fondations renforcées, all damage x
+## [method TowerBehaviour.TowerContext.damage_factor].
 ## Towers T2b, Bombardement (evolved Grappe): [code]shells[/code] shells per shot, on as many
 ## different enemies of the ring as possible; the extra ones fall within [code]spread[/code]
 ## px of the target. Every shell past the first counts against the [ChainLimiter] (dropped past
@@ -54,6 +60,11 @@ func physics_tick(delta: float) -> void:
 		return
 	var amp: Dictionary = _ctx.amp_at.call(_tower.global_position, _record.id)
 	_fire(target.global_position, amp)
+	if _ctx.modifiers.twin_turrets():  # Tourelles jumelles (towers T2c): the main shell only.
+		var along: Vector2 = _tower.global_position.direction_to(target.global_position)
+		if along == Vector2.ZERO:
+			along = Vector2.RIGHT
+		_fire(target.global_position + along * _ctx.modifiers.mortar_twin_offset(), amp)
 	if _is_evolved(GRAPPE):
 		_bombard(target, amp)
 	_cooldown = _number("interval", 1.0) / (1.0 + float(amp["rate"]))
@@ -69,7 +80,8 @@ func _fire(at: Vector2, amp: Dictionary) -> void:
 	var direction: Vector2 = _tower.global_position.direction_to(at)
 	if direction != Vector2.ZERO:
 		_tower.set_facing(direction.angle())
-	var damage_factor: float = _ctx.modifiers.damage_multiplier() * (1.0 + float(amp["damage"]))
+	var damage_factor: float = _ctx.modifiers.damage_multiplier() * (1.0 + float(amp["damage"])) \
+		* _ctx.damage_factor(_record)  # Fondations renforcées.
 	var shell := MortarShell.new()
 	shell.state = _ctx.state
 	shell.enemies = _ctx.enemies
@@ -92,6 +104,14 @@ func _fire(at: Vector2, amp: Dictionary) -> void:
 	var shared: Variant = amp.get("shared")
 	if shared is Array:
 		shell.shared_states = shared as Array  # Nexus.
+	var incendiary: Dictionary = _ctx.link_of(_record, "bombe_incendiaire")
+	if not incendiary.is_empty():
+		shell.burn_dps = float(incendiary["burn_dps"]) * damage_factor
+		shell.burn_duration = float(incendiary["burn_duration"])
+	var hail: Dictionary = _ctx.link_of(_record, "grele")
+	if not hail.is_empty():
+		shell.hail_slow = float(hail["slow"])
+		shell.hail_duration = float(hail["slow_duration"])
 	_ctx.bullets.add_child(shell)
 
 

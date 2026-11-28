@@ -44,10 +44,19 @@ class TowerContext:
 	## Array of [code]{ "link": Dictionary, "partner": int }[/code], one per link type). None until
 	## the [TowerPlacer] sets it.
 	var links_at: Callable
+	## Called with a record id, returns its placed [Tower] node or null (towers T2c, Vapeur:
+	## [method TowerPlacer.tower_of]). Always null until the [TowerPlacer] sets it.
+	var tower_of: Callable
+	## Called with a [TowerRecord], returns the factor of all its damage fixed at its placement
+	## (towers T2c, Fondations renforcées: [method TowerPlacer.path_factor_of]). 1 until the
+	## [TowerPlacer] sets it.
+	var damage_factor_of: Callable
 
 	func _init() -> void:
 		amp_at = neutral_amp
 		links_at = neutral_links
+		tower_of = no_tower
+		damage_factor_of = neutral_factor
 
 	## Bonuses of no amplifier: all zero.
 	func neutral_amp(_at: Vector2, _self_id: int) -> Dictionary:
@@ -57,6 +66,19 @@ class TowerContext:
 	func neutral_links(_record: TowerRecord) -> Array[Dictionary]:
 		var none: Array[Dictionary] = []
 		return none
+
+	## Tower of no record: none.
+	func no_tower(_id: int) -> Tower:
+		return null
+
+	## Damage factor of no relic: 1.
+	func neutral_factor(_record: TowerRecord) -> float:
+		return 1.0
+
+	## The damage factor fixed at the placement of the tower of [param record]
+	## ([member damage_factor_of]).
+	func damage_factor(record: TowerRecord) -> float:
+		return float(damage_factor_of.call(record))
 
 	## The data of the link of id [param link_id] (such as [code]"barrage"[/code]) that the tower
 	## of [param record] has right now, or an empty Dictionary. Read at use time, so a tower

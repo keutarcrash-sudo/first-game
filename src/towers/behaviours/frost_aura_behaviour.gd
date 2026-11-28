@@ -14,10 +14,16 @@
 ## (as soon as an enemy is in range once it is due), every enemy in range is frozen for
 ## [code]pulse_freeze[/code] x (1 + state) seconds through [method Enemy.force_freeze], which
 ## ignores the refreeze cooldown; a shock ring spreads over the zone. Avalanche: [TowerEffects].
+## Towers T2c, Vapeur (set off by this side of the frost and flamethrower pair only, so each
+## pair makes one cloud): once every [code]interval[/code] s, as soon as a living enemy stands
+## within [code]search_radius[/code] of the middle of the two towers, a [SteamCloud] of
+## [code]cloud_radius[/code] lasting [code]cloud_duration[/code] s is laid on the nearest one
+## (one [ChainLimiter] effect; refused, it is tried again next frame). COMBAT only.
 class_name FrostAuraBehaviour
 extends TowerBehaviour
 
 const BLIZZARD := &"blizzard"
+const VAPEUR := "vapeur"
 const PULSE_RING_COLOR := Color(0.8, 0.95, 1.0, 0.9)
 const PULSE_RING_WIDTH := 4.0
 const PULSE_RING_SECONDS := 0.4  # The shock ring grows from the tower to the range edge in this time.
@@ -32,6 +38,7 @@ var _wetted: Dictionary = {}  # Instance ids of the enemies frozen by this tower
 var _still_frozen: Dictionary = {}  # Same, built during the current frame, then swapped with _wetted.
 var _pulse_left := 0.0  # Seconds before the next Cœur de l'hiver pulse is due.
 var _ring_left := 0.0  # Seconds the shock ring of the last pulse is still drawn.
+var _steam_left := 0.0  # Seconds before the next Vapeur cloud is due.
 
 
 ## See [method TowerBehaviour.setup].
@@ -98,6 +105,55 @@ func physics_tick(delta: float) -> void:
 	if _ring_left > 0.0:
 		_ring_left = maxf(_ring_left - delta, 0.0)
 		_tower.queue_redraw()
+	_steam_left = maxf(_steam_left - delta, 0.0)
+	if _steam_left <= 0.0:
+		_try_steam()
+
+
+## Vapeur (towers T2c): lays a [SteamCloud] on the living enemy nearest to the middle of this
+## tower and its Vapeur partner, within the link's search radius, and restarts the interval.
+## Nothing (still due) without the link, outside COMBAT, without an enemy there or past the cap.
+func _try_steam() -> void:
+	var steam: Dictionary = _ctx.link_of(_record, VAPEUR)
+	if steam.is_empty() or _ctx.state == null or _ctx.state.phase != GameState.Phase.COMBAT:
+		return
+	var partner: Tower = _partner_tower(VAPEUR)
+	if partner == null:
+		return
+	var middle: Vector2 = (_tower.global_position + partner.global_position) * 0.5
+	var search: float = float(steam["search_radius"])
+	var nearest: Enemy = null
+	var nearest_sq: float = search * search
+	var enemies: Node2D = _ctx.enemies
+	for i: int in enemies.get_child_count():
+		var enemy := enemies.get_child(i) as Enemy
+		if enemy == null or enemy.is_queued_for_deletion():
+			continue
+		var distance_sq: float = middle.distance_squared_to(enemy.global_position)
+		if distance_sq <= nearest_sq:
+			nearest_sq = distance_sq
+			nearest = enemy
+	if nearest == null:
+		return
+	var limiter: ChainLimiter = _ctx.chain_limiter
+	if limiter != null and not limiter.try_consume(Engine.get_process_frames()):
+		return
+	var ground: Node2D = _ctx.ground if _ctx.ground != null else _ctx.bullets
+	var cloud := SteamCloud.new()
+	cloud.setup(float(steam["cloud_radius"]), float(steam["cloud_duration"]), float(steam["slow"]), float(steam["wet"]), _ctx.state, enemies)
+	ground.add_child(cloud)
+	cloud.global_position = nearest.global_position
+	_steam_left = float(steam["interval"])
+
+
+## The placed partner tower of this tower's link [param link_id], or null.
+func _partner_tower(link_id: String) -> Tower:
+	var entries: Array = _ctx.links_at.call(_record)
+	for entry: Dictionary in entries:
+		var data: Dictionary = entry["link"]
+		if String(data["id"]) == link_id:
+			return _ctx.tower_of.call(int(entry["partner"])) as Tower
+	return null
 
 
 ## The shock ring of the last Cœur de l'hiver pulse, growing to the range edge, while it is visible.

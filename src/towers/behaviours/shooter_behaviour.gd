@@ -17,6 +17,10 @@
 ## every shell hit sends a spark of [code]spark_damage[/code] (x the shell's damage multipliers)
 ## to the nearest other enemy within [code]spark_range[/code], one [ChainLimiter] effect each,
 ## drawn as a short line for [constant SPARK_SECONDS].
+## Towers T2c relics: Tourelles jumelles doubles every shell of every shot (Perforant level 3:
+## 4 shells; Canon de siège: 2 giant shells), the two side by side [constant TWIN_GAP] px apart;
+## Fondations renforcées, every damage of the tower (shells, burns, sparks) x
+## [method TowerBehaviour.TowerContext.damage_factor].
 class_name ShooterBehaviour
 extends TowerBehaviour
 
@@ -29,6 +33,8 @@ const OBUS_CHARGES := "obus_charges"
 const SPARK_SECONDS := 0.12
 const SPARK_COLOR := Color(1.0, 0.9, 0.3, 0.95)
 const SPARK_WIDTH := 2.0
+## Tourelles jumelles: pixels between the two shells of a doubled shot (a look, « légèrement écartés »).
+const TWIN_GAP := 10.0
 
 var _tower: Tower
 var _def: TowerDef
@@ -167,19 +173,28 @@ func _fire(target: Enemy, amp: Dictionary) -> void:
 	if branch == PERFORANT and _record.level >= TowerRecord.MAX_LEVEL:
 		shots = maxi(int(_branch_number(PERFORANT, "l3_shots")), 1)
 		spread = deg_to_rad(_branch_number(PERFORANT, "l3_spread_degrees"))
+	var twin: bool = _ctx.modifiers.twin_turrets()  # Tourelles jumelles (towers T2c).
 	for i: int in shots:
 		# Spread evenly around the aim: 2 shells of 8 degrees = -4 and +4.
 		var offset: float = 0.0 if shots == 1 else spread * (float(i) / float(shots - 1) - 0.5)
-		_fire_shell(direction.rotated(offset), branch, amp)
+		var shell_direction: Vector2 = direction.rotated(offset)
+		if twin:
+			var side: Vector2 = shell_direction.orthogonal() * (TWIN_GAP * 0.5)
+			_fire_shell(shell_direction, branch, amp, side)
+			_fire_shell(shell_direction, branch, amp, -side)
+		else:
+			_fire_shell(shell_direction, branch, amp, Vector2.ZERO)
 
 
 ## One shell along [param direction], set up for this tower's [param branch] (&"" below level 2),
-## its damage x (1 + damage) and its burn duration x (1 + state) of the amplifier bonuses [param amp].
-func _fire_shell(direction: Vector2, branch: StringName, amp: Dictionary) -> void:
+## its damage x (1 + damage) and its burn duration x (1 + state) of the amplifier bonuses [param amp],
+## launched [param side] pixels from the tower centre (Tourelles jumelles).
+func _fire_shell(direction: Vector2, branch: StringName, amp: Dictionary, side: Vector2) -> void:
 	var modifiers: PlayerModifiers = _ctx.modifiers
 	var state_factor: float = 1.0 + float(amp["state"])  # Catalyseur.
 	var siege: bool = _is_siege()
-	var damage_factor: float = modifiers.damage_multiplier() * (1.0 + float(amp["damage"]))
+	var path_factor: float = _ctx.damage_factor(_record)  # Fondations renforcées.
+	var damage_factor: float = modifiers.damage_multiplier() * (1.0 + float(amp["damage"])) * path_factor
 	var damage: float = _number("damage") * damage_factor
 	var max_range: float = _number("bullet_max_range")
 	var radius: float = _number("bullet_radius")
@@ -195,9 +210,9 @@ func _fire_shell(direction: Vector2, branch: StringName, amp: Dictionary) -> voi
 		var duration: float = _branch_number(INCENDIAIRE, "burn_duration")
 		if modifiers.burn_duration() > 0.0:
 			duration *= _branch_number(INCENDIAIRE, "card_duration_mult")
-		bullet.set_burn(duration * state_factor, _branch_number(INCENDIAIRE, "burn_dps"), _record.id)
+		bullet.set_burn(duration * state_factor, _branch_number(INCENDIAIRE, "burn_dps") * path_factor, _record.id)
 	else:
-		bullet.set_burn(modifiers.burn_duration() * state_factor, modifiers.burn_damage_per_second(), _record.id)
+		bullet.set_burn(modifiers.burn_duration() * state_factor, modifiers.burn_damage_per_second() * path_factor, _record.id)
 	if siege:
 		bullet.set_pierce(int(_evolution_number("pierce_total")))
 	elif branch == PERFORANT:
@@ -209,7 +224,7 @@ func _fire_shell(direction: Vector2, branch: StringName, amp: Dictionary) -> voi
 	if shared is Array:
 		bullet.set_shared_states(shared as Array)  # Nexus (towers T2b).
 	_ctx.bullets.add_child(bullet)
-	bullet.global_position = _tower.global_position
+	bullet.global_position = _tower.global_position + side
 
 
 ## Base value [param key] of the tower (required and validated by [constant TowerStats.BEHAVIOUR_KEYS]).

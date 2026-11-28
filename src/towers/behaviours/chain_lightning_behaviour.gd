@@ -92,7 +92,8 @@ func draw(canvas: CanvasItem) -> void:
 ## from the last enemy struck, and keeps the line to draw.
 func _strike_chain(first: Enemy, amp: Dictionary) -> void:
 	var damage: float = _number("damage", 0.0) * _number("damage_mult", 1.0) \
-		* _ctx.modifiers.damage_multiplier() * (1.0 + float(amp["damage"]))
+		* _ctx.modifiers.damage_multiplier() * (1.0 + float(amp["damage"])) \
+		* _ctx.damage_factor(_record)  # Fondations renforcées (towers T2c).
 	var wet_mult: float = _number("wet_mult", 1.0)
 	var stun: float = _number("stun", 0.0) * (1.0 + float(amp["state"]))
 	var strikes: int = int(_number("jumps", 0.0)) + 1
