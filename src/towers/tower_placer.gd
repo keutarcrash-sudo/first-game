@@ -18,7 +18,10 @@
 ## served by [method path_factor_of]. Towers T2d: [method fusion_options] lists the fusions of a
 ## placed tower with its neighbours ([FusionRules]); [method fuse] applies one, the legendary
 ## standing where the tower of the panel stood. A legendary counts as its two source kinds for
-## the links ([method FusionRules.link_kinds]).
+## the links ([method FusionRules.link_kinds]). Ultimate boost (towers T2d, spec §3):
+## [method boost_near] boosts the placed towers near the hero for [member TowerStats.ult_boost_duration]
+## seconds (an outline in the hero's colour); their direct hits read it through
+## [member TowerBehaviour.TowerContext.ult_effect_of]; all boosts end when the phase leaves COMBAT.
 class_name TowerPlacer
 extends Node2D
 
@@ -65,6 +68,9 @@ var _links: Dictionary = {}  # Record id -> Array[Dictionary] of its links ([Lin
 var _link_lines: LinkLines  # Draws the links; a sibling just under the towers node.
 var _path: CrystalPath  # Path of the prepared wave (Fondations renforcées); null before the first.
 var _path_factors: Dictionary = {}  # Record id -> damage factor fixed at its placement (Fondations).
+var _boosts: Dictionary = {}  # Record id -> seconds of ultimate boost left (towers T2d).
+var _boost_spec: StringName = &""  # Specialization id of the hero whose ultimate boosted them.
+var _boost_rng: RandomNumberGenerator  # Rolls the boosted towers' crits; null = the global randf().
 
 
 ## Gives the placer its tuning values, the game state (gold and phase), the arena,
@@ -87,10 +93,12 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 	_ctx.modifiers = modifiers
 	_ctx.designator = designator
 	_ctx.state = state
+	_ctx.crystal = crystal
 	_ctx.amp_at = _amp_at
 	_ctx.links_at = links_of
 	_ctx.tower_of = tower_of
 	_ctx.damage_factor_of = path_factor_of
+	_ctx.ult_effect_of = ult_effect_of
 	var unlocked: Array[StringName] = modifiers.unlocked_towers()
 	_kind = unlocked[0] if not unlocked.is_empty() else stats.defs()[0].id
 	_refresh_preview_behaviour()
@@ -104,6 +112,76 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 		add_child(_link_lines)
 	state.phase_changed.connect(_on_phase_changed)
 	_on_phase_changed(state.phase)
+	set_physics_process(false)  # Only while a tower is boosted.
+
+
+## Gives the generator the boosted towers roll their critical hits with (towers T2d).
+func set_boost_rng(rng: RandomNumberGenerator) -> void:
+	_boost_rng = rng
+
+
+## The ultimate of the hero of specialization [param spec_id] was cast at [param hero_position]
+## (towers T2d): the towers placed then within [member TowerStats.ult_boost_radius] of it are
+## boosted for [member TowerStats.ult_boost_duration] seconds (a new cast restarts the time).
+## Nothing outside COMBAT or for a hero without a boost.
+func boost_near(hero_position: Vector2, spec_id: StringName) -> void:
+	if _state == null or _state.phase != GameState.Phase.COMBAT:
+		return
+	if _stats.ult_boost_values(spec_id).is_empty():
+		return
+	var positions: Dictionary = {}
+	for id: int in _tower_nodes:
+		positions[id] = (_tower_nodes[id] as Tower).global_position
+	var reached: Array[int] = UltBoostRules.boosted(positions, hero_position, _stats.ult_boost_radius)
+	if reached.is_empty():
+		return
+	_boost_spec = spec_id
+	var color: Color = _stats.ult_boost_color(spec_id)
+	for id: int in reached:
+		_boosts[id] = _stats.ult_boost_duration
+		(_tower_nodes[id] as Tower).set_boost_outline(color)
+	set_physics_process(true)
+
+
+## What the ultimate boost adds to one direct hit of the tower of [param record] right now
+## ([method UltBoostRules.hit_effect], crit rolled now), or an empty Dictionary when not boosted.
+func ult_effect_of(record: TowerRecord) -> Dictionary:
+	if record == null or not _boosts.has(record.id):
+		var none: Dictionary = {}
+		return none
+	var roll: float = _boost_rng.randf() if _boost_rng != null else randf()
+	return UltBoostRules.hit_effect(_boost_spec, _stats.ult_boost_values(_boost_spec), roll)
+
+
+## True while the tower of record id [param id] is boosted by the ultimate.
+func is_boosted(id: int) -> bool:
+	return _boosts.has(id)
+
+
+func _physics_process(delta: float) -> void:
+	var ended: Array[int] = []
+	for id: int in _boosts:
+		var left: float = float(_boosts[id]) - delta
+		_boosts[id] = left
+		if left <= 0.0:
+			ended.append(id)
+	for id: int in ended:
+		_boosts.erase(id)
+		var tower: Tower = _tower_nodes.get(id) as Tower
+		if tower != null:
+			tower.set_boost_outline(Color(0.0, 0.0, 0.0, 0.0))
+	if _boosts.is_empty():
+		set_physics_process(false)
+
+
+## Ends every ultimate boost at once (outlines removed).
+func _clear_boosts() -> void:
+	for id: int in _boosts:
+		var tower: Tower = _tower_nodes.get(id) as Tower
+		if tower != null:
+			tower.set_boost_outline(Color(0.0, 0.0, 0.0, 0.0))
+	_boosts.clear()
+	set_physics_process(false)
 
 
 ## Gives every tower the chain-effect cap of the [TowerEffects] ([member TowerBehaviour.TowerContext.chain_limiter]).
@@ -158,6 +236,7 @@ func return_all_towers() -> void:
 	_records.clear()
 	_tower_nodes.clear()
 	_path_factors.clear()
+	_boosts.clear()
 	_amplifier_count = 0
 	_refresh_links()
 	_reserve.return_all()
@@ -187,6 +266,7 @@ func _remove_node(id: int) -> void:
 	_records.erase(id)
 	_tower_nodes.erase(id)
 	_path_factors.erase(id)
+	_boosts.erase(id)
 
 
 ## The fusions possible for the placed tower of [param record] (towers T2d): each
@@ -425,6 +505,8 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 	var building: bool = phase == GameState.Phase.BUILD
 	visible = building
 	set_process(building)
+	if phase != GameState.Phase.COMBAT:
+		_clear_boosts()  # The ultimate boost ends with the combat (towers T2d).
 
 
 ## A spot is valid when the tower body is fully inside the arena and overlaps neither the crystal nor a placed tower.
@@ -582,7 +664,8 @@ func amp_of_tower(id: int) -> Dictionary:
 ## the amplifier of record id [param self_id] left out. Towers T2b: when a Nexus covers it,
 ## also [code]"shared"[/code], the light states of the other towers boosted by the Nexus
 ## amplifiers covering it ([method NexusRules.shared_states]; the tower of [param self_id]
-## gives none of its own).
+## gives none of its own). Towers T2d: a Cœur du réseau ([NetworkCoreBehaviour]) is one of
+## these amplifiers and covers the whole field ([method _covers]).
 func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 	if _amplifier_count <= 0:
 		return AmplifierRules.neutral()
@@ -595,7 +678,7 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		var amplifier := tower.behaviour() as AmplifierBehaviour
 		if amplifier == null:
 			continue
-		if tower.global_position.distance_squared_to(at) <= tower.attack_range * tower.attack_range:
+		if _covers(tower, at):
 			var boost: Dictionary = amplifier.boost()
 			var resonance: float = _resonance_bonus(self_id, id)
 			if resonance > 0.0:  # Résonance (towers T2c): this amplifier's damage bonus for this tower.
@@ -609,6 +692,14 @@ func _amp_at(at: Vector2, self_id: int) -> Dictionary:
 		if not shared.is_empty():
 			result["shared"] = shared
 	return result
+
+
+## True when the amplifier [param amplifier] covers [param at]: within its range, or anywhere
+## for a Cœur du réseau (towers T2d, a global amplifier).
+func _covers(amplifier: Tower, at: Vector2) -> bool:
+	if amplifier.behaviour() is NetworkCoreBehaviour:
+		return true
+	return amplifier.global_position.distance_squared_to(at) <= amplifier.attack_range * amplifier.attack_range
 
 
 ## Résonance (towers T2c), read from the boosted tower's side: the [code]damage_bonus[/code]
@@ -626,7 +717,8 @@ func _resonance_bonus(self_id: int, amplifier_id: int) -> float:
 
 
 ## The states shared with the tower of record id [param self_id] by the Nexus towers
-## [param nexuses]: every non-amplifier tower within one of their ranges counts.
+## [param nexuses]: every non-amplifier tower within one of their ranges counts (every one for
+## a Cœur du réseau shared by a Nexus).
 func _nexus_shared(nexuses: Array[Tower], self_id: int) -> Array[Dictionary]:
 	var boosted: Array[Dictionary] = []
 	for id: int in _tower_nodes:
@@ -639,7 +731,7 @@ func _nexus_shared(nexuses: Array[Tower], self_id: int) -> Array[Dictionary]:
 		if record == null:
 			continue
 		for nexus: Tower in nexuses:
-			if nexus.global_position.distance_squared_to(tower.global_position) <= nexus.attack_range * nexus.attack_range:
+			if _covers(nexus, tower.global_position):
 				boosted.append({"id": record.kind, "branch": record.branch, "level": record.level, "evolved": record.evolved, "record": id})
 				break
 	var values: Dictionary = (nexuses[0].behaviour() as AmplifierBehaviour).nexus_values()

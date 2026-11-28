@@ -141,7 +141,7 @@ func _run_bolt(from: Vector2, first: Enemy, strikes: int, damage: float, wet_mul
 		var dealt: float = damage * (wet_mult if enemy.has_state(&"wet") else 1.0)
 		if enemy.has_state(&"burning"):
 			dealt *= burning_mult  # Plasma (1 without the link).
-		enemy.take_damage(dealt, false, &"cannon", false, true)
+		_ctx.tower_hit(enemy, dealt, &"cannon", _record)  # Ultimate boost (towers T2d).
 		if freeze > 0.0 and enemy == first and is_instance_valid(enemy):
 			enemy.brief_freeze(freeze)  # Supraconducteur; ignored on an enemy that just died.
 		if stun > 0.0 and is_instance_valid(enemy):

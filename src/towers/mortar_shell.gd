@@ -60,6 +60,11 @@ var burn_duration: float = 0.0
 var hail_slow: float = 1.0
 var hail_duration: float = 0.0
 
+## Ultimate boost (towers T2d): called with (enemy, damage, source) for every blast hit
+## ([method TowerBehaviour.TowerContext.tower_hit] bound to the firing tower's record);
+## invalid = a plain tower hit.
+var tower_hit: Callable
+
 var _time := 0.0
 var _landed := false
 var _zone: TelegraphZone
@@ -130,7 +135,7 @@ func _explode(center: Vector2) -> void:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue  # Killed earlier in this loop.
 		var slowed: bool = enemy.has_state(&"slowed") or enemy.has_state(&"frozen")
-		enemy.take_damage(damage * (slowed_mult if slowed else 1.0), false, &"cannon", false, true)
+		_hit(enemy, damage * (slowed_mult if slowed else 1.0))
 		_apply_links(enemy)
 		if impact_stun > 0.0 and is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
 			enemy.stun(impact_stun)
@@ -145,13 +150,21 @@ func _explode(center: Vector2) -> void:
 			_show(at, BOMBLET_WORD, bomblet_radius)
 			for enemy: Enemy in _living_enemies_near(at, bomblet_radius):
 				if is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
-					enemy.take_damage(bomblet_damage, false, &"cannon", false, true)
+					_hit(enemy, bomblet_damage)
 					_apply_links(enemy)
 	if crater_duration > 0.0 and is_instance_valid(ground):
 		var crater := Crater.new()
 		crater.setup(crater_radius, crater_duration, crater_slow, state, enemies)
 		ground.add_child(crater)
 		crater.global_position = center
+
+
+## One blast hit of [param amount] on [param enemy], through [member tower_hit] when set.
+func _hit(enemy: Enemy, amount: float) -> void:
+	if tower_hit.is_valid():
+		tower_hit.call(enemy, amount, &"cannon")
+	else:
+		enemy.take_damage(amount, false, &"cannon", false, true)
 
 
 ## Bombe incendiaire and Grêle on [param enemy], hit by a blast, when it still lives.

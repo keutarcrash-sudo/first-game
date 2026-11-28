@@ -9,7 +9,7 @@
 ## [ChainLimiter] and a shard kill throws no shard. The damage takes the card multiplier, the
 ## amplifier [code]damage[/code] bonus and the Fondations factor; [code]rate[/code] shortens the
 ## interval, [code]state[/code] lengthens the freeze and the Nexus states are set on the struck
-## enemies. Bolt and shards are drawn as neon broken lines for [constant BOLT_SECONDS].
+## enemies. « Surcharge » shortens the interval (a legendary is level 3). Bolt and shards are drawn as neon broken lines for [constant BOLT_SECONDS].
 class_name StormBehaviour
 extends TowerBehaviour
 
@@ -65,6 +65,8 @@ func physics_tick(delta: float) -> void:
 		_tower.set_facing(direction.angle())
 	_strike(target, amp)
 	_cooldown = _number("interval") / (1.0 + float(amp["rate"]))
+	if _record.level >= TowerRecord.MAX_LEVEL:
+		_cooldown *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 
 
 ## The last bolt and its shards as neon broken lines, while they are visible.
@@ -101,7 +103,7 @@ func _strike(first: Enemy, amp: Dictionary) -> void:
 		var at: Vector2 = enemy.global_position
 		_bolt.append_array(_broken_segment(from, at))
 		from = at
-		enemy.take_damage(damage, false, &"cannon", false, true)
+		_ctx.tower_hit(enemy, damage, &"cannon", _record)  # Ultimate boost (towers T2d).
 		if enemy.is_queued_for_deletion():
 			kills.append(at)
 		else:
@@ -134,7 +136,7 @@ func _throw_shard(at: Vector2, hops: int, hop_range: float, damage: float) -> vo
 		hit[next.get_instance_id()] = true
 		var to: Vector2 = next.global_position
 		line.append(to)
-		next.take_damage(damage, false, &"area", false, true)
+		_ctx.tower_hit(next, damage, &"area", _record)
 		from = to
 	if line.size() >= 2:
 		_shards.append(line)

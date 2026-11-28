@@ -4,7 +4,8 @@
 ## [code]pull_stop[/code] px) and takes [code]dps[/code] continuous direct damage
 ## ([code]take_dot_damage(..., &"tower_dot", true)[/code]), which stops as soon as it leaves the
 ## aura. The damage takes the card multiplier, the amplifier [code]damage[/code] and
-## [code]rate[/code] bonuses (read every frame, as the flamethrower) and the Fondations factor.
+## [code]rate[/code] bonuses (read every frame, as the flamethrower), the Fondations factor and
+## « Surcharge »; the Nexus states are set at most every [constant SHARE_INTERVAL] s.
 ## A turning spiral of flames is drawn over the aura.
 class_name VortexBehaviour
 extends TowerBehaviour
@@ -15,12 +16,16 @@ const SPIRAL_TURN_SPEED := 1.5  # Radians per second.
 const SPIRAL_TWIST := 2.5  # Radians from the centre to the aura edge.
 const SPIRAL_COLOR := Color(1.0, 0.45, 0.15, 0.35)
 const SPIRAL_WIDTH := 3.0
+## Seconds between two « hits » of the continuous aura for the Nexus shared states (as the
+## flamethrower's [constant FlameConeBehaviour.SHARE_INTERVAL]).
+const SHARE_INTERVAL := 1.0
 
 var _tower: Tower
 var _def: TowerDef
 var _record: TowerRecord
 var _ctx: TowerBehaviour.TowerContext
 var _time := 0.0
+var _share_left := 0.0  # Seconds until the aura sets the Nexus shared states again.
 
 
 ## See [method TowerBehaviour.setup].
@@ -44,6 +49,12 @@ func physics_tick(delta: float) -> void:
 	var dps: float = _number("dps") * _ctx.modifiers.damage_multiplier() \
 		* (1.0 + float(amp["damage"])) * (1.0 + float(amp["rate"])) \
 		* _ctx.damage_factor(_record)  # Fondations renforcées (towers T2c).
+	if _record.level >= TowerRecord.MAX_LEVEL:
+		dps /= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge »: an interval factor, so it divides.
+	_share_left = maxf(_share_left - delta, 0.0)
+	var share: bool = amp.has("shared") and _share_left <= 0.0  # Nexus (towers T2b).
+	if share:
+		_share_left = SHARE_INTERVAL
 	var speed: float = _number("pull_speed")
 	var stop: float = _number("pull_stop")
 	var origin: Vector2 = _tower.global_position
@@ -55,6 +66,8 @@ func physics_tick(delta: float) -> void:
 			continue
 		enemy.pull_towards(origin, speed, stop)
 		enemy.take_dot_damage(dps * delta, &"tower_dot", true)
+		if share:
+			NexusRules.apply_amp(enemy, amp)
 
 
 ## A few turning flame arms over the aura.

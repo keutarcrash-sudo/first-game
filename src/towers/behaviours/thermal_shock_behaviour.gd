@@ -4,7 +4,8 @@
 ## briefly frozen [code]freeze[/code] s ([method Enemy.brief_freeze], which never arms the
 ## refreeze cooldown). The death blast of an enemy both burning and frozen in the aura is done
 ## by [TowerEffects]. The amplifier bonuses are read at every tick: [code]state[/code] lengthens
-## the burn and the freeze, [code]rate[/code] shortens the tick. The burn dps takes the
+## the burn and the freeze, [code]rate[/code] shortens the tick, as « Surcharge » does; the
+## Nexus states are set at every tick. The burn dps takes the
 ## Fondations factor (as the flamethrower burn). A shock ring spreads over the aura at each tick
 ## that touched an enemy.
 class_name ThermalShockBehaviour
@@ -59,10 +60,13 @@ func physics_tick(delta: float) -> void:
 			continue
 		enemy.apply_burn(burn_duration, burn_dps, _record.id, 1.0, true)
 		enemy.brief_freeze(freeze)
+		NexusRules.apply_amp(enemy, amp)  # Nexus (towers T2b); once per tick.
 		touched = true
 	if not touched:
 		return  # Due again next frame: the first enemy to enter is hit at once.
 	_tick_left = _number("tick") / (1.0 + float(amp["rate"]))
+	if _record.level >= TowerRecord.MAX_LEVEL:
+		_tick_left *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 	_ring_left = RING_SECONDS
 
 

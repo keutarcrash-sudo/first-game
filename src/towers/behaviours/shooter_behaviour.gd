@@ -113,7 +113,7 @@ func _spark(from: Vector2, hit_id: int, damage: float, spark_range: float) -> vo
 	if limiter != null and not limiter.try_consume(Engine.get_process_frames()):
 		return
 	var to: Vector2 = target.global_position
-	target.take_damage(damage, false, &"cannon", false, true)
+	_ctx.tower_hit(target, damage, &"cannon", _record)  # Ultimate boost (towers T2d).
 	_sparks.append({"from": from, "to": to, "left": SPARK_SECONDS})
 	_tower.queue_redraw()
 
@@ -205,6 +205,7 @@ func _fire_shell(direction: Vector2, branch: StringName, amp: Dictionary, side: 
 	var bullet := HeroBullet.new()
 	bullet.configure(damage, _number("bullet_speed"), max_range, radius, direction, _ctx.arena_rect)
 	bullet.set_proc_source(&"cannon", _ctx.rules)
+	bullet.set_ult_boost(_ctx.ult_effect.bind(_record))  # Ultimate boost, read at each hit (towers T2d).
 	if branch == INCENDIAIRE:
 		# The branch's own burn; « Munitions incendiaires » makes it last longer.
 		var duration: float = _branch_number(INCENDIAIRE, "burn_duration")

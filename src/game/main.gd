@@ -272,6 +272,7 @@ func _ready() -> void:
 	_placer.set_chain_limiter(tower_effects.limiter())
 	_placer.set_damage_numbers(damage_numbers)
 	_placer.set_ground(hazards)
+	_placer.set_boost_rng(_rng)  # Crits of the towers boosted by the ultimate (towers T2d).
 	tower_effects.set_amp_source(_placer.amp_of_tower)
 	tower_effects.set_ground(hazards, _state)  # Volcan lava pools (towers T2b).
 	tower_effects.set_tower_source(_placer.tower_of)  # Fournaise range (towers T2b).
@@ -344,6 +345,7 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 		_hero.set_visual(spec_sheet, _visuals.height("hero"))
 	_hero.equip(spec, _modifiers, _rng)
 	_caster.equip(_ability_catalog.for_spec(spec.id))
+	_caster.ultimate_cast.connect(_placer.boost_near.bind(StringName(spec.id)))  # Towers T2d, spec §3.
 	_hud.show_specialization(spec)
 	_hud.upgrade_panel().set_hero_spec(StringName(spec.id))  # Evolutions reserved to a hero (towers T2b).
 	if _cheats != null:

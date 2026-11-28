@@ -32,6 +32,7 @@ var _shared_states: Array = []  # Nexus states set at each hit (towers T2b, Nexu
 var _color := COLOR
 var _on_crit: Callable  # Called (deferred) on each critical hit; invalid = none (Tir en rafale).
 var _on_enemy_hit: Callable  # Called after each enemy hit with (position, instance id); invalid = none (Obus chargés).
+var _ult_effect: Callable  # Called at each enemy hit, returns the tower's ultimate boost effect ({} = none); invalid = none.
 
 
 ## Sets the damage source tag (for example [code]&"cannon"[/code]) and the combo
@@ -49,6 +50,13 @@ func set_burn(duration: float, damage_per_second: float, burner_id: int = -1) ->
 	_burn_duration = duration
 	_burn_damage_per_second = damage_per_second
 	_burner_id = burner_id
+
+
+## Makes each enemy hit read the ultimate boost of the tower that fired it (towers T2d):
+## [param effect_source] is called with no argument at the hit and returns
+## [method UltBoostRules.hit_effect] or an empty Dictionary. Call before adding the bullet to the tree.
+func set_ult_boost(effect_source: Callable) -> void:
+	_ult_effect = effect_source
 
 
 ## Makes the bullet soak its target (state « trempé ») for [param duration] seconds
@@ -142,10 +150,17 @@ func _on_hit(target: Node2D) -> void:
 		var dealt: float = damage
 		var enemy := target as Enemy
 		var crit: bool = _archer != null and (_guaranteed_crit or _archer.roll_crit())
+		var heavy: bool = crit  # Only the archer's own crit is a heavy hit (hit-stop); a tower's ult crit is not.
 		if crit:
 			if _on_crit.is_valid():
 				_on_crit.call_deferred()  # Deferred: it adds an arrow, inside a physics signal.
 			dealt *= _archer.crit_multiplier()  # The yellow « N! » damage number replaces the old « CRIT ! » label.
+		var boost: Dictionary = {}
+		if enemy != null and _ult_effect.is_valid():
+			boost = _ult_effect.call()
+			if not boost.is_empty() and bool(boost["crit"]) and not crit:
+				crit = true  # Ultimate boost of the tower (towers T2d): its own crit, shown in yellow.
+				dealt *= float(boost["crit_mult"])
 		if _rules != null and enemy != null:
 			# Resolved now, at impact: the state is the one the enemy has this instant.
 			var proc: ProcRules.Result = _rules.resolve(_source, enemy.has_state)
@@ -153,8 +168,8 @@ func _on_hit(target: Node2D) -> void:
 				dealt *= proc.multiplier
 				_show_effect(target, Vector2.ZERO, "×%s" % String.num(proc.multiplier), ProcEffect.COLOR)
 		if enemy != null:
-			# A critical kill is a heavy one; the source only picks the damage number's colour.
-			enemy.take_damage(dealt, crit, &"cannon" if _source == &"cannon" else &"hero", crit, _source == &"cannon")
+			# The archer's critical kill is a heavy one; the source only picks the damage number's colour.
+			enemy.take_damage(dealt, heavy, &"cannon" if _source == &"cannon" else &"hero", crit, _source == &"cannon")
 		else:
 			target.call(&"take_damage", dealt)
 		# After the hit, so this bullet's own combo ignores its burn or mark; both ignore an enemy the hit killed.
@@ -162,9 +177,11 @@ func _on_hit(target: Node2D) -> void:
 			enemy.apply_burn(_burn_duration, _burn_damage_per_second, _burner_id, 1.0, _source == &"cannon")
 		if enemy != null and _wet_duration > 0.0:
 			enemy.apply_wet(_wet_duration)
+		if enemy != null and not boost.is_empty():
+			UltBoostRules.apply_after_hit(enemy, boost)
 		if enemy != null and not _shared_states.is_empty():
 			NexusRules.apply_states(enemy, _shared_states)
-		if enemy != null and crit:
+		if enemy != null and crit and _archer != null:
 			enemy.apply_mark(_archer.mark_duration())
 		if enemy != null and _on_enemy_hit.is_valid():
 			_on_enemy_hit.call(enemy.global_position, enemy.get_instance_id())

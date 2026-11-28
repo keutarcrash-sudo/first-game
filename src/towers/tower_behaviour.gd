@@ -35,6 +35,9 @@ class TowerContext:
 	## and craters; the wave end cancels the announcements found there. May be null: the
 	## [member bullets] node is used instead.
 	var ground: Node2D
+	## The crystal the enemies attack (towers T2d, Artillerie céleste aims at the enemies nearest
+	## to it). May be null.
+	var crystal: Node2D
 	## Called with a world position and the [TowerRecord] id of the asking tower, returns
 	## the amplifier bonuses there, that amplifier left out ([AmplifierRules]: Dictionary
 	## [code]damage[/code], [code]rate[/code], [code]state[/code]). Neutral until the
@@ -51,9 +54,14 @@ class TowerContext:
 	## (towers T2c, Fondations renforcées: [method TowerPlacer.path_factor_of]). 1 until the
 	## [TowerPlacer] sets it.
 	var damage_factor_of: Callable
+	## Called with a [TowerRecord], returns what the ultimate boost adds to one direct hit of
+	## that tower right now (towers T2d, [method UltBoostRules.hit_effect], the crit rolled by the
+	## tower), or an empty Dictionary when it is not boosted. None until the [TowerPlacer] sets it.
+	var ult_effect_of: Callable
 
 	func _init() -> void:
 		amp_at = neutral_amp
+		ult_effect_of = no_ult_effect
 		links_at = neutral_links
 		tower_of = no_tower
 		damage_factor_of = neutral_factor
@@ -70,6 +78,40 @@ class TowerContext:
 	## Tower of no record: none.
 	func no_tower(_id: int) -> Tower:
 		return null
+
+	## Ultimate boost of no tower: none.
+	func no_ult_effect(_record: TowerRecord) -> Dictionary:
+		var none: Dictionary = {}
+		return none
+
+	## What the ultimate boost adds to one direct hit of the tower of [param record] right now,
+	## or an empty Dictionary ([member ult_effect_of]).
+	func ult_effect(record: TowerRecord) -> Dictionary:
+		return ult_effect_of.call(record)
+
+	## A direct tower hit of [param amount] on [param enemy] ([code]by_tower[/code],
+	## [param source] picks the damage number colour) with the ultimate boost of the tower of
+	## [param record] (towers T2d): x the crit factor shown as a yellow « N! » on a crit, then
+	## its burn, wet state and slow. The record comes last so it can be bound.
+	func tower_hit(enemy: Enemy, amount: float, source: StringName, record: TowerRecord) -> void:
+		var effect: Dictionary = ult_effect(record)
+		if effect.is_empty():
+			enemy.take_damage(amount, false, source, false, true)
+			return
+		var crit: bool = effect["crit"]
+		enemy.take_damage(amount * float(effect["crit_mult"]), false, source, crit, true)  # Not heavy: no hit-stop on tower crits.
+		UltBoostRules.apply_after_hit(enemy, effect)
+
+	## The continuous damage of a flame cone ([method Enemy.take_dot_damage]) with the ultimate
+	## boost of the tower of [param record]: x the crit factor when the tick rolls one (no
+	## yellow number: the dot numbers are grouped), then its burn, wet state and slow.
+	func tower_dot_hit(enemy: Enemy, amount: float, source: StringName, record: TowerRecord) -> void:
+		var effect: Dictionary = ult_effect(record)
+		if effect.is_empty():
+			enemy.take_dot_damage(amount, source, true)
+			return
+		enemy.take_dot_damage(amount * float(effect["crit_mult"]), source, true)
+		UltBoostRules.apply_after_hit(enemy, effect)
 
 	## Damage factor of no relic: 1.
 	func neutral_factor(_record: TowerRecord) -> float:
@@ -116,8 +158,12 @@ static func create(behaviour: StringName) -> TowerBehaviour:
 			return StormBehaviour.new()
 		&"vortex":
 			return VortexBehaviour.new()
-		&"sky_artillery", &"eruption", &"network_core":
-			return TowerBehaviour.new()  # Legendaries (towers T2d): placeholders, they do nothing yet.
+		&"sky_artillery":
+			return SkyArtilleryBehaviour.new()
+		&"eruption":
+			return EruptionBehaviour.new()
+		&"network_core":
+			return NetworkCoreBehaviour.new()
 	push_error("TowerBehaviour: unknown behaviour '%s'." % behaviour)
 	return null
 
