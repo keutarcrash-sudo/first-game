@@ -116,9 +116,17 @@ func _check_unknown_hero(web: SkillWeb) -> String:
 
 
 func _check_invalid(web: SkillWeb) -> String:
-	var negative: Dictionary = _web_data({"archer": {"crystals": -1, "earned": 5, "nodes": []}})
-	if not _is_empty(SaveProgress.from_data(negative, SOURCE, web)):
-		return "negative_crystals_empty"
+	var negative: Dictionary = _web_data({"archer": {"crystals": -1, "earned": 5, "nodes": []},
+			"maitre_feu": {"crystals": 6, "earned": 8, "nodes": []},
+			"maitre_eau": "pas un objet"})
+	negative["legacy_unlocked"] = ["maitre_eau"]
+	var kept: SaveProgress = SaveProgress.from_data(negative, SOURCE, web)
+	if kept.heroes.has("archer") or kept.heroes.has("maitre_eau"):
+		return "invalid_hero_dropped_alone"
+	if not kept.heroes.has("maitre_feu") or kept.hero("maitre_feu").crystals != 6 or kept.hero("maitre_feu").earned != 8:
+		return "invalid_hero_others_kept"
+	if kept.legacy_unlocked != PackedStringArray(["maitre_eau"]):
+		return "invalid_hero_legacy_kept"
 	var unknown_version: Dictionary = _web_data({"archer": {"crystals": 1, "earned": 5, "nodes": []}})
 	unknown_version["version"] = 99
 	if not _is_empty(SaveProgress.from_data(unknown_version, SOURCE, web)):

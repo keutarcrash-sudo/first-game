@@ -96,7 +96,8 @@ static func load_web(path: String, web: SkillWeb) -> SaveProgress:
 ## available and earned; the old Maître du feu / de l'eau unlocks are kept in
 ## [member legacy_unlocked]; [member converted] is set. Version 2 is checked
 ## against [param web]: unknown heroes and unknown, start or repeated nodes are
-## dropped with a warning (nothing is refunded). Any other version or an invalid
+## dropped with a warning (nothing is refunded); a hero entry with invalid
+## values is dropped alone. Any other version or an invalid top-level
 ## value gives an empty progression and a warning, never an error.
 static func from_data(data: Variant, source: String, web: SkillWeb) -> SaveProgress:
 	if not data is Dictionary:
@@ -206,14 +207,14 @@ static func _from_legacy(dict: Dictionary, source: String, web: SkillWeb) -> Sav
 	return progress
 
 
-# Format 2, checked against [param web]; empty progression on any invalid value.
+# Format 2, checked against [param web]. Invalid top-level keys give an empty
+# progression; an invalid hero entry drops only that hero.
 static func _from_web(dict: Dictionary, source: String, web: SkillWeb) -> SaveProgress:
-	var empty := SaveProgress.new()
 	var raw_heroes: Variant = dict.get("heroes")
 	var raw_unlocked: Variant = dict.get("legacy_unlocked", [])
 	if not raw_heroes is Dictionary or not raw_unlocked is Array:
 		push_warning("SaveProgress: '%s' has invalid 'heroes' or 'legacy_unlocked'; starting with an empty progression." % source)
-		return empty
+		return SaveProgress.new()
 	var progress := SaveProgress.new()
 	var hero_dict: Dictionary = raw_heroes
 	for spec_id: Variant in hero_dict:
@@ -222,15 +223,15 @@ static func _from_web(dict: Dictionary, source: String, web: SkillWeb) -> SavePr
 			continue
 		var raw: Variant = hero_dict[spec_id]
 		if not raw is Dictionary:
-			push_warning("SaveProgress: '%s' key 'heroes.%s' is not an object; starting with an empty progression." % [source, spec_id])
-			return empty
+			push_warning("SaveProgress: '%s' key 'heroes.%s' is not an object; this hero is ignored." % [source, spec_id])
+			continue
 		var entry_dict: Dictionary = raw
 		var crystals: Variant = entry_dict.get("crystals")
 		var earned: Variant = entry_dict.get("earned")
 		var raw_nodes: Variant = entry_dict.get("nodes")
 		if not _is_count(crystals) or not _is_count(earned) or not raw_nodes is Array:
-			push_warning("SaveProgress: '%s' key 'heroes.%s' has invalid crystals, earned or nodes; starting with an empty progression." % [source, spec_id])
-			return empty
+			push_warning("SaveProgress: '%s' key 'heroes.%s' has invalid crystals, earned or nodes; this hero is ignored." % [source, spec_id])
+			continue
 		var entry: HeroProgress = progress.hero(str(spec_id))
 		entry.crystals = int(crystals)
 		entry.earned = int(earned)
