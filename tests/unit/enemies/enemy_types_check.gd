@@ -20,12 +20,13 @@ func _run() -> String:
 	var types: EnemyTypes = EnemyTypes.load_from_file(TYPES_PATH)
 	if types == null:
 		return "the shipped enemy_types.json loads"
-	if types.all().size() != 3:
-		return "three types shipped"
+	if types.all().size() != 4:
+		return "four types shipped"
 	var cases: Array = [
 		["goblin", 1, GOBLIN_BASE], ["goblin", 9, GOBLIN_BASE],
 		["kamikaze", 2, 0], ["kamikaze", 3, 1], ["kamikaze", 4, 2], ["kamikaze", 5, 3],
 		["artilleur", 4, 0], ["artilleur", 5, 1], ["artilleur", 6, 1], ["artilleur", 7, 2],
+		["saboteur", 3, 0], ["saboteur", 4, 1], ["saboteur", 5, 1], ["saboteur", 6, 2],
 	]
 	for c: Array in cases:
 		var got: int = types.count_for(c[0], c[1], GOBLIN_BASE)
@@ -60,21 +61,47 @@ func _run() -> String:
 		return "refuses duplicate ids"
 	if EnemyTypes.from_data([], "test") != null:
 		return "refuses a non-object file"
+	return _check_saboteur_validation(good)
+
+
+## Validation of the saboteur keys (towers T3): tower_damage, strike_interval, outline_color.
+func _check_saboteur_validation(good: Dictionary) -> String:
+	var saboteur: Dictionary = good.duplicate()
+	for key: String in ["fuse", "radius", "crystal_damage", "hero_damage"]:
+		saboteur.erase(key)
+	saboteur["behaviour"] = "saboteur"
+	saboteur["tower_damage"] = 10.0
+	saboteur["strike_interval"] = 1.0
+	saboteur["outline_color"] = [1.0, 0.54, 0.12]
+	if EnemyTypes.from_data({"types": [saboteur]}, "test") == null:
+		return "a valid saboteur is accepted"
+	var broken: Array = [
+		["saboteur missing tower_damage", func(d: Dictionary) -> void: d.erase("tower_damage")],
+		["saboteur strike_interval 0", func(d: Dictionary) -> void: d["strike_interval"] = 0.0],
+		["saboteur outline_color of 2 numbers", func(d: Dictionary) -> void: d["outline_color"] = [1.0, 0.5]],
+		["saboteur outline_color above 1", func(d: Dictionary) -> void: d["outline_color"] = [1.0, 2.0, 0.0]],
+		["saboteur outline_color as text", func(d: Dictionary) -> void: d["outline_color"] = "orange"],
+	]
+	for b: Array in broken:
+		var copy: Dictionary = saboteur.duplicate(true)
+		(b[1] as Callable).call(copy)
+		if EnemyTypes.from_data({"types": [copy]}, "test") != null:
+			return "refuses: %s" % b[0]
 	return ""
 
 
 ## Wave composition by type (étape 5a, spec §8bis) and its preview text.
 func _check_composition(types: EnemyTypes) -> String:
 	var wave_5: Dictionary = types.composition(5, 18, 1.0)
-	if wave_5 != {"goblin": 18, "kamikaze": 3, "artilleur": 1}:
+	if wave_5 != {"goblin": 18, "kamikaze": 3, "artilleur": 1, "saboteur": 1}:
 		return "composition(5, 18, 1.0) = %s" % wave_5
-	if wave_5.keys() != ["goblin", "kamikaze", "artilleur"]:
+	if wave_5.keys() != ["goblin", "kamikaze", "artilleur", "saboteur"]:
 		return "composition lists the types in file order"
 	var final_mult := 1.5
 	var wave_8: Dictionary = types.composition(8, 27, final_mult)
-	if wave_8.size() != 3:
-		return "composition(8, 27, 1.5) holds the three types"
-	for type_id: String in ["goblin", "kamikaze", "artilleur"]:
+	if wave_8.size() != 4:
+		return "composition(8, 27, 1.5) holds the four types"
+	for type_id: String in ["goblin", "kamikaze", "artilleur", "saboteur"]:
 		var expected: int = roundi(types.count_for(type_id, 8, 27) * final_mult)
 		if wave_8.get(type_id) != expected:
 			return "composition(8, 27, 1.5)[%s] = %s, expected %d" % [type_id, wave_8.get(type_id), expected]

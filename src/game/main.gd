@@ -216,6 +216,7 @@ func _ready() -> void:
 	add_child(_impact)
 	_impact.setup(impact_stats, _camera, _state)
 	_spawner.set_enemy_types(enemy_types, enemy_sheets, _hero, _impact, hazards, _state, _rng)
+	_spawner.set_tower_targets(_towers)  # Saboteurs attack the placed towers (towers T3).
 	# Floating damage numbers are optional: a missing or invalid damage_numbers.json
 	# (error already logged) only leaves the hits without numbers.
 	var damage_number_model: DamageNumberModel = DamageNumberModel.load_from_file(DAMAGE_NUMBERS_PATH)
@@ -297,11 +298,12 @@ func _ready() -> void:
 	_caster.set_impact(_impact)
 	_caster.setup(_state, _hero, _enemies, _bullets, _field_rect, modifiers, rules)
 	_hud.bind_abilities(_caster, bar_style)
-	if OS.is_debug_build():  # Mode test (F1-F5), never in the published export.
+	if OS.is_debug_build():  # Mode test (F1-F6), never in the published export.
 		_cheats = DebugCheats.new()
 		add_child(_cheats)
 		_cheats.setup(_state, modifiers, towers, _catalog, _item_catalog, _crystal, _hud)
 		_cheats.set_tower_build(_reserve, _placer)  # F5 (towers T2d).
+		_cheats.set_spawner(_spawner)  # F6 (towers T3).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup(_skill_tree)
