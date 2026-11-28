@@ -275,6 +275,7 @@ func _ready() -> void:
 	tower_effects.set_amp_source(_placer.amp_of_tower)
 	tower_effects.set_ground(hazards, _state)  # Volcan lava pools (towers T2b).
 	tower_effects.set_tower_source(_placer.tower_of)  # Fournaise range (towers T2b).
+	tower_effects.set_damage_factor_source(_placer.path_factor_of)  # Fondations renforcées (towers T2c).
 	_hud.bind_tower_build(towers, modifiers, _reserve, _placer, _state)
 	_hud.tower_kind_chosen.connect(_placer.select_purchase)
 	_hud.reserve_record_chosen.connect(_placer.select_record)
