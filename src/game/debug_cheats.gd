@@ -3,7 +3,8 @@
 ## published web export. Not an autoload. F1 gives gold, F2 unlocks every tower, F3 gives
 ## every item and every evolution-requirement card fitting the chosen hero, F4 ends the
 ## current wave through the normal path (the crystal arrives), F5 (towers T2d) takes every
-## placed tower to level 3 (its first branch if none) and evolves it. A small « MODE TEST » text
+## placed tower to level 3 (its first branch if none) and evolves it, F6 (towers T3) spawns
+## [constant SABOTEUR_COUNT] saboteurs during a wave. A small « MODE TEST » text
 ## sits bottom-right; a short banner confirms each shortcut.
 class_name DebugCheats
 extends Node
@@ -22,6 +23,10 @@ const BANNER_NO_HERO := "CHOISIS D'ABORD UN HÉROS"
 const BANNER_WAVE := "FIN DE VAGUE"
 const BANNER_NO_WAVE := "PAS DE VAGUE EN COURS"
 const BANNER_EVOLVE := "TOURS POSÉES ÉVOLUÉES"
+const BANNER_SABOTEURS := "%d SABOTEURS"
+## Enemy type and count spawned by F6 (debug only, not a gameplay value).
+const SABOTEUR_TYPE := "saboteur"
+const SABOTEUR_COUNT := 3
 
 var _state: GameState
 var _modifiers: PlayerModifiers
@@ -32,6 +37,7 @@ var _crystal: Crystal
 var _hud: CrystalHud
 var _reserve: TowerReserve
 var _placer: TowerPlacer
+var _spawner: WaveSpawner
 var _spec_id := ""
 var _spec_chosen := false
 
@@ -74,6 +80,11 @@ func setup(state: GameState, modifiers: PlayerModifiers, towers: TowerStats, cat
 func set_tower_build(reserve: TowerReserve, placer: TowerPlacer) -> void:
 	_reserve = reserve
 	_placer = placer
+
+
+## Gives F6 the wave spawner (towers T3). Call once, after [method setup].
+func set_spawner(spawner: WaveSpawner) -> void:
+	_spawner = spawner
 
 
 ## Records the chosen hero ([member SpecializationDef.id]): F3 gives only what fits it.
@@ -142,6 +153,16 @@ func evolve_placed_towers() -> void:
 	_hud.show_banner(BANNER_EVOLVE)
 
 
+## F6 (towers T3): spawns [constant SABOTEUR_COUNT] saboteurs at the usual spawn point
+## ([method WaveSpawner.spawn_extra]). Only in COMBAT, during a wave.
+func spawn_saboteurs() -> void:
+	if _spawner == null or _state.phase != GameState.Phase.COMBAT or not _crystal.is_travelling():
+		_hud.show_banner(BANNER_NO_WAVE)
+		return
+	_spawner.spawn_extra(SABOTEUR_TYPE, SABOTEUR_COUNT)
+	_hud.show_banner(BANNER_SABOTEURS % SABOTEUR_COUNT)
+
+
 func _input(event: InputEvent) -> void:
 	if _state == null or event.is_echo():
 		return
@@ -155,6 +176,8 @@ func _input(event: InputEvent) -> void:
 		end_wave()
 	elif event.is_action_pressed(&"debug_evolve_all"):
 		evolve_placed_towers()
+	elif event.is_action_pressed(&"debug_saboteurs"):
+		spawn_saboteurs()
 	else:
 		return
 	get_viewport().set_input_as_handled()

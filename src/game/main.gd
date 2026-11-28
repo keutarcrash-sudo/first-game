@@ -216,6 +216,7 @@ func _ready() -> void:
 	add_child(_impact)
 	_impact.setup(impact_stats, _camera, _state)
 	_spawner.set_enemy_types(enemy_types, enemy_sheets, _hero, _impact, hazards, _state, _rng)
+	_spawner.set_tower_targets(_towers)  # Saboteurs attack the placed towers (towers T3).
 	# Floating damage numbers are optional: a missing or invalid damage_numbers.json
 	# (error already logged) only leaves the hits without numbers.
 	var damage_number_model: DamageNumberModel = DamageNumberModel.load_from_file(DAMAGE_NUMBERS_PATH)
@@ -245,6 +246,9 @@ func _ready() -> void:
 	_hud.bind_modifiers(modifiers)
 	_hud.bind_items(modifiers, _hero.health())
 	_hud.bind_stats(_hero, modifiers, economy, stats, towers)
+	var alert_pointer := TowerAlertPointer.new()  # Arrow to off-screen towers under attack (towers T3).
+	_hud.add_child(alert_pointer)
+	alert_pointer.setup(_towers, _state, towers.alert_window)
 	_card_screen = CardChoiceScreen.new()
 	add_child(_card_screen)
 	_card_screen.setup(_rarities, _ability_catalog)
@@ -260,6 +264,7 @@ func _ready() -> void:
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: designator.clear())
 	_reserve = TowerReserve.new(towers)  # Empty at the start of a run.
 	_placer.setup(towers, _state, _field_rect, _crystal, _towers, _enemies, _bullets, rules, modifiers, designator, _reserve)
+	_placer.set_hero(_hero)  # The hero revives the wrecked towers (towers T3).
 	var tower_sheets: Dictionary = {}  # Tower id -> SpriteSheet; a tower whose sheet fails is shown without an image.
 	for def: TowerDef in towers.defs() + towers.legendary_defs():  # Legendaries reuse a sheet (towers T2d).
 		var tower_sheet: SpriteSheet = _sheet_for(def.sheet_path)
@@ -296,11 +301,12 @@ func _ready() -> void:
 	_caster.set_impact(_impact)
 	_caster.setup(_state, _hero, _enemies, _bullets, _field_rect, modifiers, rules)
 	_hud.bind_abilities(_caster, bar_style)
-	if OS.is_debug_build():  # Mode test (F1-F5), never in the published export.
+	if OS.is_debug_build():  # Mode test (F1-F6), never in the published export.
 		_cheats = DebugCheats.new()
 		add_child(_cheats)
 		_cheats.setup(_state, modifiers, towers, _catalog, _item_catalog, _crystal, _hud)
 		_cheats.set_tower_build(_reserve, _placer)  # F5 (towers T2d).
+		_cheats.set_spawner(_spawner)  # F6 (towers T3).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup(_skill_tree)

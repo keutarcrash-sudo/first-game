@@ -5,7 +5,7 @@
 class_name EnemyTypes
 extends RefCounted
 
-const BEHAVIOURS: Array[String] = ["contact", "kamikaze", "artillery"]
+const BEHAVIOURS: Array[String] = ["contact", "kamikaze", "artillery", "saboteur"]
 const COMMON_KEYS: Array[String] = ["hp_mult", "speed_mult", "height_px"]
 ## Names shown in the wave previews (étape 5a): singular and plural, non-empty strings.
 const NAME_KEYS: Array[String] = ["display_name", "display_plural"]
@@ -13,7 +13,10 @@ const BEHAVIOUR_KEYS: Dictionary = {
 	"contact": [],
 	"kamikaze": ["fuse", "radius", "crystal_damage", "hero_damage"],
 	"artillery": ["stand_off", "fire_interval", "telegraph", "radius", "aim_spread", "crystal_damage", "hero_damage"],
+	"saboteur": ["tower_damage", "strike_interval", "outline_color"],
 }
+## Behaviour keys holding a colour: an array of 3 numbers (red, green, blue) between 0 and 1.
+const COLOR_KEYS: Array[String] = ["outline_color"]
 ## base_count value meaning "the wave's own enemy_count from waves.json".
 const WAVE_BASE_COUNT := -1
 
@@ -65,6 +68,11 @@ static func from_data(data: Variant, source: String) -> EnemyTypes:
 			return null
 		var keys: Array = COMMON_KEYS + (BEHAVIOUR_KEYS[type["behaviour"]] as Array)
 		for key: String in keys:
+			if COLOR_KEYS.has(key):
+				if not _is_color(type.get(key)):
+					push_error("EnemyTypes: key '%s.%s' in '%s' must be an array of 3 numbers between 0 and 1." % [where, key, source])
+					return null
+				continue
 			if not _is_number(type.get(key)) or type[key] <= 0:
 				push_error("EnemyTypes: key '%s.%s' in '%s' must be a positive number." % [where, key, source])
 				return null
@@ -138,3 +146,12 @@ func preview_text(counts: Dictionary) -> String:
 
 static func _is_number(value: Variant) -> bool:
 	return value is float or value is int
+
+
+static func _is_color(value: Variant) -> bool:
+	if not value is Array or (value as Array).size() != 3:
+		return false
+	for channel: Variant in value:
+		if not _is_number(channel) or channel < 0 or channel > 1:
+			return false
+	return true

@@ -15,6 +15,7 @@
 	"chain": {
 		"max_per_frame": 12
 	},
+	"durability": { "base_hp": 80, "evolved_mult": 1.5, "legendary_mult": 2.5, "revive_radius": 60, "revive_time": 2.0, "revive_fraction": 0.5, "hit_flash": 0.15, "alert_window": 1.5 },
 	"ult_boost": {
 		"radius": 300,
 		"duration": 5.0,

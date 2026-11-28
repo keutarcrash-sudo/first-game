@@ -40,6 +40,7 @@ var _hp_multiplier := 1.0
 var _modifiers: PlayerModifiers
 var _damage_numbers: DamageNumbers
 var _frozen_vulnerability := 0.0
+var _tower_targets: Node2D  # Node whose Tower children the saboteurs attack (towers T3); null = none.
 
 
 func _ready() -> void:
@@ -82,6 +83,28 @@ func set_modifiers(modifiers: PlayerModifiers) -> void:
 ## ([member TowerStats.frozen_vulnerability]). Optional: 0 without this call.
 func set_frozen_vulnerability(value: float) -> void:
 	_frozen_vulnerability = value
+
+
+## Gives every enemy spawned from now on the node whose [Tower] children the saboteurs
+## attack (towers T3, the node [method TowerPlacer.setup] receives). Optional: without it a
+## saboteur walks to the crystal like a goblin.
+func set_tower_targets(towers: Node2D) -> void:
+	_tower_targets = towers
+
+
+## Spawns [param count] extra enemies of [param type_id] now, at the usual random spawn point
+## and with the same wiring as the wave's own (mode test F6, towers T3). They are not part of
+## the wave's queue: the wave still ends when the crystal arrives, which frees them too.
+## Ignored between waves (nothing would free them) and for an unknown type (error printed).
+func spawn_extra(type_id: String, count: int) -> void:
+	if _state == State.IDLE or _types == null:
+		return
+	var type: Dictionary = _types.get_type(type_id)
+	if type.is_empty():
+		push_error("WaveSpawner: unknown enemy type '%s'." % type_id)
+		return
+	for i: int in count:
+		_spawn_type(type)
 
 
 func _physics_process(delta: float) -> void:
@@ -147,13 +170,18 @@ func set_damage_numbers(numbers: DamageNumbers) -> void:
 
 
 func _spawn_enemy() -> void:
-	var type: Dictionary = _queue.pop_back()
+	_spawn_type(_queue.pop_back())
+
+
+## Creates one enemy of [param type] (an [EnemyTypes] entry) with every wiring and adds it.
+func _spawn_type(type: Dictionary) -> void:
 	var enemy := Enemy.new()
 	enemy.setup(_stats, _stats.enemy_base_hp * _hp_multiplier, _random_spawn_point(), _crystal)
 	enemy.setup_type(type, _hero, _impact, _hazards_parent, _game_state, _field_rect, _rng)
 	enemy.set_modifiers(_modifiers)
 	enemy.set_frozen_vulnerability(_frozen_vulnerability)
 	enemy.set_damage_numbers(_damage_numbers)
+	enemy.set_tower_targets(_tower_targets)
 	var sheet: SpriteSheet = _sheets.get(type["id"])
 	var height: float = type["height_px"]
 	if sheet != null:

@@ -48,6 +48,10 @@ const FUSE_TINT_AMOUNT := 0.8
 const RING_HEIGHT_RATIO := 0.32  # With a sprite, state rings have radius height_px x this, around the silhouette centre.
 const RING_UNDER_WIDTH := 2.0  # Black under-ring: this many pixels wider on each side of every ring.
 const HIT_POSE_SECONDS := 0.2  # The hit animation plays this long, once per hit.
+const SABOTEUR_OUTLINE_WIDTH := 5.0  # Saboteur outline (towers T3), drawn under the other state marks.
+const SABOTEUR_PULSE_PERIOD := 0.6  # Seconds of one bright-dim-bright pulse of that outline.
+const SABOTEUR_PULSE_DARKEN := 0.45  # How much darker the outline gets at the dim end of the pulse.
+const CONTACT_EPSILON := 0.01  # Pixels of float rounding allowed when a saboteur stops exactly at contact distance.
 
 var _sprite: DirectionalSprite
 var _visual_height := 0.0
@@ -96,6 +100,7 @@ var _hp: float
 var _max_hp: float
 var _kamikaze: KamikazeBehaviour  # Set by setup_type for the "kamikaze" behaviour; null otherwise.
 var _artillery: ArtilleryBehaviour  # Set by setup_type for the "artillery" behaviour; null otherwise.
+var _saboteur: SaboteurBehaviour  # Set by setup_type for the "saboteur" behaviour; null otherwise.
 
 
 ## Sets stats, hit points ([param hp]), spawn position and target. Call before adding the enemy to the tree.
@@ -125,6 +130,15 @@ func setup_type(type: Dictionary, hero: Hero, impact: ImpactFeedback, hazards_pa
 			_kamikaze = KamikazeBehaviour.new(type, _crystal, hero, impact, hazards_parent, state)
 		"artillery":
 			_artillery = ArtilleryBehaviour.new(type, _crystal, hero, impact, hazards_parent, state, field_rect, rng)
+		"saboteur":
+			_saboteur = SaboteurBehaviour.new(type)
+
+
+## Gives a saboteur the node whose [Tower] children it attacks (towers T3). Does nothing for
+## the other types. Call after [method setup_type].
+func set_tower_targets(towers: Node2D) -> void:
+	if _saboteur != null:
+		_saboteur.set_towers(towers)
 
 
 ## Gives the enemy the card modifiers read every frame (Combustion, Marée montante). Optional:
@@ -247,17 +261,34 @@ func _physics_process(delta: float) -> void:
 		_pull_velocity = Vector2.ZERO
 	# The crystal moves, so the target is read again every frame.
 	var target: Vector2 = _crystal.global_position
+	# A saboteur walks to its tower instead while one stands (towers T3); re-chosen every frame.
+	var tower: Tower = _saboteur.target(global_position) if _saboteur != null else null
+	var tower_contact := 0.0
+	if tower != null:
+		target = tower.global_position
+		tower_contact = tower.radius + _radius
 	var fusing: bool = _kamikaze != null and _kamikaze.is_fusing()
-	if _frozen_left <= 0.0 and _stun_left <= 0.0 and not fusing:  # A stunned artillery neither walks nor shoots.
+	var can_act: bool = _frozen_left <= 0.0 and _stun_left <= 0.0 and not fusing  # A stunned artillery neither walks nor shoots.
+	if can_act:
 		if _artillery != null:
 			global_position = _artillery.next_position(global_position, target, _speed * _slow_factor * delta, _radius)
 			_artillery.tick_fire(global_position, delta)
+		elif tower != null:
+			# Stops at contact distance, never inside the tower.
+			var step: float = minf(_speed * _slow_factor * delta, maxf(global_position.distance_to(target) - tower_contact, 0.0))
+			global_position = global_position.move_toward(target, step)
 		else:
 			position = position.move_toward(target, _speed * _slow_factor * delta)
 	if _sprite != null:
 		_update_visual(target)
 	if fusing:
 		_refresh_look()  # The fuse blinks red.
+	if _saboteur != null:
+		queue_redraw()  # The outline pulses.
+		if tower != null:
+			if can_act and global_position.distance_to(target) <= tower_contact + CONTACT_EPSILON:
+				_saboteur.tick_strike(tower, delta)
+			return  # A saboteur with a target never touches the crystal.
 	if _artillery != null:
 		return  # The artillery never touches the crystal: it shoots from afar.
 	if _stun_left > 0.0:
@@ -305,6 +336,10 @@ func _draw() -> void:
 		ring_radius = _visual_height * RING_HEIGHT_RATIO
 	else:
 		draw_circle(Vector2.ZERO, _radius, _body_color())
+	if _saboteur != null:
+		var pulse: float = 0.5 + 0.5 * cos(TAU * Time.get_ticks_msec() / 1000.0 / SABOTEUR_PULSE_PERIOD)
+		var outline: Color = _saboteur.outline_color().darkened(SABOTEUR_PULSE_DARKEN * (1.0 - pulse))
+		_draw_ring(center, ring_radius, outline, SABOTEUR_OUTLINE_WIDTH)
 	if _burn_left > 0.0:
 		_draw_ring(center, ring_radius, BURNING_TINT, BURNING_RING_WIDTH)
 	if _wet_left > 0.0:
