@@ -15,6 +15,19 @@
 	"chain": {
 		"max_per_frame": 12
 	},
+	"links": {
+		"distance": 120.0,
+		"list": [
+			{ "id": "vapeur", "label": "Vapeur", "towers": ["flamethrower", "frost"], "color": "#bfe9ff", "interval": 3.0, "cloud_radius": 70.0, "cloud_duration": 2.0, "slow": 0.7, "wet": 2.0, "search_radius": 140.0 },
+			{ "id": "supraconducteur", "label": "Supraconducteur", "towers": ["tesla", "frost"], "color": "#7fe0ff", "freeze": 0.3 },
+			{ "id": "bombe_incendiaire", "label": "Bombe incendiaire", "towers": ["mortar", "flamethrower"], "color": "#ff7a2e", "burn_dps": 6.0, "burn_duration": 3.0 },
+			{ "id": "obus_charges", "label": "Obus chargés", "towers": ["cannon", "tesla"], "color": "#ffe14d", "spark_damage": 6.0, "spark_range": 100.0 },
+			{ "id": "grele", "label": "Grêle", "towers": ["mortar", "frost"], "color": "#9fdcff", "slow": 0.6, "slow_duration": 1.5 },
+			{ "id": "barrage", "label": "Barrage", "towers": ["cannon", "mortar"], "color": "#ff9a1f", "rate_bonus": 0.2 },
+			{ "id": "plasma", "label": "Plasma", "towers": ["tesla", "flamethrower"], "color": "#ff4fd8", "burning_mult": 2.0 },
+			{ "id": "resonance", "label": "Résonance", "towers": ["amplifier", "*"], "color": "#b44bff", "damage_bonus": 0.4 }
+		]
+	},
 	"towers": {
 		"cannon": {
 			"label": "Canon",
