@@ -1,0 +1,145 @@
+## Mode test (docs/superpowers/specs/2026-11-28-mode-test-design.md): development shortcuts,
+## created by main only in a debug build ([method OS.is_debug_build]), never in the
+## published web export. Not an autoload. F1 gives gold, F2 unlocks every tower, F3 gives
+## every item and every evolution-requirement card fitting the chosen hero, F4 ends the
+## current wave through the normal path (the crystal arrives). A small « MODE TEST » text
+## sits bottom-right; a short banner confirms each shortcut.
+class_name DebugCheats
+extends Node
+
+## Gold given by F1 (debug only, not a gameplay value).
+const GOLD_AMOUNT := 1000
+## Canvas layer of the « MODE TEST » text: above the HUD.
+const LABEL_LAYER := 50
+const LABEL_TEXT := "MODE TEST"
+const LABEL_FONT_SIZE := 12
+const LABEL_MARGIN := 8.0
+const BANNER_GOLD := "+%d OR"
+const BANNER_TOWERS := "TOUTES LES TOURS"
+const BANNER_ITEMS := "OBJETS ET CARTES D'ÉVOLUTION"
+const BANNER_NO_HERO := "CHOISIS D'ABORD UN HÉROS"
+const BANNER_WAVE := "FIN DE VAGUE"
+const BANNER_NO_WAVE := "PAS DE VAGUE EN COURS"
+
+var _state: GameState
+var _modifiers: PlayerModifiers
+var _towers: TowerStats
+var _catalog: CardCatalog
+var _item_catalog: ItemCatalog
+var _crystal: Crystal
+var _hud: CrystalHud
+var _spec_id := ""
+var _spec_chosen := false
+
+
+func _ready() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = LABEL_LAYER
+	add_child(layer)
+	var label := Label.new()
+	label.text = LABEL_TEXT
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override(&"font_size", LABEL_FONT_SIZE)
+	label.modulate = Color(1.0, 1.0, 1.0, 0.6)
+	label.anchor_left = 1.0
+	label.anchor_top = 1.0
+	label.anchor_right = 1.0
+	label.anchor_bottom = 1.0
+	label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	label.offset_right = -LABEL_MARGIN
+	label.offset_bottom = -LABEL_MARGIN
+	label.offset_left = -LABEL_MARGIN
+	label.offset_top = -LABEL_MARGIN
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	layer.add_child(label)
+
+
+## Gives the shortcuts what they act on. Call once, right after adding the node.
+func setup(state: GameState, modifiers: PlayerModifiers, towers: TowerStats, catalog: CardCatalog, item_catalog: ItemCatalog, crystal: Crystal, hud: CrystalHud) -> void:
+	_state = state
+	_modifiers = modifiers
+	_towers = towers
+	_catalog = catalog
+	_item_catalog = item_catalog
+	_crystal = crystal
+	_hud = hud
+
+
+## Records the chosen hero ([member SpecializationDef.id]): F3 gives only what fits it.
+func set_spec(spec_id: String) -> void:
+	_spec_id = spec_id
+	_spec_chosen = true
+
+
+## F1: adds [constant GOLD_AMOUNT] gold.
+func give_gold() -> void:
+	_state.add_gold(GOLD_AMOUNT)
+	_hud.show_banner(BANNER_GOLD % GOLD_AMOUNT)
+
+
+## F2: unlocks every tower type.
+func unlock_all_towers() -> void:
+	for def: TowerDef in _towers.defs():
+		_modifiers.unlock_tower(def.id)
+	_hud.show_banner(BANNER_TOWERS)
+
+
+## F3: takes every item and every card an evolution requires, when it fits the chosen
+## hero ([code]requires_spec[/code] empty or the hero's), skipping what is already owned.
+func give_evolution_kit() -> void:
+	if not _spec_chosen:
+		_hud.show_banner(BANNER_NO_HERO)
+		return
+	for item: ItemDef in _item_catalog.all():
+		if _fits_hero(item.requires_spec) and not _modifiers.owns_item(item.id):
+			_modifiers.take_item(item)
+	for card: CardDef in _evolution_cards():
+		if _fits_hero(card.requires_spec) and _modifiers.stacks_of(card.id) == 0:
+			_modifiers.take(card)
+	_hud.show_banner(BANNER_ITEMS)
+
+
+## F4: ends the wave being fought as if the crystal had arrived (normal end-of-wave
+## path: card choice, world map). Only in COMBAT.
+func end_wave() -> void:
+	if _state.phase != GameState.Phase.COMBAT or not _crystal.is_travelling():
+		_hud.show_banner(BANNER_NO_WAVE)
+		return
+	_hud.show_banner(BANNER_WAVE)
+	_crystal.arrive_now()
+
+
+func _input(event: InputEvent) -> void:
+	if _state == null or event.is_echo():
+		return
+	if event.is_action_pressed(&"debug_gold"):
+		give_gold()
+	elif event.is_action_pressed(&"debug_towers"):
+		unlock_all_towers()
+	elif event.is_action_pressed(&"debug_items"):
+		give_evolution_kit()
+	elif event.is_action_pressed(&"debug_end_wave"):
+		end_wave()
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _fits_hero(requires_spec: String) -> bool:
+	return requires_spec.is_empty() or requires_spec == _spec_id
+
+
+# The cards named by a [code]requires_card[/code] evolution, each once, in tower order.
+func _evolution_cards() -> Array[CardDef]:
+	var ids: Dictionary = {}
+	for def: TowerDef in _towers.defs():
+		for branch: StringName in def.evolutions:
+			var evolution: Dictionary = def.evolutions[branch]
+			if evolution.has("requires_card"):
+				ids[String(evolution["requires_card"])] = true
+	var found: Array[CardDef] = []
+	for card: CardDef in _catalog.cards:
+		if ids.has(card.id):
+			found.append(card)
+	return found

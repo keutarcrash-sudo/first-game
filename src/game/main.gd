@@ -83,6 +83,7 @@ var _map_screen: WorldMapScreen
 var _shop_screen: ShopScreen
 var _treasure_screen: TreasureScreen
 var _rest_screen: RestScreen
+var _cheats: DebugCheats  # Mode test shortcuts, debug builds only (null otherwise).
 
 @onready var _towers: Node2D = $Towers
 @onready var _placer: TowerPlacer = $TowerPlacer
@@ -288,6 +289,10 @@ func _ready() -> void:
 	_caster.set_impact(_impact)
 	_caster.setup(_state, _hero, _enemies, _bullets, _field_rect, modifiers, rules)
 	_hud.bind_abilities(_caster, bar_style)
+	if OS.is_debug_build():  # Mode test (F1-F4), never in the published export.
+		_cheats = DebugCheats.new()
+		add_child(_cheats)
+		_cheats.setup(_state, modifiers, towers, _catalog, _item_catalog, _crystal, _hud)
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup(_skill_tree)
@@ -334,6 +339,8 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 	_caster.equip(_ability_catalog.for_spec(spec.id))
 	_hud.show_specialization(spec)
 	_hud.upgrade_panel().set_hero_spec(StringName(spec.id))  # Evolutions reserved to a hero (towers T2b).
+	if _cheats != null:
+		_cheats.set_spec(spec.id)
 	_hud.refresh_stats()
 	var abilities: Dictionary = _ability_catalog.for_spec(spec.id)
 	var is_unlocked := func(ability_id: String) -> bool:
