@@ -49,7 +49,7 @@ func _physics_process(delta: float) -> void:
 			inside.append(enemy)
 	for enemy: Enemy in inside:
 		if is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
-			enemy.take_dot_damage(_dps * delta, &"tower_dot")
+			enemy.take_dot_damage(_dps * delta, &"tower_dot", true)
 	queue_redraw()
 
 

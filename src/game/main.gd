@@ -157,6 +157,9 @@ func _ready() -> void:
 	modifiers.heal_requested.connect(_crystal.heal)
 	modifiers.hero_heal_requested.connect(_hero.health().heal)
 	modifiers.free_tower_requested.connect(_on_free_tower_requested)
+	modifiers.field_kit_requested.connect(_give_field_kit)
+	# Batterie (towers T2c): a tower kill takes time off the ultimate's (R) cooldown.
+	_spawner.enemy_killed_by_tower.connect(func(_position: Vector2) -> void: _caster.reduce_cooldown(&"r", modifiers.ult_refund_on_tower_kill()))
 	_hero.health().set_regen_active(false)
 	_spawner.wave_started.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(true))
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(false))
@@ -460,6 +463,8 @@ func _end_card_choice() -> void:
 	if _world_run.is_final_wave(_state.waves_completed):
 		_world_run.world += 1
 		_world_run.start_world(_map_generator.generate(_rng))
+		if _modifiers.has_field_kit():
+			_give_field_kit()
 		_hud.show_banner(WORLD_BANNER % _world_run.world)
 		# The map covers the HUD layer: it opens once the banner has been seen.
 		get_tree().create_timer(CrystalHud.BANNER_SECONDS).timeout.connect(_open_new_world_map)
@@ -720,6 +725,15 @@ func _on_upgrade_clicked(upgrade_id: String) -> void:
 func _on_replay_pressed() -> void:
 	get_tree().paused = false
 	get_tree().reload_current_scene()
+
+
+## Kit de terrain (towers T2c): a free base tower of each unlocked kind (amplifier included)
+## joins the reserve; when the item is taken, then at each new world.
+func _give_field_kit() -> void:
+	if _reserve == null or _modifiers == null:
+		return
+	for kind: StringName in _modifiers.unlocked_towers():
+		_reserve.add_free(kind)
 
 
 ## « Tour de renfort »: a free base tower of the least owned unlocked kind joins the reserve.

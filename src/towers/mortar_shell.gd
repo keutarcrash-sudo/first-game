@@ -122,7 +122,7 @@ func _explode(center: Vector2) -> void:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue  # Killed earlier in this loop.
 		var slowed: bool = enemy.has_state(&"slowed") or enemy.has_state(&"frozen")
-		enemy.take_damage(damage * (slowed_mult if slowed else 1.0), false, &"cannon")
+		enemy.take_damage(damage * (slowed_mult if slowed else 1.0), false, &"cannon", false, true)
 		if impact_stun > 0.0 and is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
 			enemy.stun(impact_stun)
 		if not shared_states.is_empty():
@@ -136,7 +136,7 @@ func _explode(center: Vector2) -> void:
 			_show(at, BOMBLET_WORD, bomblet_radius)
 			for enemy: Enemy in _living_enemies_near(at, bomblet_radius):
 				if is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
-					enemy.take_damage(bomblet_damage, false, &"cannon")
+					enemy.take_damage(bomblet_damage, false, &"cannon", false, true)
 	if crater_duration > 0.0 and is_instance_valid(ground):
 		var crater := Crater.new()
 		crater.setup(crater_radius, crater_duration, crater_slow, state, enemies)

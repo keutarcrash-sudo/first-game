@@ -137,9 +137,9 @@ func _explode(at: Vector2, cannon_id: int, kind: StringName, volcano: bool) -> v
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue  # Killed earlier in this same loop.
 		# Hit first, then burn: only an enemy already burning from this branch explodes when killed here.
-		enemy.take_damage(damage, false, &"area")
+		enemy.take_damage(damage, false, &"area", false, true)
 		if not enemy.is_queued_for_deletion():
-			enemy.apply_burn(duration, dps, cannon_id)
+			enemy.apply_burn(duration, dps, cannon_id, 1.0, true)
 
 
 ## The record of a placed evolved level 3 Souffle flamethrower whose range covers [param at]
@@ -177,9 +177,9 @@ func _furnace_blast(at: Vector2, furnace_id: int, kind: StringName) -> void:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue
 		# Hit first, then burn: only an enemy already burning sets off a new burst when killed here.
-		enemy.take_damage(damage, false, &"area")
+		enemy.take_damage(damage, false, &"area", false, true)
 		if not enemy.is_queued_for_deletion():
-			enemy.apply_burn(duration, dps, -1)
+			enemy.apply_burn(duration, dps, -1, 1.0, true)
 
 
 func _shatter(at: Vector2, frost_id: int, kind: StringName, freezes: bool, avalanche: bool) -> void:
@@ -203,7 +203,7 @@ func _shatter(at: Vector2, frost_id: int, kind: StringName, freezes: bool, avala
 
 ## One shard hit on [param enemy]: [param damage], then (level 3) the freeze of [param freeze] s.
 func _shard_hit(enemy: Enemy, damage: float, freezes: bool, freeze: float, frost_id: int) -> void:
-	enemy.take_damage(damage, false, &"area")
+	enemy.take_damage(damage, false, &"area", false, true)
 	if freezes and not enemy.is_queued_for_deletion():
 		enemy.freeze_from(freeze, _stats.freeze_cooldown, frost_id)
 

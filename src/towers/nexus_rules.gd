@@ -72,6 +72,7 @@ static func apply_amp(enemy: Enemy, amp: Dictionary) -> void:
 
 
 ## Sets every state of [param states] (built by [method shared_states]) on [param enemy].
+## Only towers share these states, so the burn is marked as set by a tower (towers T2c).
 static func apply_states(enemy: Enemy, states: Array) -> void:
 	for entry: Variant in states:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
@@ -79,7 +80,7 @@ static func apply_states(enemy: Enemy, states: Array) -> void:
 		var state: Dictionary = entry as Dictionary
 		match StringName(state.get("state", &"")):
 			&"burn":
-				enemy.apply_burn(float(state["duration"]), float(state["dps"]))
+				enemy.apply_burn(float(state["duration"]), float(state["dps"]), -1, 1.0, true)
 			&"slow":
 				enemy.apply_timed_slow(float(state["factor"]), float(state["duration"]))
 			&"wet":

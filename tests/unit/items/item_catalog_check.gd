@@ -38,8 +38,8 @@ func _run() -> String:
 	var catalog: ItemCatalog = ItemCatalog.load_from_file(ITEMS_PATH, rarities, specs, rules, abilities)
 	if catalog == null:
 		return "load_items"
-	if catalog.all().size() != 12:
-		return "twelve_items"
+	if catalog.all().size() != 18:
+		return "eighteen_items"
 	var expected: Dictionary = {&"common": 60, &"uncommon": 100, &"rare": 150, &"epic": 220, &"legendary": 300}
 	var seen_rarity: Dictionary = {}
 	for item: ItemDef in catalog.all():

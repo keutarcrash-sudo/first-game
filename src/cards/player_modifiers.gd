@@ -17,6 +17,9 @@ signal hero_heal_requested(amount: float)
 signal free_tower_requested
 ## Emitted after the set of unlocked towers changes ([method unlock_tower], [method set_starting_towers]).
 signal towers_unlocked_changed
+## Emitted once when the « field_kit » item is taken (Kit de terrain, towers T2c): one free
+## base tower of each unlocked kind is due now (and again at each new world, see [method has_field_kit]).
+signal field_kit_requested
 
 ## Cooldown reductions never go below this share of the base cooldown (-75 % at most).
 const MIN_COOLDOWN_FACTOR := 0.25
@@ -68,6 +71,13 @@ var _crystal_reduction := 0.0
 var _tower_cost_mult := 1.0
 var _upgrade_cost_mult := 1.0
 var _gold_kill_mult := 1.0
+var _twin_turrets := false  # Tourelles jumelles (towers T2c).
+var _mortar_twin_offset := 0.0
+var _ult_refund := 0.0  # Batterie: seconds off the R cooldown per tower kill.
+var _gold_on_tower_kill := 0  # Recyclage.
+var _path_damage_bonus := 0.0  # Fondations renforcées.
+var _path_distance := 0.0
+var _field_kit := false  # Kit de terrain.
 var _unlocked_towers: Array[StringName] = []  # Tower ids the player can build, in unlock order.
 
 
@@ -347,6 +357,21 @@ func _apply_effect(effect: Dictionary) -> void:
 			_upgrade_cost_mult *= float(effect["value"])
 		"gold_per_kill_mult":
 			_gold_kill_mult *= float(effect["value"])
+		"twin_turrets":
+			_twin_turrets = true
+		"mortar_twin_offset":
+			_mortar_twin_offset = maxf(_mortar_twin_offset, float(effect["value"]))
+		"ult_refund_on_tower_kill":
+			_ult_refund += float(effect["value"])
+		"gold_on_tower_kill":
+			_gold_on_tower_kill += roundi(effect["value"])
+		"path_tower_damage_bonus":
+			_path_damage_bonus += float(effect["value"])
+		"path_distance":
+			_path_distance = maxf(_path_distance, float(effect["value"]))
+		"field_kit":
+			_field_kit = true
+			field_kit_requested.emit()
 		_:
 			if FLAG_EFFECTS.has(String(effect["type"])):
 				_add_flag(StringName(String(effect["type"])), effect)
@@ -470,3 +495,38 @@ func owned_labels() -> PackedStringArray:
 		var count: int = stacks_of(card.id)
 		labels.append(card.display_name if count == 1 else "%s ×%d" % [card.display_name, count])
 	return labels
+
+
+## True once Tourelles jumelles is owned: the cannon and the mortar fire two shells (towers T2c).
+func twin_turrets() -> bool:
+	return _twin_turrets
+
+
+## Pixels further the mortar's second shell lands with Tourelles jumelles (0 = none).
+func mortar_twin_offset() -> float:
+	return _mortar_twin_offset
+
+
+## Seconds taken off the ultimate's (R) cooldown per tower kill (Batterie; 0 = none).
+func ult_refund_on_tower_kill() -> float:
+	return _ult_refund
+
+
+## Gold added after the gold multipliers for each tower kill (Recyclage; 0 = none).
+func gold_on_tower_kill() -> int:
+	return _gold_on_tower_kill
+
+
+## Damage bonus of towers placed near the wave path (Fondations renforcées; 0.2 = +20 %).
+func path_tower_damage_bonus() -> float:
+	return _path_damage_bonus
+
+
+## Distance in pixels to the wave path under which a tower gets [method path_tower_damage_bonus].
+func path_distance() -> float:
+	return _path_distance
+
+
+## True once Kit de terrain is owned: free base towers at each new world.
+func has_field_kit() -> bool:
+	return _field_kit

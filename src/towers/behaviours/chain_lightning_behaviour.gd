@@ -129,7 +129,7 @@ func _run_bolt(from: Vector2, first: Enemy, strikes: int, damage: float, wet_mul
 		_bolt.append_array(_broken_segment(from, at))
 		from = at
 		var dealt: float = damage * (wet_mult if enemy.has_state(&"wet") else 1.0)
-		enemy.take_damage(dealt, false, &"cannon")
+		enemy.take_damage(dealt, false, &"cannon", false, true)
 		if stun > 0.0 and is_instance_valid(enemy):
 			enemy.stun(stun)  # Ignored on an enemy that just died.
 		NexusRules.apply_amp(enemy, amp)  # Ignored on an enemy that just died.

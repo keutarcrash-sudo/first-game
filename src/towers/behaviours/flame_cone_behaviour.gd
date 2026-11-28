@@ -105,10 +105,10 @@ func physics_tick(delta: float) -> void:
 	for enemy: Enemy in inside:
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			continue
-		enemy.take_dot_damage(dps * delta, &"tower_dot")
+		enemy.take_dot_damage(dps * delta, &"tower_dot", true)
 		if enemy.is_queued_for_deletion():
 			continue
-		enemy.apply_burn(burn_duration, burn_dps, -1, stack_max)
+		enemy.apply_burn(burn_duration, burn_dps, -1, stack_max, true)
 		if push_speed > 0.0:
 			enemy.push_along(_direction, push_speed)
 		if share:

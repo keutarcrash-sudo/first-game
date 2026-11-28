@@ -146,12 +146,12 @@ func _on_hit(target: Node2D) -> void:
 				_show_effect(target, Vector2.ZERO, "×%s" % String.num(proc.multiplier), ProcEffect.COLOR)
 		if enemy != null:
 			# A critical kill is a heavy one; the source only picks the damage number's colour.
-			enemy.take_damage(dealt, crit, &"cannon" if _source == &"cannon" else &"hero", crit)
+			enemy.take_damage(dealt, crit, &"cannon" if _source == &"cannon" else &"hero", crit, _source == &"cannon")
 		else:
 			target.call(&"take_damage", dealt)
 		# After the hit, so this bullet's own combo ignores its burn or mark; both ignore an enemy the hit killed.
 		if enemy != null and _burn_duration > 0.0:
-			enemy.apply_burn(_burn_duration, _burn_damage_per_second, _burner_id)
+			enemy.apply_burn(_burn_duration, _burn_damage_per_second, _burner_id, 1.0, _source == &"cannon")
 		if enemy != null and _wet_duration > 0.0:
 			enemy.apply_wet(_wet_duration)
 		if enemy != null and not _shared_states.is_empty():
