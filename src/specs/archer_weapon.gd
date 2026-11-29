@@ -20,14 +20,15 @@ func _init(weapon: Dictionary, modifiers: PlayerModifiers, rng: RandomNumberGene
 	_rng = rng
 
 
-## Arrows per second.
+## Arrows per second, weapon fire-rate effects included ([method PlayerModifiers.weapon_fire_rate_factor]).
 func fire_rate() -> float:
-	return float(_weapon["fire_rate"])
+	return float(_weapon["fire_rate"]) * _modifiers.weapon_fire_rate_factor()
 
 
-## Damage of one arrow hit before critical and combo multipliers, card damage bonus included.
+## Damage of one arrow hit before critical and combo multipliers, card damage bonus and
+## weapon-only multiplier ([method PlayerModifiers.weapon_damage_factor]) included.
 func damage() -> float:
-	return float(_weapon["damage"]) * _modifiers.hero_damage_multiplier()
+	return float(_weapon["damage"]) * _modifiers.hero_damage_multiplier() * _modifiers.weapon_damage_factor()
 
 
 ## Distance in pixels an arrow travels.

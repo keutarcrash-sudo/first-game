@@ -25,6 +25,16 @@ signal field_kit_requested
 const MIN_COOLDOWN_FACTOR := 0.25
 ## Effect types that are only flags (read through [method has_flag] and [method flag_value]).
 const FLAG_EFFECTS: Array[String] = ["burst_on_crit", "ghost_arrows", "burning_vulnerability", "burn_spread_on_death", "wet_slow", "shatter_on_frozen_death", "second_chance"]
+## Arbre B2 flag effects (also read through [method has_flag] and [method flag_value]).
+## A web can give the same type twice; then, key by key, the strongest value wins
+## (the largest, except [constant SMALLER_IS_STRONGER_KEYS] where the smallest wins),
+## and [constant SUMMED_FLAG_KEYS] add up. The older [constant FLAG_EFFECTS] keep summing every key.
+const NEW_FLAG_EFFECTS: Array[String] = ["charged_shot", "marked_crit_mult", "full_hp_crit", "execute", "ricochet", "volley", "adrenaline", "extra_arrows", "mark_transfer", "roll_trap", "marked_slow"]
+## Keys of [constant NEW_FLAG_EFFECTS] that add up when the flag is given twice (more arrows, more bounces).
+const SUMMED_FLAG_KEYS: Array[String] = ["count", "arrows"]
+## Keys of [constant NEW_FLAG_EFFECTS] where a smaller value is stronger (shorter wait,
+## more frequent volley, slower marked enemy): the smallest wins.
+const SMALLER_IS_STRONGER_KEYS: Array[String] = ["still_time", "every", "factor"]
 
 var _rules: ProcRules
 var _stacks: Dictionary = {}
@@ -92,6 +102,11 @@ var _interest_max := 0
 var _shop_price_mult := 1.0
 var _treasure_choices_bonus := 0
 var _cards_offered_malus := 0
+# Arbre B2 (archer paths): multipliers multiply.
+var _weapon_damage_mult := 1.0
+var _weapon_rate_mult := 1.0
+var _cooldown_global_mult := 1.0
+var _adrenaline_kills: Array[float] = []  # Times (seconds, caller's clock) of the live Adrénaline stacks, oldest first.
 
 
 ## [param rules] receives the combos unlocked by cards.
@@ -363,6 +378,51 @@ func flag_value(flag: StringName, key: String) -> float:
 	return float((_flags.get(flag, {}) as Dictionary).get(key, 0.0))
 
 
+## Product of the [code]weapon_damage_mult[/code] effects (Un seul tir 2.5, Tempête de flèches 0.4,
+## Traqueur 0.75); 1 for none. Applies to the hero's normal weapon only ([method ArcherWeapon.damage],
+## [method ElementalWeapon.damage]), on top of [method hero_damage_multiplier]; never to abilities.
+func weapon_damage_factor() -> float:
+	return _weapon_damage_mult
+
+
+## Product of the [code]ability_cooldown_global_mult[/code] effects (Instinct 0.85, Traqueur 0.6);
+## 1 for none. Applies to every ability, on top of [method ability_cooldown_factor].
+func ability_cooldown_global_factor() -> float:
+	return _cooldown_global_mult
+
+
+## Adrénaline: records an enemy killed by the hero (not by a tower) at [param now] seconds
+## (a monotonic clock chosen by the caller, the same as for [method tick]). Adds one stack,
+## at most [code]max_stacks[/code]: past that, the oldest stack is dropped. Nothing without the effect.
+func note_hero_kill(now: float) -> void:
+	if not has_flag(&"adrenaline"):
+		return
+	tick(now)
+	_adrenaline_kills.append(now)
+	var max_stacks: int = maxi(roundi(flag_value(&"adrenaline", "max_stacks")), 1)
+	while _adrenaline_kills.size() > max_stacks:
+		_adrenaline_kills.pop_front()
+
+
+## Drops the Adrénaline stacks that are [code]duration[/code] seconds old or more at [param now].
+func tick(now: float) -> void:
+	if _adrenaline_kills.is_empty():
+		return
+	var duration: float = flag_value(&"adrenaline", "duration")
+	while not _adrenaline_kills.is_empty() and now - _adrenaline_kills[0] >= duration:
+		_adrenaline_kills.pop_front()
+
+
+## Live Adrénaline stacks (as of the last [method tick] or [method note_hero_kill]).
+func adrenaline_stacks() -> int:
+	return _adrenaline_kills.size()
+
+
+## Forgets the combat-only state (Adrénaline stacks). Called when the phase leaves COMBAT.
+func clear_combat_state() -> void:
+	_adrenaline_kills.clear()
+
+
 ## True once a legendary card has been taken: no other legendary is offered afterwards.
 func took_legendary() -> bool:
 	return _took_legendary
@@ -493,15 +553,43 @@ func _apply_effect(effect: Dictionary) -> void:
 			_treasure_choices_bonus += roundi(effect["value"])
 		"cards_offered_malus":
 			_cards_offered_malus += roundi(effect["value"])
+		"weapon_damage_mult":
+			_weapon_damage_mult *= float(effect["value"])
+		"weapon_fire_rate_mult":
+			_weapon_rate_mult *= float(effect["value"])
+		"ability_cooldown_global_mult":
+			_cooldown_global_mult *= float(effect["value"])
 		_:
 			if FLAG_EFFECTS.has(String(effect["type"])):
 				_add_flag(StringName(String(effect["type"])), effect)
+			elif NEW_FLAG_EFFECTS.has(String(effect["type"])):
+				_merge_flag(StringName(String(effect["type"])), effect)
 
 
 func _add_flag(flag: StringName, effect: Dictionary) -> void:
 	var values: Dictionary = _flags.get(flag, {})
 	for key: String in CardCatalog.EFFECT_NUMBER_KEYS[String(flag)]:
 		values[key] = float(values.get(key, 0.0)) + float(effect[key])
+	_flags[flag] = values
+
+
+## Arbre B2 merge rule (see [constant NEW_FLAG_EFFECTS]): the first effect sets the keys;
+## a second one keeps, key by key, the strongest value, or the sum for [constant SUMMED_FLAG_KEYS].
+func _merge_flag(flag: StringName, effect: Dictionary) -> void:
+	var first: bool = not _flags.has(flag)
+	var values: Dictionary = _flags.get(flag, {})
+	for key: String in CardCatalog.EFFECT_NUMBER_KEYS[String(flag)]:
+		var added: float = float(effect[key])
+		if first:
+			values[key] = added
+			continue
+		var old: float = float(values.get(key, 0.0))
+		if SUMMED_FLAG_KEYS.has(key):
+			values[key] = old + added
+		elif SMALLER_IS_STRONGER_KEYS.has(key):
+			values[key] = minf(old, added)
+		else:
+			values[key] = maxf(old, added)
 	_flags[flag] = values
 
 
@@ -551,8 +639,11 @@ func mark_duration_bonus() -> float:
 
 
 ## Factor applied to the chosen specialization's weapon fire rate (story 009); the cannon is not affected.
+## (1 + summed bonuses) × product of [code]weapon_fire_rate_mult[/code] (Un seul tir 0.5)
+## × (1 + live Adrénaline stacks × [code]per_kill[/code]); see [method tick].
 func weapon_fire_rate_factor() -> float:
-	return 1.0 + _weapon_rate_bonus
+	var adrenaline: float = float(_adrenaline_kills.size()) * flag_value(&"adrenaline", "per_kill")
+	return (1.0 + _weapon_rate_bonus) * _weapon_rate_mult * (1.0 + adrenaline)
 
 
 ## Extra burn damage per second on the specialization weapon's burn.

@@ -76,6 +76,22 @@ const EFFECT_NUMBER_KEYS := {
 	"wet_slow": ["factor"],
 	"shatter_on_frozen_death": ["damage", "radius", "freeze"],
 	"second_chance": ["hp_fraction"],
+	# Arbre B2 (archer paths): weapon and ability multipliers multiply.
+	"weapon_damage_mult": ["value"],
+	"weapon_fire_rate_mult": ["value"],
+	"ability_cooldown_global_mult": ["value"],
+	# Arbre B2 flags (PlayerModifiers.NEW_FLAG_EFFECTS): read where they act (arrows, enemy, abilities).
+	"charged_shot": ["still_time", "mult"],
+	"marked_crit_mult": ["value"],
+	"full_hp_crit": [],
+	"execute": ["threshold"],
+	"ricochet": ["count", "range"],
+	"volley": ["every", "arrows", "spread_deg"],
+	"adrenaline": ["per_kill", "duration", "max_stacks"],
+	"extra_arrows": ["count", "spread_deg"],
+	"mark_transfer": ["range"],
+	"roll_trap": ["damage", "radius", "lifetime"],
+	"marked_slow": ["factor"],
 }
 ## Effect types that name an ability with an [code]ability_id[/code] string.
 const ABILITY_EFFECTS: Array[String] = ["ability_cooldown_mult", "ability_value_mult", "ability_value_bonus"]

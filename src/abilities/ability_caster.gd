@@ -166,7 +166,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if def == null or not is_unlocked(slot) or cooldown_left(slot) > 0.0:
 			return
 		_cast(def)
-		_cooldowns[slot] = def.cooldown * _modifiers.ability_cooldown_factor(def.id)
+		var factor: float = _modifiers.ability_cooldown_factor(def.id) * _modifiers.ability_cooldown_global_factor()
+		_cooldowns[slot] = def.cooldown * maxf(factor, PlayerModifiers.MIN_COOLDOWN_FACTOR)
 		_cooldown_totals[slot] = _cooldowns[slot]
 		get_viewport().set_input_as_handled()
 		cooldowns_changed.emit()

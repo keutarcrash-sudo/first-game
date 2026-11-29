@@ -215,6 +215,8 @@ func _physics_process(delta: float) -> void:
 	if to_mouse != Vector2.ZERO:
 		_aim_direction = to_mouse.normalized()
 
+	if _modifiers != null:
+		_modifiers.tick(WaveCycle.combat_clock())  # Adrénaline stacks expire before the fire rate is read.
 	_fire_cooldown -= delta
 	if _fire_cooldown <= 0.0:
 		_fire()

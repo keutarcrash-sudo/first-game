@@ -260,4 +260,95 @@ func _run_common_paths() -> String:
 	catalog.offered_per_choice = 1
 	if CardPool.new(catalog, mods, rng, PackedStringArray(), 0, "", null, Callable()).offer_size() != 1:
 		return "cards_offered_malus_floor"
+	return _run_archer_paths()
+
+
+## Arbre B2 archer paths: weapon and cooldown multipliers multiply, Adrénaline stacks
+## are capped and expire, the new types need their keys, repeated flags merge.
+func _run_archer_paths() -> String:
+	var mods := PlayerModifiers.new(null)
+	if not is_equal_approx(mods.weapon_damage_factor(), 1.0) or not is_equal_approx(mods.weapon_fire_rate_factor(), 1.0) or not is_equal_approx(mods.ability_cooldown_global_factor(), 1.0):
+		return "archer_paths_defaults"
+	var weapon_damage: Array[Dictionary] = [{"type": "weapon_damage_mult", "value": 2.5}, {"type": "weapon_damage_mult", "value": 0.4}]
+	mods.apply_tree_effects(weapon_damage)
+	if not is_equal_approx(mods.weapon_damage_factor(), 1.0):
+		return "weapon_damage_mult_multiply"
+	if not is_equal_approx(mods.hero_damage_multiplier(), 1.0):
+		return "weapon_damage_mult_not_in_hero_multiplier"
+	var weapon_rate: Array[Dictionary] = [{"type": "weapon_fire_rate_mult", "value": 0.5}]
+	mods.apply_tree_effects(weapon_rate)
+	if not is_equal_approx(mods.weapon_fire_rate_factor(), 0.5):
+		return "weapon_fire_rate_mult"
+	var cooldowns: Array[Dictionary] = [{"type": "ability_cooldown_global_mult", "value": 0.85}, {"type": "ability_cooldown_global_mult", "value": 0.6}]
+	mods.apply_tree_effects(cooldowns)
+	if not is_equal_approx(mods.ability_cooldown_global_factor(), 0.51):
+		return "ability_cooldown_global_mult_multiply"
+	var rush := PlayerModifiers.new(null)
+	rush.note_hero_kill(0.0)
+	if rush.adrenaline_stacks() != 0:
+		return "adrenaline_off_without_effect"
+	var adrenaline: Array[Dictionary] = [{"type": "adrenaline", "per_kill": 0.05, "duration": 3, "max_stacks": 5}]
+	rush.apply_tree_effects(adrenaline)
+	for i: int in 7:
+		rush.note_hero_kill(0.0)
+	if not is_equal_approx(rush.weapon_fire_rate_factor(), 1.25):
+		return "adrenaline_capped_at_max_stacks"
+	rush.tick(3.1)
+	if not is_equal_approx(rush.weapon_fire_rate_factor(), 1.0):
+		return "adrenaline_expires"
+	rush.note_hero_kill(0.0)
+	rush.note_hero_kill(2.0)
+	rush.tick(3.1)
+	if not is_equal_approx(rush.weapon_fire_rate_factor(), 1.05):
+		return "adrenaline_each_stack_expires_alone"
+	rush.clear_combat_state()
+	if not is_equal_approx(rush.weapon_fire_rate_factor(), 1.0):
+		return "adrenaline_cleared_out_of_combat"
+	var keyed: Array[Dictionary] = [
+		{"type": "weapon_damage_mult", "value": 2.5},
+		{"type": "weapon_fire_rate_mult", "value": 0.5},
+		{"type": "ability_cooldown_global_mult", "value": 0.85},
+		{"type": "charged_shot", "still_time": 1.0, "mult": 2.0},
+		{"type": "marked_crit_mult", "value": 1.5},
+		{"type": "full_hp_crit"},
+		{"type": "execute", "threshold": 0.1},
+		{"type": "ricochet", "count": 1, "range": 200},
+		{"type": "volley", "every": 5, "arrows": 3, "spread_deg": 12},
+		{"type": "adrenaline", "per_kill": 0.05, "duration": 3, "max_stacks": 5},
+		{"type": "extra_arrows", "count": 3, "spread_deg": 10},
+		{"type": "mark_transfer", "range": 300},
+		{"type": "roll_trap", "damage": 40, "radius": 70, "lifetime": 10},
+		{"type": "marked_slow", "factor": 0.75},
+	]
+	for effect: Dictionary in keyed:
+		var type: String = effect["type"]
+		if not CardCatalog.is_effect_valid(effect, "effect", "modifiers_check", null, null):
+			return "archer_effect_valid_%s" % type
+		for key: String in effect:
+			if key == "type":
+				continue
+			var missing: Dictionary = effect.duplicate()
+			missing.erase(key)
+			if CardCatalog.is_effect_valid(missing, "effect", "modifiers_check", null, null):
+				return "archer_effect_needs_%s_%s" % [type, key]
+	var flags := PlayerModifiers.new(null)
+	flags.apply_tree_effects(keyed)
+	for flag: StringName in [&"charged_shot", &"marked_crit_mult", &"full_hp_crit", &"execute", &"ricochet", &"volley", &"extra_arrows", &"mark_transfer", &"roll_trap", &"marked_slow"]:
+		if not flags.has_flag(flag):
+			return "archer_flag_%s" % flag
+	if not is_equal_approx(flags.flag_value(&"roll_trap", "damage"), 40.0) or not is_equal_approx(flags.flag_value(&"charged_shot", "mult"), 2.0):
+		return "archer_flag_values"
+	var twice: Array[Dictionary] = [
+		{"type": "extra_arrows", "count": 1, "spread_deg": 15},
+		{"type": "execute", "threshold": 0.05},
+		{"type": "marked_slow", "factor": 0.9},
+		{"type": "charged_shot", "still_time": 0.5, "mult": 1.5},
+	]
+	flags.apply_tree_effects(twice)
+	if not is_equal_approx(flags.flag_value(&"extra_arrows", "count"), 4.0) or not is_equal_approx(flags.flag_value(&"extra_arrows", "spread_deg"), 15.0):
+		return "archer_flag_merge_count_adds"
+	if not is_equal_approx(flags.flag_value(&"execute", "threshold"), 0.1) or not is_equal_approx(flags.flag_value(&"marked_slow", "factor"), 0.75):
+		return "archer_flag_merge_strongest"
+	if not is_equal_approx(flags.flag_value(&"charged_shot", "still_time"), 0.5) or not is_equal_approx(flags.flag_value(&"charged_shot", "mult"), 2.0):
+		return "archer_flag_merge_per_key"
 	return ""

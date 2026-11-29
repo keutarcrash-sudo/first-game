@@ -48,6 +48,7 @@ func setup(state: GameState, spawner: WaveSpawner, economy: EconomyStats, modifi
 	spawner.wave_finished.connect(_on_wave_finished)
 	spawner.enemy_killed.connect(_on_enemy_killed)
 	spawner.enemy_killed_by_tower.connect(_on_enemy_killed_by_tower)
+	spawner.enemy_killed_by_hero.connect(_on_enemy_killed_by_hero)
 	state.phase_changed.connect(_on_phase_changed)
 	if state.phase == GameState.Phase.BUILD:
 		_prepare_wave()
@@ -64,7 +65,15 @@ func prepared_path() -> CrystalPath:
 	return _prepared_path
 
 
+## Seconds on the monotonic clock shared by [method PlayerModifiers.note_hero_kill] and
+## [method PlayerModifiers.tick] (the hero ticks it with the same clock).
+static func combat_clock() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
 func _on_phase_changed(phase: GameState.Phase) -> void:
+	if phase != GameState.Phase.COMBAT:
+		_modifiers.clear_combat_state()  # Adrénaline never outlives the combat.
 	if phase == GameState.Phase.BUILD:
 		_prepare_wave()
 
@@ -97,3 +106,8 @@ func _on_enemy_killed_by_tower(position: Vector2) -> void:
 	var bonus: int = _modifiers.gold_on_tower_kill()
 	if bonus > 0:
 		_gold_field.drop(position, bonus)
+
+
+## Adrénaline (arbre B2): a kill that is not a tower's gives the hero a fire-rate stack.
+func _on_enemy_killed_by_hero(_position: Vector2) -> void:
+	_modifiers.note_hero_kill(combat_clock())

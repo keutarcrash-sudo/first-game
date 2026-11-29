@@ -17,6 +17,9 @@ signal died_with_state(position: Vector2, was_burning: bool, was_frozen: bool)
 ## Emitted right after [signal died_with_state] when the killing blow came from a tower
 ## (towers T2c: Batterie, Recyclage), see [method KillAttribution.by_tower].
 signal died_by_tower(position: Vector2)
+## Emitted right after [signal died_with_state] when the killing blow did not come from a
+## tower (the opposite of [signal died_by_tower]): a hero kill (arbre B2, Adrénaline).
+signal died_by_hero(position: Vector2)
 
 const COLOR := Color(1.0, 0.35, 0.3)  # Disc colour, only used when no sprite sheet was given.
 const DAMAGED_DARKEN := 0.55  # Colour brightness at 0 HP, scaled up to 1 at full HP.
@@ -719,6 +722,8 @@ func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool
 		died_with_state.emit(global_position, was_burning, _frozen_left > 0.0)
 		if KillAttribution.by_tower(by_tower, burn_tick, _burn_by_tower):
 			died_by_tower.emit(global_position)
+		else:
+			died_by_hero.emit(global_position)
 		if is_instance_valid(_damage_numbers):
 			_damage_numbers.flush(self)  # Pending burn / area sum shown now, not lost.
 		queue_free()
