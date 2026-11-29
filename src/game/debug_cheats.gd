@@ -55,6 +55,8 @@ var _spec_chosen := false
 
 
 func _ready() -> void:
+	# Always processed so F7 works while the tree is paused; _input ignores the other shortcuts then.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	var layer := CanvasLayer.new()
 	layer.layer = LABEL_LAYER
 	add_child(layer)
@@ -199,6 +201,11 @@ func give_crystals() -> void:
 
 func _input(event: InputEvent) -> void:
 	if _state == null or event.is_echo():
+		return
+	if get_tree().paused:
+		if event.is_action_pressed(&"debug_crystals"):
+			give_crystals()
+			get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed(&"debug_gold"):
 		give_gold()

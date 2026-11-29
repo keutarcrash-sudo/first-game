@@ -479,7 +479,8 @@ func _make_label(text: String, font_size: int, color: Color) -> Label:
 func _on_tab_pressed(spec_id: String) -> void:
 	_spec_id = spec_id
 	_set_message("", TEXT_COLOR)
-	_refresh()
+	# Deferred: _refresh frees the tab button whose pressed signal is still being emitted.
+	_refresh.call_deferred()
 
 
 func _on_node_clicked(node_id: String) -> void:

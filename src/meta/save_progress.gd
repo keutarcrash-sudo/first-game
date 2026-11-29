@@ -81,7 +81,28 @@ static func load_web(path: String, web: SkillWeb) -> SaveProgress:
 	# A JSON instance rather than JSON.parse_string, which prints an engine error on a corrupt file.
 	var json := JSON.new()
 	var parsed: bool = json.parse(FileAccess.get_file_as_string(path)) == OK
-	return from_data(json.data if parsed else null, path, web)
+	var data: Variant = json.data if parsed else null
+	if not _is_loadable(data):
+		_back_up(path)
+	return from_data(data, path, web)
+
+
+# True when [method from_data] will not fall back to an empty progression for the whole file.
+static func _is_loadable(data: Variant) -> bool:
+	if not data is Dictionary:
+		return false
+	var version: Variant = (data as Dictionary).get("version")
+	return _is_count(version) and (int(version) == LEGACY_VERSION or int(version) == WEB_VERSION)
+
+
+# Copies the file at [param path] to path + ".bak" so the next save cannot destroy the only copy.
+static func _back_up(path: String) -> void:
+	var backup: String = path + ".bak"
+	var err: Error = DirAccess.copy_absolute(path, backup)
+	if err == OK:
+		push_warning("SaveProgress: '%s' could not be used; a copy was kept at '%s'." % [path, backup])
+	else:
+		push_warning("SaveProgress: could not copy '%s' to '%s' (%s)." % [path, backup, error_string(err)])
 
 
 ## Format 2: builds the progression from parsed JSON [param data];
