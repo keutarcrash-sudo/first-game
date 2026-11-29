@@ -7,8 +7,6 @@
 class_name SaveProgress
 extends RefCounted
 
-## Deprecated: removed in Task 3. Format-1 version written by [method save_to_file].
-const SAVE_VERSION := 1
 ## Old format version, converted when read by [method from_data].
 const LEGACY_VERSION := 1
 ## Format version written by [method save_web] and [method to_data].
@@ -26,10 +24,6 @@ class HeroProgress extends RefCounted:
 	## Ids of the placed web nodes (not the start), in placing order.
 	var nodes := PackedStringArray()
 
-## Deprecated: removed in Task 3. Format-1 points not spent yet. Never negative.
-var total_points := 0
-## Deprecated: removed in Task 3. Format-1 ids of the owned upgrades, in purchase order.
-var owned_ids := PackedStringArray()
 ## Format 2: progression of each hero, spec id -> [SaveProgress.HeroProgress].
 ## Use [method hero] to read or create an entry.
 var heroes: Dictionary = {}
@@ -113,51 +107,10 @@ static func from_data(data: Variant, source: String, web: SkillWeb) -> SaveProgr
 	return SaveProgress.new()
 
 
-## Deprecated: removed in Task 3. Reads the progression at [param path]. A missing file gives an empty
-## progression silently; an unreadable or invalid file gives an empty
-## progression and a warning, never an error. Owned ids that [param tree] does
-## not know are dropped with a warning.
-static func load_from_file(path: String, tree: SkillTree) -> SaveProgress:
-	var progress := SaveProgress.new()
-	if not FileAccess.file_exists(path):
-		return progress
-	# A JSON instance rather than JSON.parse_string, which prints an engine error on a corrupt file.
-	var json := JSON.new()
-	var parsed: bool = json.parse(FileAccess.get_file_as_string(path)) == OK
-	var data: Variant = json.data if parsed else null
-	if not data is Dictionary:
-		push_warning("SaveProgress: '%s' is unreadable or not a JSON object; starting with an empty progression." % path)
-		return progress
-	var version: Variant = data.get("version")
-	var points: Variant = data.get("total_points")
-	var owned: Variant = data.get("owned_ids")
-	if not (version is float or version is int) or version != SAVE_VERSION \
-			or not (points is float or points is int) or points < 0 or not owned is Array:
-		push_warning("SaveProgress: '%s' has an unknown version or invalid keys; starting with an empty progression." % path)
-		return progress
-	progress.total_points = floori(points)
-	for id: Variant in owned:
-		if id is String and tree.has_upgrade(id) and not progress.owned_ids.has(id):
-			progress.owned_ids.append(id)
-		else:
-			push_warning("SaveProgress: '%s' lists an unknown or repeated upgrade (%s); it is ignored." % [path, id])
-	return progress
-
-
 ## Format 2: writes [method to_data] to [param path]. Returns [code]false[/code]
 ## and prints a warning if the file cannot be written; the game goes on either way.
 func save_web(path: String) -> bool:
 	return _write(path, to_data())
-
-
-## Deprecated: removed in Task 3. Writes the format-1 progression to [param path]. Returns [code]false[/code] and prints
-## a warning if the file cannot be written; the game goes on either way.
-func save_to_file(path: String) -> bool:
-	return _write(path, {
-		"version": SAVE_VERSION,
-		"total_points": total_points,
-		"owned_ids": Array(owned_ids),
-	})
 
 
 # Writes [param content] as JSON to [param path]; false and a warning on failure.

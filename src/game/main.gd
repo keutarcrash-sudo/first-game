@@ -2,8 +2,9 @@
 ## the crystal and the wave spawner. Loads the tuning data once and hands it
 ## to each part. When the crystal is destroyed the whole tree is paused, which
 ## stops spawning, enemies, bullets and the hero, and the defeat screen opens
-## (story 007): points are added to the saved progression, the player buys
-## permanent upgrades, and « Rejouer » reloads this scene, which applies them.
+## (story 007): its summary shows the crystals won this game; « Rejouer » reloads this scene.
+## Arbre A: each won wave gives the played hero crystals ([SkillWeb], saved at once,
+## « +N cristaux »); the hero's web nodes apply when the hero is chosen.
 ## Start of a game (story 008): specialization choice, then the « Départ en
 ## trombe » card choice when owned, then the world map, then the build phase of wave 1. Étape 5a: the game's
 ## [WorldRun] (world 1 map generated at start), « Monde X — Vague Y/8 », per-type wave
@@ -24,7 +25,7 @@ const TOWERS_PATH := "res://assets/data/towers.json"
 const PROCS_PATH := "res://assets/data/procs.json"
 const CARDS_PATH := "res://assets/data/cards.json"
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
-const SKILL_TREE_PATH := "res://assets/data/skill_tree.json"
+const SKILL_WEB_PATH := "res://assets/data/skill_web.json"
 const SPECS_PATH := "res://assets/data/specializations.json"
 const ABILITIES_PATH := "res://assets/data/abilities.json"
 const VISUALS_PATH := "res://assets/data/visuals.json"
@@ -43,6 +44,8 @@ const WORLD_BANNER := "MONDE %d"
 ## Banner shown when an empty treasure gives gold instead, with the amount (spec §7.4).
 const TREASURE_GOLD_BANNER := "+%d OR"
 const SAVE_PATH := "user://progress.json"
+## Banner shown when a won wave gives crystals to the played hero (arbre A).
+const CRYSTALS_BANNER := "+%d cristaux"
 ## Seconds the hero's death animation plays before the defeat screen opens.
 const HERO_DEATH_SECONDS := 0.8
 ## Id prefix of the "Nouvelle compétence" cards, followed by the slot (a, e, r).
@@ -63,8 +66,11 @@ var _modifiers: PlayerModifiers
 var _reserve: TowerReserve
 var _rng: RandomNumberGenerator
 var _card_screen: CardChoiceScreen
-var _skill_tree: SkillTree
+var _web: SkillWeb
 var _progress: SaveProgress
+var _spec_id := ""  # Hero chosen for this game ("" before the choice): receives the crystals.
+var _crystals_this_game := 0  # Crystals won over this game's won waves (death screen).
+var _banner_before_cards := false  # A « +N cristaux » banner is shown before the card choice opens.
 var _death_screen: DeathScreen
 var _path_view: PathView
 var _decor: DecorField
@@ -107,7 +113,7 @@ func _ready() -> void:
 	_ability_catalog = null if _specs == null else AbilityCatalog.load_from_file(ABILITIES_PATH, _specs)
 	_rarities = CardRarities.load_from_file(RARITIES_PATH)
 	_catalog = null if _ability_catalog == null or _rarities == null or towers == null else CardCatalog.load_from_file(CARDS_PATH, rules, _specs, _rarities, _ability_catalog, towers)
-	_skill_tree = null if _catalog == null else SkillTree.load_from_file(SKILL_TREE_PATH, _catalog, _specs)
+	_web = null if _catalog == null else SkillWeb.load_from_file(SKILL_WEB_PATH, _catalog, _specs, rules, _ability_catalog)
 	_visuals = VisualStats.load_from_file(VISUALS_PATH)
 	var impact_stats: ImpactStats = ImpactStats.load_from_file(IMPACT_PATH)
 	var bar_style: AbilityBarStyle = AbilityBarStyle.load_from_file(ABILITY_BAR_PATH)
@@ -126,15 +132,16 @@ func _ready() -> void:
 				break
 			enemy_sheets[type["id"]] = type_sheet
 	var crystal_sheet: SpriteSheet = null if _visuals == null else _sheet_for(_visuals.crystal_sheet)
-	if _item_catalog == null or default_sheet == null or enemy_types == null or crystal_sheet == null or impact_stats == null or bar_style == null or _map_generator == null or _skill_tree == null or _ability_catalog == null or stats == null or defence == null or curve == null or economy == null or towers == null:
+	if _item_catalog == null or default_sheet == null or enemy_types == null or crystal_sheet == null or impact_stats == null or bar_style == null or _map_generator == null or _web == null or _ability_catalog == null or stats == null or defence == null or curve == null or economy == null or towers == null:
 		_hero.queue_free()
 		_crystal.queue_free()
 		_placer.queue_free()
 		return
 	_field_rect = Rect2(Vector2.ZERO, stats.arena_size)
 	_enemy_types = enemy_types
-	_progress = SaveProgress.load_from_file(SAVE_PATH, _skill_tree)
-	var owned: PackedStringArray = _progress.owned_ids
+	_progress = SaveProgress.load_web(SAVE_PATH, _web)
+	if _progress.converted:
+		_progress.save_web(SAVE_PATH)  # An old (format 1) save is written again at once, converted.
 	_rules = rules
 	var modifiers := PlayerModifiers.new(rules)
 	modifiers.set_starting_towers(towers.starting_unlocked)
@@ -146,7 +153,7 @@ func _ready() -> void:
 	_hero.setup(stats, _field_rect, _bullets, rules)
 	_hero.set_visual(default_sheet, _visuals.height("hero"))
 	_crystal.global_position = _field_rect.get_center()
-	_crystal.setup(defence, _skill_tree.crystal_max_hp_bonus(owned))
+	_crystal.setup(defence, 0.0)  # The hero's web bonus is added at the hero's choice.
 	_crystal.set_visual(crystal_sheet, _visuals.height("crystal"))
 	# The hero starts below the crystal, not on top of it.
 	_hero.global_position = _crystal.global_position + Vector2(0.0, defence.crystal_radius + stats.hero_radius + defence.hero_start_gap)
@@ -170,7 +177,7 @@ func _ready() -> void:
 	modifiers.changed.connect(func() -> void: _crystal.set_damage_factor(modifiers.crystal_damage_factor()))
 	modifiers.items_changed.connect(_arm_second_chance.bind(modifiers))
 	_spawner.enemy_killed.connect(func(_position: Vector2) -> void: _hero.health().heal(modifiers.hero_heal_on_kill()))
-	_state = GameState.new(economy.starting_gold + _skill_tree.starting_gold_bonus(owned))
+	_state = GameState.new(economy.starting_gold)  # The hero's web bonus is added at the hero's choice.
 	_cycle = WaveCycle.new()
 	_spawner.setup(curve, defence, _field_rect, _crystal, _enemies)
 	# Announced attacks: first child for now, so under every character; the floor, the path view and
@@ -239,6 +246,7 @@ func _ready() -> void:
 	_impact.watch_crystal(_crystal)
 	_hero.set_impact(_impact)
 	_cycle.wave_prepared.connect(_on_wave_prepared)
+	_cycle.wave_won.connect(_on_wave_won)
 	_spawner.wave_finished.connect(_on_wave_finished)
 	_hud.bind_enemy_types(enemy_types)
 	_hud.bind_world_run(_world_run)
@@ -301,22 +309,23 @@ func _ready() -> void:
 	_caster.set_impact(_impact)
 	_caster.setup(_state, _hero, _enemies, _bullets, _field_rect, modifiers, rules)
 	_hud.bind_abilities(_caster, bar_style)
-	if OS.is_debug_build():  # Mode test (F1-F6), never in the published export.
+	if OS.is_debug_build():  # Mode test (F1-F7), never in the published export.
 		_cheats = DebugCheats.new()
 		add_child(_cheats)
 		_cheats.setup(_state, modifiers, towers, _catalog, _item_catalog, _crystal, _hud)
 		_cheats.set_tower_build(_reserve, _placer)  # F5 (towers T2d).
 		_cheats.set_spawner(_spawner)  # F6 (towers T3).
+		_cheats.set_progress(_progress, _specs, SAVE_PATH)  # F7 (arbre A).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
-	_death_screen.setup(_skill_tree)
-	_death_screen.node_clicked.connect(_on_upgrade_clicked)
+	_death_screen.setup()
+	_death_screen.tree_pressed.connect(_open_web.bind(&"death"))
 	_death_screen.replay_pressed.connect(_on_replay_pressed)
 	_spec_screen = SpecializationChoiceScreen.new()
 	add_child(_spec_screen)
 	_spec_screen.specialization_chosen.connect(_on_spec_chosen)
 	_state.begin_spec_choice()
-	_spec_screen.show_specs(_specs.unlocked(_skill_tree.unlocked_spec_ids(owned)))
+	_spec_screen.show_specs(_specs.unlocked(_web.unlocked_spec_ids(_progress, _specs)))
 
 
 ## The sheet of [param dir], loaded the first time and shared afterwards
@@ -337,11 +346,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cycle.request_next_wave()
 
 
-## Equips the hero, switches on the specialization's combos, builds the card pool
-## for it, then goes on with the start sequence: the opening card choice when
-## owned, then the world map in consultation, then the build phase of wave 1.
+## Equips the hero, switches on the specialization's combos, applies the hero's
+## skill web nodes (card effects, crystal max HP, starting gold, card pool), then goes
+## on with the start sequence: the opening card choice when placed, then the world
+## map in consultation, then the build phase of wave 1.
 func _on_spec_chosen(spec: SpecializationDef) -> void:
-	var owned: PackedStringArray = _progress.owned_ids
+	_spec_id = spec.id
 	for combo_id: String in spec.combo_ids:
 		_rules.activate(combo_id)
 	if spec.freeze_duration > 0.0:
@@ -356,6 +366,10 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 	_hud.upgrade_panel().set_hero_spec(StringName(spec.id))  # Evolutions reserved to a hero (towers T2b).
 	if _cheats != null:
 		_cheats.set_spec(spec.id)
+	# Arbre A: only this hero's nodes, before the first wave and before the stats are shown.
+	_modifiers.apply_tree_effects(_web.effects_for(spec.id, _progress))
+	_crystal.add_max_hp(_web.crystal_max_hp_bonus(spec.id, _progress))
+	_state.add_gold(_web.starting_gold_bonus(spec.id, _progress))
 	_hud.refresh_stats()
 	var abilities: Dictionary = _ability_catalog.for_spec(spec.id)
 	var is_unlocked := func(ability_id: String) -> bool:
@@ -364,8 +378,8 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 				return _caster.is_unlocked(slot)
 		return false
 	_item_pool = ItemPool.new(_item_catalog, _modifiers, _rng, spec.id, _rarities)
-	_card_pool = CardPool.new(_catalog, _modifiers, _rng, _skill_tree.unlocked_card_ids(owned), _skill_tree.cards_offered_bonus(owned), spec.id, _rarities, is_unlocked)
-	if _skill_tree.has_start_card_choice(owned):
+	_card_pool = CardPool.new(_catalog, _modifiers, _rng, _web.unlocked_card_ids(spec.id, _progress), _web.cards_offered_bonus(spec.id, _progress), spec.id, _rarities, is_unlocked)
+	if _web.has_start_card_choice(spec.id, _progress):
 		_state.begin_card_choice()
 		return
 	_end_card_choice()
@@ -373,6 +387,12 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 
 func _on_phase_changed(phase: GameState.Phase) -> void:
 	if phase == GameState.Phase.CARD_CHOICE:
+		if _banner_before_cards:
+			# A won wave's « +N cristaux » banner is on the HUD, which the card screen covers:
+			# the cards open once it has been seen (paused with the game).
+			_banner_before_cards = false
+			get_tree().create_timer(CrystalHud.BANNER_SECONDS, false).timeout.connect(_open_card_choice)
+			return
 		# Deferred: begin_build() may be called right away (no card left) and must not
 		# run inside the emission of this phase change, or other listeners would see the phases out of order.
 		_open_card_choice.call_deferred()
@@ -381,7 +401,7 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 ## Offers the drawn cards (3, or more with the skill tree), or ends the choice at
 ## once when none is left. Nothing is shown once the crystal is destroyed.
 func _open_card_choice() -> void:
-	if _state.phase != GameState.Phase.CARD_CHOICE or _crystal.current_hp <= 0.0:
+	if _lost or _state.phase != GameState.Phase.CARD_CHOICE or _crystal.current_hp <= 0.0:
 		return
 	_card_pool.begin_choice()
 	if not _present_offer(_card_pool.draw(_choice_wave())):
@@ -664,6 +684,21 @@ func _on_wave_finished(_wave_number: int) -> void:
 	_placer.return_all_towers()
 
 
+## Arbre A: wave [param wave_number] is won (the crystal arrived, never counted twice:
+## [signal WaveCycle.wave_won] fires once per [member GameState.waves_completed] step).
+## The played hero gets its crystals, saved at once, and « +N cristaux » is shown
+## before the card choice. A lost wave never gets here, so nothing is given for it.
+func _on_wave_won(wave_number: int) -> void:
+	if _lost or _spec_id.is_empty() or _crystal.max_hp <= 0.0:
+		return
+	var crystals: int = _web.crystals_for_wave(wave_number, _crystal.current_hp / _crystal.max_hp)
+	_progress.add_crystals(_spec_id, crystals)
+	_progress.save_web(SAVE_PATH)
+	_crystals_this_game += crystals
+	_hud.show_banner(CRYSTALS_BANNER % crystals)
+	_banner_before_cards = true
+
+
 ## Upgrades [param record] when the gold covers the price: [method TowerReserve.try_upgrade]
 ## checks and applies it, then its returned price is spent. A refusal spends nothing.
 func _on_tower_upgrade_requested(record: TowerRecord, branch: StringName) -> void:
@@ -718,27 +753,21 @@ func _on_hero_died() -> void:
 	_lose()
 
 
-## Stops the game, banks this game's points (saved at once) and opens the defeat
-## screen. Points use only the waves and kills counted up to this moment. Shared by
+## Stops the game and opens the defeat screen with this game's crystal total (each
+## won wave already banked and saved them; the lost wave gives none). Shared by
 ## the crystal's destruction and the hero's death; runs only once.
 func _lose() -> void:
 	if _lost:
 		return
 	_lost = true
 	get_tree().paused = true
-	var earned: int = _skill_tree.points_for_game(_state.waves_completed, _state.kills)
-	_progress.total_points += earned
-	_progress.save_to_file(SAVE_PATH)
-	_death_screen.open(_state.wave_number, earned, _progress)
+	_death_screen.open(_state.wave_number, _crystals_this_game)
 
 
-func _on_upgrade_clicked(upgrade_id: String) -> void:
-	var refusal: String = _skill_tree.buy(upgrade_id, _progress)
-	if not refusal.is_empty():
-		_death_screen.show_refusal(refusal)
-		return
-	_progress.save_to_file(SAVE_PATH)
-	_death_screen.refresh(_progress)
+## Opens the skill web screen over the current one; [param _return_to] names where it was
+## opened from ([code]&"death"[/code] or [code]&"spec"[/code]).
+func _open_web(_return_to: StringName) -> void:
+	pass  # TODO(task-4): create and show the SkillWebScreen (nothing happens yet).
 
 
 ## A fresh game: reloading the scene rebuilds the crystal (full, with the new

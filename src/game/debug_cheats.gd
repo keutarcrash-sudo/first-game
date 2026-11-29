@@ -4,7 +4,8 @@
 ## every item and every evolution-requirement card fitting the chosen hero, F4 ends the
 ## current wave through the normal path (the crystal arrives), F5 (towers T2d) takes every
 ## placed tower to level 3 (its first branch if none) and evolves it, F6 (towers T3) spawns
-## [constant SABOTEUR_COUNT] saboteurs during a wave. A small « MODE TEST » text
+## [constant SABOTEUR_COUNT] saboteurs during a wave, F7 (arbre A) gives
+## [constant CRYSTAL_AMOUNT] crystals to every hero of the catalog, saved at once. A small « MODE TEST » text
 ## sits bottom-right; a short banner confirms each shortcut.
 class_name DebugCheats
 extends Node
@@ -27,6 +28,10 @@ const BANNER_SABOTEURS := "%d SABOTEURS"
 ## Enemy type and count spawned by F6 (debug only, not a gameplay value).
 const SABOTEUR_TYPE := "saboteur"
 const SABOTEUR_COUNT := 3
+## Crystals given to every hero by F7, available and earned (debug only, not a gameplay value).
+const CRYSTAL_AMOUNT := 100
+const BANNER_CRYSTALS := "+%d CRISTAUX À CHAQUE HÉROS"
+const BANNER_NO_SAVE := "SAUVEGARDE IMPOSSIBLE"
 
 var _state: GameState
 var _modifiers: PlayerModifiers
@@ -38,6 +43,9 @@ var _hud: CrystalHud
 var _reserve: TowerReserve
 var _placer: TowerPlacer
 var _spawner: WaveSpawner
+var _progress: SaveProgress
+var _specs: SpecializationCatalog
+var _save_path := ""
 var _spec_id := ""
 var _spec_chosen := false
 
@@ -85,6 +93,14 @@ func set_tower_build(reserve: TowerReserve, placer: TowerPlacer) -> void:
 ## Gives F6 the wave spawner (towers T3). Call once, after [method setup].
 func set_spawner(spawner: WaveSpawner) -> void:
 	_spawner = spawner
+
+
+## Gives F7 the saved progression, the hero catalog and the save file path (arbre A).
+## Call once, after [method setup].
+func set_progress(progress: SaveProgress, specs: SpecializationCatalog, save_path: String) -> void:
+	_progress = progress
+	_specs = specs
+	_save_path = save_path
 
 
 ## Records the chosen hero ([member SpecializationDef.id]): F3 gives only what fits it.
@@ -163,6 +179,19 @@ func spawn_saboteurs() -> void:
 	_hud.show_banner(BANNER_SABOTEURS % SABOTEUR_COUNT)
 
 
+## F7 (arbre A): [constant CRYSTAL_AMOUNT] crystals, available and earned, to every hero
+## of the catalog ([method SaveProgress.add_crystals]), saved at once. Any phase.
+func give_crystals() -> void:
+	if _progress == null or _specs == null:
+		return
+	for spec: SpecializationDef in _specs.specs:
+		_progress.add_crystals(spec.id, CRYSTAL_AMOUNT)
+	if _progress.save_web(_save_path):
+		_hud.show_banner(BANNER_CRYSTALS % CRYSTAL_AMOUNT)
+	else:
+		_hud.show_banner(BANNER_NO_SAVE)
+
+
 func _input(event: InputEvent) -> void:
 	if _state == null or event.is_echo():
 		return
@@ -178,6 +207,8 @@ func _input(event: InputEvent) -> void:
 		evolve_placed_towers()
 	elif event.is_action_pressed(&"debug_saboteurs"):
 		spawn_saboteurs()
+	elif event.is_action_pressed(&"debug_crystals"):
+		give_crystals()
 	else:
 		return
 	get_viewport().set_input_as_handled()

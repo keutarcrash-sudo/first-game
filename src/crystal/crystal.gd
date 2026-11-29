@@ -38,8 +38,7 @@ var _travelling: bool = false
 var _damage_factor: float = 1.0
 
 
-## Sets hit points and size from [param stats]; [param max_hp_bonus] (skill
-## tree, story 007) adds to the base max hit points. Starts at full health.
+## Sets hit points and size from [param stats]; [param max_hp_bonus] adds to the base max hit points. Starts at full health.
 ## Call once, before the first physics frame.
 func setup(stats: DefenceStats, max_hp_bonus: float) -> void:
 	radius = stats.crystal_radius
@@ -128,6 +127,18 @@ func take_damage(amount: float) -> void:
 	if current_hp <= 0.0:
 		stop()
 		destroyed.emit()
+
+
+## Raises both [member max_hp] and the current hit points by [param amount]
+## (skill web bonus, applied at the hero's choice, arbre A) and emits
+## [signal health_changed]. A non-positive [param amount] or a destroyed crystal is ignored.
+func add_max_hp(amount: float) -> void:
+	if amount <= 0.0 or current_hp <= 0.0:
+		return
+	max_hp += amount
+	current_hp += amount
+	health_changed.emit(current_hp, max_hp)
+	queue_redraw()
 
 
 ## Gives back [param amount] hit points, never above [member max_hp]. Ignored once the crystal is destroyed.

@@ -135,6 +135,15 @@ func take(card: CardDef) -> void:
 	changed.emit()
 
 
+## Applies the skill web's card-type [param effects] (arbre A, [method SkillWeb.effects_for])
+## at the hero's choice, then emits [signal changed] once. Not a card taken: no
+## stack, no legendary flag, nothing added to the taken list.
+func apply_tree_effects(effects: Array[Dictionary]) -> void:
+	for effect: Dictionary in effects:
+		_apply_effect(effect)
+	changed.emit()
+
+
 ## Takes the passive item [param item] and applies its effects. Ignored if already owned.
 func take_item(item: ItemDef) -> void:
 	if owns_item(item.id):
