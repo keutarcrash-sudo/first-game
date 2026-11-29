@@ -145,7 +145,7 @@ func _ready() -> void:
 	_enemy_types = enemy_types
 	_progress = SaveProgress.load_web(SAVE_PATH, _web)
 	if _progress.converted:
-		_progress.save_web(SAVE_PATH)  # An old (format 1) save is written again at once, converted.
+		_progress.save_web(SAVE_PATH)  # A converted (format 1) or pruned save is written again at once.
 	_rules = rules
 	var modifiers := PlayerModifiers.new(rules)
 	modifiers.set_starting_towers(towers.starting_unlocked)

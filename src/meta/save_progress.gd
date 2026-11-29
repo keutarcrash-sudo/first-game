@@ -30,7 +30,9 @@ var heroes: Dictionary = {}
 ## Format 2: spec ids unlocked by the old tree, kept whatever the levels.
 var legacy_unlocked := PackedStringArray()
 ## Format 2: [code]true[/code] when the data read was format 1 and has been
-## converted; the caller should then write the file again with [method save_web].
+## converted, or was format 2 with placed nodes no longer linked to their start
+## (removed and refunded by [method SkillWeb.prune_unreachable]); the caller
+## should then write the file again with [method save_web].
 var converted: bool = false
 
 
@@ -112,7 +114,9 @@ static func _back_up(path: String) -> void:
 ## [member legacy_unlocked]; [member converted] is set. Version 2 is checked
 ## against [param web]: unknown heroes and unknown, start or repeated nodes are
 ## dropped with a warning (nothing is refunded); a hero entry with invalid
-## values is dropped alone. Any other version or an invalid top-level
+## values is dropped alone. Known nodes no longer reachable from the hero's
+## start are then removed with their whole price given back, and
+## [member converted] is set. Any other version or an invalid top-level
 ## value gives an empty progression and a warning, never an error.
 static func from_data(data: Variant, source: String, web: SkillWeb) -> SaveProgress:
 	if not data is Dictionary:
@@ -220,4 +224,8 @@ static func _from_web(dict: Dictionary, source: String, web: SkillWeb) -> SavePr
 			push_warning("SaveProgress: '%s' key 'legacy_unlocked' lists an unknown or repeated hero (%s); it is ignored." % [source, spec_id])
 			continue
 		progress.legacy_unlocked.append(str(spec_id))
+	var given_back: int = web.prune_unreachable(progress)
+	if given_back > 0:
+		push_warning("SaveProgress: '%s' had placed nodes no longer linked to their start; they are removed and %d crystals given back." % [source, given_back])
+		progress.converted = true
 	return progress

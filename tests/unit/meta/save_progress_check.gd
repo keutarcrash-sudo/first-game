@@ -47,7 +47,7 @@ func _run() -> String:
 	if web == null:
 		return "load_web"
 	for check: Callable in [_check_legacy, _check_round_trip, _check_unknown_node,
-			_check_unknown_hero, _check_invalid, _check_add_crystals]:
+			_check_unknown_hero, _check_invalid, _check_add_crystals, _check_pruned]:
 		var failed: String = check.call(web)
 		if not failed.is_empty():
 			return failed
@@ -142,6 +142,18 @@ func _check_add_crystals(web: SkillWeb) -> String:
 	progress.add_crystals("archer", ADDED)
 	if progress.hero("archer").crystals != 3 + ADDED or progress.hero("archer").earned != 25 + ADDED:
 		return "add_crystals_both"
+	return ""
+
+
+# ar_critique_2 alone is not linked to ar_depart (ar_critique_1 is missing): removed and refunded.
+func _check_pruned(web: SkillWeb) -> String:
+	var data: Dictionary = _web_data({"archer": {"crystals": 2, "earned": 30, "nodes": [ARCHER_NODES[1]]}})
+	var progress: SaveProgress = SaveProgress.from_data(data, SOURCE, web)
+	var archer: SaveProgress.HeroProgress = progress.hero("archer")
+	if not progress.converted:
+		return "pruned_converted"
+	if not archer.nodes.is_empty() or archer.crystals != 2 + web.node(ARCHER_NODES[1]).cost or archer.earned != 30:
+		return "pruned_refunded (%s, %d)" % [archer.nodes, archer.crystals]
 	return ""
 
 

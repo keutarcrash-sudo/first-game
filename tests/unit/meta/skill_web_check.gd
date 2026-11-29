@@ -46,7 +46,11 @@ func _run() -> String:
 		var failed: String = check.call(web)
 		if not failed.is_empty():
 			return failed
-	return _check_invalid_data()
+	for check: Callable in [_check_invalid_data, _check_keystones, _check_prune]:
+		var failed: String = check.call()
+		if not failed.is_empty():
+			return failed
+	return ""
 
 
 func _check_shape(web: SkillWeb) -> String:
@@ -246,10 +250,84 @@ func _check_invalid_data() -> String:
 	odd["effects"] = [{"type": "no_such_effect", "value": 1}]
 	bad_effect["nodes"].append(odd)
 	cases["unknown_effect"] = bad_effect
+	var no_drawback: Dictionary = _base_data()
+	no_drawback["nodes"].append(_node("y", "keystone", ["x"]))
+	cases["keystone_without_drawback"] = no_drawback
+	var empty_drawback: Dictionary = _base_data()
+	var blank: Dictionary = _keystone("y", ["x"])
+	blank["drawback"] = "  "
+	empty_drawback["nodes"].append(blank)
+	cases["empty_drawback"] = empty_drawback
 	var missing_start: Dictionary = _base_data()
 	missing_start["nodes"] = [_node("a", "start", ["x"], "archer"), _node("x", "small", [])]
 	cases["missing_start"] = missing_start
 	for case_name: String in cases:
 		if SkillWeb.from_data(cases[case_name], "memory", _catalog, _specs, _rules, _abilities) != null:
 			return "rejects_%s" % case_name
+	return ""
+
+
+func _keystone(id: String, links: Array) -> Dictionary:
+	var data: Dictionary = _node(id, "keystone", links)
+	data["drawback"] = "Prix de %s" % id
+	return data
+
+
+# One keystone per hero: the second is refused with the exact text, until a respec.
+func _check_keystones() -> String:
+	var data: Dictionary = _base_data()
+	data["nodes"].append(_keystone("k1", ["a"]))
+	data["nodes"].append(_keystone("k2", ["a"]))
+	var web: SkillWeb = SkillWeb.from_data(data, "memory", _catalog, _specs, _rules, _abilities)
+	if web == null:
+		return "keystones_load"
+	if web.node("k1").drawback != "Prix de k1" or web.node("x").drawback != "":
+		return "keystones_drawback_read"
+	var progress := SaveProgress.new()
+	progress.hero("archer").crystals = 100
+	if web.keystone_of("archer", progress) != "":
+		return "keystone_of_none"
+	if not web.allocate("archer", "k1", progress).is_empty() or web.keystone_of("archer", progress) != "k1":
+		return "first_keystone_placed"
+	if web.refusal("archer", "k2", progress) != SkillWeb.KEYSTONE_REFUSAL \
+			or web.allocate("archer", "k2", progress) != SkillWeb.KEYSTONE_REFUSAL \
+			or progress.hero("archer").nodes.has("k2"):
+		return "second_keystone_refused"
+	if SkillWeb.KEYSTONE_REFUSAL != "Tu as déjà une case clé : refais l'arbre pour en changer.":
+		return "keystone_refusal_text"
+	web.respec("archer", progress)
+	if not web.allocate("archer", "k2", progress).is_empty() or web.keystone_of("archer", progress) != "k2":
+		return "keystone_after_respec"
+	return ""
+
+
+# A placed node cut off from its start by a web change is removed and refunded in full.
+func _check_prune() -> String:
+	var before: Dictionary = _base_data()
+	before["nodes"].append_array([_node("p", "small", ["a"]), _node("q", "small", ["p"]), _node("r", "small", ["q"])])
+	var old_web: SkillWeb = SkillWeb.from_data(before, "memory", _catalog, _specs, _rules, _abilities)
+	if old_web == null:
+		return "prune_old_web_loads"
+	var progress := SaveProgress.new()
+	var hero: SaveProgress.HeroProgress = progress.hero("archer")
+	hero.crystals = 15
+	hero.earned = 40
+	for id: String in ["p", "q", "r"]:
+		if not old_web.allocate("archer", id, progress).is_empty():
+			return "prune_allocate_%s" % id
+	if old_web.prune_unreachable(progress) != 0 or hero.nodes.size() != 3 or hero.crystals != 0:
+		return "prune_nothing_on_same_web"
+	# The new web links r to x instead of q: r is no longer reachable through archer's nodes.
+	var after: Dictionary = _base_data()
+	after["nodes"].append_array([_node("p", "small", ["a"]), _node("q", "small", ["p"]), _node("r", "small", ["x"])])
+	var new_web: SkillWeb = SkillWeb.from_data(after, "memory", _catalog, _specs, _rules, _abilities)
+	if new_web == null:
+		return "prune_new_web_loads"
+	var cost_r: int = new_web.node("r").cost
+	if new_web.prune_unreachable(progress) != cost_r:
+		return "prune_returns_price"
+	if hero.nodes != PackedStringArray(["p", "q"]) or hero.crystals != cost_r or hero.earned != 40:
+		return "prune_removes_r_only (%s, %d)" % [hero.nodes, hero.crystals]
+	if new_web.prune_unreachable(progress) != 0 or hero.crystals != cost_r:
+		return "prune_nothing_left"
 	return ""

@@ -13,6 +13,11 @@ extends RefCounted
 
 ## [member WebNode.size] of a start node: free, one per hero.
 const START_SIZE := &"start"
+## [member WebNode.size] of a keystone: at most one placed per hero, and it
+## needs a [member WebNode.drawback].
+const KEYSTONE_SIZE := &"keystone"
+## [method refusal] message when the hero already has a keystone placed.
+const KEYSTONE_REFUSAL := "Tu as déjà une case clé : refais l'arbre pour en changer."
 ## Node sizes with a price, read from the "sizes" object of the file.
 const PRICED_SIZES: Array[String] = ["small", "notable", "keystone"]
 ## Effect types proper to the web (the old tree's), with the numeric keys each
@@ -48,6 +53,8 @@ class WebNode extends RefCounted:
 	var effects: Array[Dictionary] = []
 	## Price in crystals (0 for a start node).
 	var cost: int
+	## Price to pay shown in red on hover, "" if none. Never empty on a keystone.
+	var drawback: String = ""
 
 ## Crystals per successful wave before the wave and life bonuses.
 var crystals_base: int
@@ -89,8 +96,9 @@ static func load_from_file(path: String, catalog: CardCatalog, specs: Specializa
 ## in [param specs]; card effects are checked against [param rules] and
 ## [param abilities]. Every spec of [param specs] needs exactly one start node,
 ## every link an existing node, and every node must be reachable from a start
-## (without crossing another hero's start). Returns [code]null[/code] and
-## prints an error otherwise.
+## (without crossing another hero's start). A node's optional
+## [code]drawback[/code] must be a non-empty string, and a keystone needs one.
+## Returns [code]null[/code] and prints an error otherwise.
 static func from_data(data: Variant, source: String, catalog: CardCatalog, specs: SpecializationCatalog, rules: ProcRules, abilities: AbilityCatalog) -> SkillWeb:
 	if not data is Dictionary or not data.get("nodes") is Array:
 		push_error("SkillWeb: '%s' must be a JSON object with a 'nodes' list." % source)
@@ -237,6 +245,10 @@ func refusal(spec_id: String, node_id: String, progress: SaveProgress) -> String
 			break
 	if not linked:
 		return "Cette case n'est pas reliée à vos cases posées."
+	# Checked after "already placed" and "not linked" (those say more about the
+	# node itself) and before the ceiling and the price (a respec is needed anyway).
+	if target.size == KEYSTONE_SIZE and not keystone_of(spec_id, progress).is_empty():
+		return KEYSTONE_REFUSAL
 	# The start is in placed but outside the ceiling.
 	var slots: int = slots_for(hero.earned)
 	if placed.size() - 1 >= slots:
@@ -274,6 +286,53 @@ func respec(spec_id: String, progress: SaveProgress) -> int:
 	hero.crystals += given_back
 	hero.nodes.clear()
 	return given_back
+
+
+## Id of the keystone placed by the hero [param spec_id], "" if none. Never
+## changes [param progress].
+func keystone_of(spec_id: String, progress: SaveProgress) -> String:
+	for id: String in placed_ids(spec_id, progress):
+		if node(id).size == KEYSTONE_SIZE:
+			return id
+	return ""
+
+
+## For every hero of [param progress], removes the placed nodes that can no
+## longer be reached from his start through his own placed nodes (after the
+## web changed) and gives back their whole price as available crystals (the
+## earned total does not change). Ids unknown to this web are left alone
+## ([SaveProgress] drops them). Kept nodes stay in placing order. Returns the
+## crystals given back in total (0 when nothing was removed).
+func prune_unreachable(progress: SaveProgress) -> int:
+	var total := 0
+	for spec_id: String in progress.heroes:
+		var start: WebNode = start_of(spec_id)
+		if start == null:
+			continue
+		var hero: SaveProgress.HeroProgress = progress.heroes[spec_id] as SaveProgress.HeroProgress
+		var reached := PackedStringArray([start.id])
+		var queue: Array[WebNode] = [start]
+		while not queue.is_empty():
+			var current: WebNode = queue.pop_back()
+			for link: String in current.links:
+				var next: WebNode = node(link)
+				# Only the hero's own placed nodes, never another hero's start.
+				if reached.has(link) or not hero.nodes.has(link) or next == null or next.size == START_SIZE:
+					continue
+				reached.append(link)
+				queue.append(next)
+		var kept := PackedStringArray()
+		var removed := PackedStringArray()
+		for id: String in hero.nodes:
+			var placed: WebNode = node(id)
+			if placed == null or reached.has(id):
+				kept.append(id)
+			elif not removed.has(id):
+				removed.append(id)
+				hero.crystals += placed.cost
+				total += placed.cost
+		hero.nodes = kept
+	return total
 
 
 ## Spec ids the player may choose, in [param specs] file order: those available
@@ -480,6 +539,16 @@ static func _parse_node(raw: Variant, index: int, source: String, web: SkillWeb,
 			return null
 		if not result.links.has(link):
 			result.links.append(link)
+	var has_drawback: bool = (raw as Dictionary).has("drawback")
+	if not has_drawback and result.size == KEYSTONE_SIZE:
+		push_error("SkillWeb: key '%s.drawback' in '%s' is required on a keystone (a non-empty string)." % [where, source])
+		return null
+	if has_drawback:
+		var drawback: Variant = raw["drawback"]
+		if not drawback is String or (drawback as String).strip_edges().is_empty():
+			push_error("SkillWeb: key '%s.drawback' in '%s' must be a non-empty string (got %s)." % [where, source, drawback])
+			return null
+		result.drawback = drawback
 	var effects: Variant = raw.get("effects")
 	if not effects is Array or ((effects as Array).is_empty() and result.size != START_SIZE):
 		push_error("SkillWeb: key '%s.effects' in '%s' must be a list, not empty except on a start node." % [where, source])
