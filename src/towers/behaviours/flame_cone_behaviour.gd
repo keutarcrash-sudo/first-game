@@ -79,6 +79,7 @@ func physics_tick(delta: float) -> void:
 		* (1.0 + float(amp["damage"])) * (1.0 + float(amp["rate"]))
 	var path_factor: float = _ctx.damage_factor(_record)  # Fondations renforcées (towers T2c): all its damage.
 	dps *= path_factor
+	dps /= modifiers.tower_fire_rate_factor()  # Ingénieur (arbre B1): an interval factor, so it divides.
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		dps /= modifiers.tier3_fire_rate_factor()  # « Surcharge »: an interval factor, so it divides.
 	var burn_dps: float = _number("burn_dps", 0.0) * path_factor

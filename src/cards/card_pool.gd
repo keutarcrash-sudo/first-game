@@ -37,9 +37,11 @@ func _init(catalog: CardCatalog, modifiers: PlayerModifiers, rng: RandomNumberGe
 	_is_ability_unlocked = is_ability_unlocked
 
 
-## Number of cards of a full offer: the catalog's base + the skill web bonus + the cards bonus.
+## Number of cards of a full offer: the catalog's base + the skill web bonus + the cards bonus
+## − the malus (Avarice, arbre B1), never below 1.
 func offer_size() -> int:
-	return _catalog.offered_per_choice + _offered_bonus + _modifiers.cards_offered_bonus()
+	var size: int = _catalog.offered_per_choice + _offered_bonus + _modifiers.cards_offered_bonus() - _modifiers.cards_offered_malus()
+	return maxi(size, 1)
 
 
 ## Starts a new choice screen: the reroll price goes back to its base.

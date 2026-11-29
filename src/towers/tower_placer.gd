@@ -583,7 +583,8 @@ func _place(record: TowerRecord, spot: Vector2) -> void:
 	else:
 		_report_missing_sheet(record.kind)
 	tower.position = spot
-	tower.set_revive(_hero, _stats.revive_radius, _stats.revive_time, _stats.revive_fraction)  # Towers T3.
+	var revive_time: float = _stats.revive_time * _modifiers.revive_time_factor()  # Relève rapide (arbre B1).
+	tower.set_revive(_hero, _stats.revive_radius, revive_time, _stats.revive_fraction)  # Towers T3.
 	tower.wrecked.connect(_on_tower_wrecked.bind(record.id))
 	tower.revived.connect(_on_tower_revived.bind(record.id))
 	_towers.add_child(tower)

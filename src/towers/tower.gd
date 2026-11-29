@@ -84,6 +84,7 @@ var _behaviour: TowerBehaviour
 var _boost_color := Color(0.0, 0.0, 0.0, 0.0)  # Outline of the ultimate boost; transparent = none.
 var _stats: TowerStats  # Max HP per record and hit flash (towers T3); from the ctx of setup.
 var _health: TowerHealth  # Null without stats: the tower then never takes damage.
+var _modifiers: PlayerModifiers  # From the ctx of setup: tower_hp_factor (arbre B1); null = factor 1.
 var _hero: Hero  # Revives the wreck (set_revive); null = no revive.
 var _revive_radius: float = 0.0
 var _revive_time: float = 0.0
@@ -107,7 +108,8 @@ func setup(def: TowerDef, record: TowerRecord, ctx: TowerBehaviour.TowerContext)
 	_legendary = record.legendary
 	if ctx != null and ctx.stats != null:
 		_stats = ctx.stats
-		_health = TowerHealth.new(_stats.max_hp_for(record))
+		_modifiers = ctx.modifiers
+		_health = TowerHealth.new(_max_hp())
 	_behaviour = TowerBehaviour.create(def.behaviour)
 	if _behaviour == null:
 		return
@@ -183,11 +185,18 @@ func set_facing(angle: float) -> void:
 		_sprite.set_facing(angle)
 
 
+## Maximum hit points of this tower: [method TowerStats.max_hp_for] of its record times
+## [method PlayerModifiers.tower_hp_factor] (Bastion, Gardien, arbre B1).
+func _max_hp() -> float:
+	var factor: float = 1.0 if _modifiers == null else _modifiers.tower_hp_factor()
+	return _stats.max_hp_for(_record) * factor
+
+
 func _physics_process(delta: float) -> void:
 	if _record != null and _record.evolved != _drawn_evolved:
 		_drawn_evolved = _record.evolved
 		if _health != null:
-			_health.set_max_hp(_stats.max_hp_for(_record))  # F5 in COMBAT: keeps the fraction (towers T3).
+			_health.set_max_hp(_max_hp())  # F5 in COMBAT: keeps the fraction (towers T3).
 		queue_redraw()  # Golden halo once evolved (towers T2b).
 	_tick_health(delta)
 	if _behaviour == null:

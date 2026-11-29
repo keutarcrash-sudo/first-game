@@ -56,6 +56,18 @@ const EFFECT_NUMBER_KEYS := {
 	"path_tower_damage_bonus": ["value"],
 	"path_distance": ["value"],
 	"field_kit": [],
+	# Arbre B1: common paths of the skill web (Ingénieur, Gardien, Marchand).
+	"tower_fire_rate_bonus": ["value"],
+	"tower_damage_mult": ["value"],
+	"hero_damage_mult": ["value"],
+	"tower_hp_mult": ["value"],
+	"revive_time_mult": ["value"],
+	"crystal_max_hp_mult": ["value"],
+	"crystal_heal_per_wave": ["value"],
+	"gold_interest": ["per", "max"],
+	"shop_price_mult": ["value"],
+	"treasure_choices_bonus": ["value"],
+	"cards_offered_malus": ["value"],
 	# Flags: only stored in PlayerModifiers here; their gameplay reads them elsewhere.
 	"burst_on_crit": ["chance"],
 	"ghost_arrows": [],

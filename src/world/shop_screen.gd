@@ -19,6 +19,7 @@ const ACTION_BUTTON_SIZE := Vector2(320.0, 56.0)
 
 var _items: Array[ItemDef] = []
 var _catalog: ItemCatalog
+var _price_of_base: Callable  # func(base: int) -> int, the shop discount (arbre B1); invalid = none.
 var _rarities: CardRarities
 var _gold := 0
 var _crystal_full := false
@@ -59,11 +60,14 @@ func setup(rarities: CardRarities) -> void:
 
 ## Opens the shop with [param items] on sale (drawn once on entry, spec §8bis),
 ## prices and repair numbers from [param catalog], the player's [param gold] and
-## whether the crystal is at full health ([param crystal_full]). The screen must
-## be in the tree.
-func open(items: Array[ItemDef], catalog: ItemCatalog, gold: int, crystal_full: bool) -> void:
+## whether the crystal is at full health ([param crystal_full]). [param price_of_base], a
+## [code]func(base: int) -> int[/code] such as [method PlayerModifiers.shop_price], turns
+## each catalog price into the price shown and charged (Bon client, arbre B1); left empty,
+## the catalog price is used. The screen must be in the tree.
+func open(items: Array[ItemDef], catalog: ItemCatalog, gold: int, crystal_full: bool, price_of_base: Callable = Callable()) -> void:
 	_items.assign(items)
 	_catalog = catalog
+	_price_of_base = price_of_base
 	refresh(gold, crystal_full)
 	visible = true
 
@@ -85,18 +89,25 @@ func refresh(gold: int, crystal_full: bool) -> void:
 func _rebuild_stall() -> void:
 	ItemCard.clear(_row)
 	for item: ItemDef in _items:
-		var price: int = _catalog.price_of(item)
+		var price: int = _price(item)
 		var card: Button = ItemCard.build(item, _rarities, price, price <= _gold)
 		card.pressed.connect(_on_item_pressed.bind(item))
 		_row.add_child(card)
 
 
 func _on_item_pressed(item: ItemDef) -> void:
-	if _catalog.price_of(item) > _gold or not _items.has(item):
+	if _price(item) > _gold or not _items.has(item):
 		return
 	_items.erase(item)
 	_rebuild_stall()
 	item_bought.emit(item)
+
+
+func _price(item: ItemDef) -> int:
+	var base: int = _catalog.price_of(item)
+	if not _price_of_base.is_valid():
+		return base
+	return int(_price_of_base.call(base))
 
 
 func _on_leave_pressed() -> void:

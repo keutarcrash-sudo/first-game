@@ -381,6 +381,8 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 	# Arbre A: only this hero's nodes, before the first wave and before the stats are shown.
 	_modifiers.apply_tree_effects(_web.effects_for(spec.id, _progress))
 	_crystal.add_max_hp(_web.crystal_max_hp_bonus(spec.id, _progress))
+	# Bastion (arbre B1): the factor after the fixed bonuses; add_max_hp also raises the current HP.
+	_crystal.add_max_hp(_crystal.max_hp * (_modifiers.crystal_max_hp_factor() - 1.0))
 	_state.add_gold(_web.starting_gold_bonus(spec.id, _progress))
 	_hud.refresh_stats()
 	var abilities: Dictionary = _ability_catalog.for_spec(spec.id)
@@ -581,7 +583,7 @@ func _on_place_chosen(index: int) -> void:
 	_state.begin_place()
 	var type: StringName = _world_run.map.type_of(_world_run.column, index)
 	if type == WorldMap.SHOP:
-		_shop_screen.open(_item_pool.draw(_item_catalog.shop_slots, _choice_wave()), _item_catalog, _state.gold, _crystal_full())
+		_shop_screen.open(_item_pool.draw(_item_catalog.shop_slots, _choice_wave()), _item_catalog, _state.gold, _crystal_full(), _modifiers.shop_price)
 	elif type == WorldMap.TREASURE:
 		_open_treasure()
 	else:
@@ -593,7 +595,8 @@ func _on_place_chosen(index: int) -> void:
 ## While a « Plans » card is still to be obtained, one may take the place of an
 ## item (towers T2a §8bis: at most one plan per treasure).
 func _open_treasure() -> void:
-	var items: Array[ItemDef] = _item_pool.draw(_item_catalog.treasure_slots, _choice_wave())
+	var slots: int = _item_catalog.treasure_slots + _modifiers.treasure_choices_bonus()  # Fouineur (arbre B1).
+	var items: Array[ItemDef] = _item_pool.draw(slots, _choice_wave())
 	var plan: CardDef = _treasure_plan()
 	if plan != null and items.size() >= _item_catalog.treasure_slots:
 		items.pop_back()
@@ -620,7 +623,7 @@ func _crystal_full() -> bool:
 
 ## Shop purchase: the gold first, then the item (the screen already took it off the stall).
 func _on_item_bought(item: ItemDef) -> void:
-	if _state.spend_gold(_item_catalog.price_of(item)):
+	if _state.spend_gold(_modifiers.shop_price(_item_catalog.price_of(item))):  # Bon client (arbre B1).
 		_modifiers.take_item(item)
 	_shop_screen.refresh(_state.gold, _crystal_full())
 
@@ -709,6 +712,14 @@ func _on_wave_won(wave_number: int) -> void:
 	_crystals_this_game += crystals
 	_hud.show_banner(CRYSTALS_BANNER % crystals)
 	_banner_before_cards = true
+	# Arbre B1, after the crystals (they reward the life the wave left): Réparation, then
+	# Intérêts on the gold kept, added as is (never multiplied by Avarice).
+	var heal_fraction: float = _modifiers.crystal_heal_per_wave()
+	if heal_fraction > 0.0:
+		_crystal.heal(_crystal.max_hp * heal_fraction)
+	var interest: int = _modifiers.gold_interest(_state.gold)
+	if interest > 0:
+		_state.add_gold(interest)
 
 
 ## Upgrades [param record] when the gold covers the price: [method TowerReserve.try_upgrade]
