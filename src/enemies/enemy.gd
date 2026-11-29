@@ -697,7 +697,7 @@ func take_damage(amount: float, heavy: bool = false, source: StringName = &"hero
 	if by_tower or is_queued_for_deletion() or _modifiers == null or not _modifiers.has_flag(&"execute"):
 		return
 	if _hp > 0.0 and _hp < _modifiers.flag_value(&"execute", "threshold") * _max_hp:
-		_damage(_hp, false, heavy, false, source, crit, false)
+		_damage(_hp, false, heavy, false, source, crit, false, true)  # Exactly the hit points left.
 
 
 ## True while the enemy has all its hit points (arbre B2, critique sur pleine vie).
@@ -719,13 +719,16 @@ func take_dot_damage(amount: float, source: StringName = &"tower_dot", by_tower:
 ## The amount removed (after Combustion) is reported to the damage numbers with [param source] and [param crit].
 ## [param by_tower] (ignored for a burn tick, which belongs to the burn's last setter) decides
 ## [signal died_by_tower] through [method KillAttribution.by_tower].
-func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool = false, source: StringName = &"hero", crit: bool = false, by_tower: bool = false) -> void:
+## [param exact]: remove [param amount] as is, without Combustion or the frozen factor (the
+## Exécution blow, which must take exactly the hit points left even if a factor is below 1).
+func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool = false, source: StringName = &"hero", crit: bool = false, by_tower: bool = false, exact: bool = false) -> void:
 	if is_queued_for_deletion():
 		return
-	if (burn_tick or _burn_left > 0.0) and _modifiers != null and _modifiers.has_flag(&"burning_vulnerability"):
-		amount *= 1.0 + _modifiers.flag_value(&"burning_vulnerability", "value")
-	var bonus: float = 0.0 if _modifiers == null else _modifiers.frozen_vulnerability_bonus()
-	amount *= ChillRules.damage_factor(_frozen_left > 0.0, _frozen_vulnerability, bonus)
+	if not exact:
+		if (burn_tick or _burn_left > 0.0) and _modifiers != null and _modifiers.has_flag(&"burning_vulnerability"):
+			amount *= 1.0 + _modifiers.flag_value(&"burning_vulnerability", "value")
+		var bonus: float = 0.0 if _modifiers == null else _modifiers.frozen_vulnerability_bonus()
+		amount *= ChillRules.damage_factor(_frozen_left > 0.0, _frozen_vulnerability, bonus)
 	_hp -= amount
 	if is_instance_valid(_damage_numbers):
 		_damage_numbers.report(self, amount, source, crit)

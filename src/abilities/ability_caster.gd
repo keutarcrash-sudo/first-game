@@ -142,6 +142,10 @@ func is_in_combat() -> bool:
 
 ## Leaving COMBAT cancels a jump in progress and its pending effects (flame trail, soaking).
 func _on_phase_changed(phase: GameState.Phase) -> void:
+	if _hero != null:
+		# Rafale count and Tir chargé still time start over at each phase change (in and out of
+		# COMBAT), so standing still between waves never charges the first shot of a wave.
+		_hero.clear_combat_state()
 	if phase == GameState.Phase.COMBAT:
 		return
 	if _hero != null:
@@ -362,7 +366,7 @@ func _on_roll_trap_enemy_inside(_enemy: Enemy, _delta: float, zone: GroundZone, 
 		if enemy == null or enemy.is_queued_for_deletion():
 			continue  # Also skips one killed earlier in this loop.
 		if enemy.global_position.distance_to(zone.global_position) <= reach + enemy.radius():
-			enemy.take_damage(damage, true, &"area")
+			enemy.take_damage(damage, true, &"hero")  # Read as a hero hit (own number per enemy).
 
 
 func _cast_dash_fire_trail(def: AbilityDef) -> void:

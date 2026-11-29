@@ -129,7 +129,9 @@
 				580,
 				890
 			],
-			"links": [],
+			"links": [
+				"ti_visee_1"
+			],
 			"effects": [
 				{
 					"type": "crit_chance_bonus",
@@ -153,7 +155,8 @@
 			],
 			"links": [
 				"ar_marque_2",
-				"ar_cadence_1"
+				"ar_cadence_1",
+				"ch_piste_1"
 			],
 			"effects": [
 				{
@@ -192,7 +195,9 @@
 				580,
 				1510
 			],
-			"links": [],
+			"links": [
+				"mi_cadence_1"
+			],
 			"effects": [
 				{
 					"type": "pierce_bonus",
@@ -1165,7 +1170,9 @@
 				1044,
 				2031
 			],
-			"links": [],
+			"links": [
+				"ea_ar_marque_1"
+			],
 			"effects": [
 				{
 					"type": "upgrade_cost_mult",
@@ -1651,6 +1658,840 @@
 				{
 					"type": "treasure_choices_bonus",
 					"value": 1
+				}
+			]
+		},
+		{
+			"id": "ti_visee_1",
+			"display_name": "Œil de lynx I",
+			"description": "+3 % de chance de critique.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				541,
+				761
+			],
+			"links": [
+				"ti_pointe_1",
+				"ti_souffle"
+			],
+			"effects": [
+				{
+					"type": "crit_chance_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ti_pointe_1",
+			"display_name": "Pointe aiguisée I",
+			"description": "+15 % de dégâts critiques.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				502,
+				631
+			],
+			"links": [
+				"ti_visee_2"
+			],
+			"effects": [
+				{
+					"type": "crit_multiplier_bonus",
+					"value": 0.15
+				}
+			]
+		},
+		{
+			"id": "ti_visee_2",
+			"display_name": "Œil de lynx II",
+			"description": "+3 % de chance de critique.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				464,
+				502
+			],
+			"links": [
+				"ti_pointe_2",
+				"ti_pointe_3"
+			],
+			"effects": [
+				{
+					"type": "crit_chance_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ti_pointe_2",
+			"display_name": "Pointe aiguisée II",
+			"description": "+15 % de dégâts critiques.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				425,
+				373
+			],
+			"links": [
+				"ti_visee_3",
+				"ti_coup_sec"
+			],
+			"effects": [
+				{
+					"type": "crit_multiplier_bonus",
+					"value": 0.15
+				}
+			]
+		},
+		{
+			"id": "ti_visee_3",
+			"display_name": "Œil de lynx III",
+			"description": "+3 % de chance de critique.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				386,
+				243
+			],
+			"links": [
+				"ti_un_seul_tir"
+			],
+			"effects": [
+				{
+					"type": "crit_chance_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ti_souffle",
+			"display_name": "Souffle retenu",
+			"description": "+3 % de chance de critique.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				662,
+				675
+			],
+			"links": [
+				"ti_tir_charge"
+			],
+			"effects": [
+				{
+					"type": "crit_chance_bonus",
+					"value": 0.03
+				}
+			]
+		},
+		{
+			"id": "ti_tir_charge",
+			"display_name": "Tir chargé",
+			"description": "Immobile 1 s : ton prochain tir fait ×2.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				769,
+				580
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "charged_shot",
+					"still_time": 1.0,
+					"mult": 2.0
+				}
+			]
+		},
+		{
+			"id": "ti_pointe_3",
+			"display_name": "Pointe aiguisée III",
+			"description": "+15 % de dégâts critiques.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				316,
+				497
+			],
+			"links": [
+				"ti_point_faible"
+			],
+			"effects": [
+				{
+					"type": "crit_multiplier_bonus",
+					"value": 0.15
+				}
+			]
+		},
+		{
+			"id": "ti_point_faible",
+			"display_name": "Point faible",
+			"description": "Tes critiques sur un ennemi marqué font ×1,5.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				174,
+				476
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "marked_crit_mult",
+					"value": 1.5
+				}
+			]
+		},
+		{
+			"id": "ti_coup_sec",
+			"display_name": "Coup sec",
+			"description": "+15 % de dégâts critiques.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				545,
+				287
+			],
+			"links": [
+				"ti_execution"
+			],
+			"effects": [
+				{
+					"type": "crit_multiplier_bonus",
+					"value": 0.15
+				}
+			]
+		},
+		{
+			"id": "ti_execution",
+			"display_name": "Exécution",
+			"description": "Un de tes coups achève un ennemi sous 10 % de PV.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				652,
+				192
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "execute",
+					"threshold": 0.1
+				}
+			]
+		},
+		{
+			"id": "ti_un_seul_tir",
+			"display_name": "Un seul tir",
+			"description": "Dégâts de l'arme ×2,5, critique garanti sur un ennemi à pleine vie.",
+			"size": "keystone",
+			"start_for": "",
+			"position": [
+				336,
+				75
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_mult",
+					"value": 0.5
+				},
+				{
+					"type": "weapon_damage_mult",
+					"value": 2.5
+				},
+				{
+					"type": "full_hp_crit"
+				}
+			],
+			"drawback": "Cadence de l'arme −50 %."
+		},
+		{
+			"id": "mi_cadence_1",
+			"display_name": "Doigts agiles I",
+			"description": "+4 % de cadence.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				554,
+				1642
+			],
+			"links": [
+				"mi_cadence_2",
+				"mi_carquois"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "mi_cadence_2",
+			"display_name": "Doigts agiles II",
+			"description": "+4 % de cadence.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				527,
+				1775
+			],
+			"links": [
+				"mi_transperce_1"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "mi_transperce_1",
+			"display_name": "Flèche transperçante I",
+			"description": "Tes flèches traversent 1 ennemi de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				501,
+				1907
+			],
+			"links": [
+				"mi_cadence_3",
+				"mi_transperce_2"
+			],
+			"effects": [
+				{
+					"type": "pierce_bonus",
+					"value": 1
+				}
+			]
+		},
+		{
+			"id": "mi_cadence_3",
+			"display_name": "Doigts agiles III",
+			"description": "+4 % de cadence.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				474,
+				2040
+			],
+			"links": [
+				"mi_cadence_4",
+				"mi_tir_nerveux"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "mi_cadence_4",
+			"display_name": "Doigts agiles IV",
+			"description": "+4 % de cadence.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				448,
+				2172
+			],
+			"links": [
+				"mi_tempete"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "mi_carquois",
+			"display_name": "Carquois léger",
+			"description": "+4 % de cadence.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				407,
+				1661
+			],
+			"links": [
+				"mi_ricochet"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "mi_ricochet",
+			"display_name": "Ricochet",
+			"description": "Chaque flèche rebondit 1 fois vers l'ennemi le plus proche.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				268,
+				1695
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "ricochet",
+					"count": 1,
+					"range": 200.0
+				}
+			]
+		},
+		{
+			"id": "mi_transperce_2",
+			"display_name": "Flèche transperçante II",
+			"description": "Tes flèches traversent 1 ennemi de plus.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				354,
+				1926
+			],
+			"links": [
+				"mi_rafale"
+			],
+			"effects": [
+				{
+					"type": "pierce_bonus",
+					"value": 1
+				}
+			]
+		},
+		{
+			"id": "mi_rafale",
+			"display_name": "Rafale",
+			"description": "Tous les 5 tirs, un éventail de 3 flèches.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				215,
+				1960
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "volley",
+					"every": 5,
+					"arrows": 3,
+					"spread_deg": 12.0
+				}
+			]
+		},
+		{
+			"id": "mi_tir_nerveux",
+			"display_name": "Tir nerveux",
+			"description": "+4 % de cadence.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				328,
+				2058
+			],
+			"links": [
+				"mi_adrenaline"
+			],
+			"effects": [
+				{
+					"type": "weapon_fire_rate_bonus",
+					"value": 0.04
+				}
+			]
+		},
+		{
+			"id": "mi_adrenaline",
+			"display_name": "Adrénaline",
+			"description": "Chaque ennemi tué : +5 % de cadence pendant 3 s (5 fois au plus).",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				188,
+				2092
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "adrenaline",
+					"per_kill": 0.05,
+					"duration": 3.0,
+					"max_stacks": 5
+				}
+			]
+		},
+		{
+			"id": "mi_tempete",
+			"display_name": "Tempête de flèches",
+			"description": "+3 flèches par tir, en éventail.",
+			"size": "keystone",
+			"start_for": "",
+			"position": [
+				413,
+				2344
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "extra_arrows",
+					"count": 3,
+					"spread_deg": 10.0
+				},
+				{
+					"type": "weapon_damage_mult",
+					"value": 0.4
+				}
+			],
+			"drawback": "Chaque flèche fait −60 % de dégâts."
+		},
+		{
+			"id": "ch_piste_1",
+			"display_name": "Piste fraîche I",
+			"description": "Marque +0,5 s.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				299,
+				1440
+			],
+			"links": [
+				"ch_reflexe_1"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ch_reflexe_1",
+			"display_name": "Réflexes I",
+			"description": "Compétences : −3 % de recharge.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				166,
+				1460
+			],
+			"links": [
+				"ch_piste_2",
+				"ch_flair"
+			],
+			"effects": [
+				{
+					"type": "ability_cooldown_global_mult",
+					"value": 0.97
+				}
+			]
+		},
+		{
+			"id": "ch_piste_2",
+			"display_name": "Piste fraîche II",
+			"description": "Marque +0,5 s.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				32,
+				1480
+			],
+			"links": [
+				"ch_reflexe_2",
+				"ch_reflexe_3"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ch_reflexe_2",
+			"display_name": "Réflexes II",
+			"description": "Compétences : −3 % de recharge.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				-101,
+				1500
+			],
+			"links": [
+				"ch_piste_3",
+				"ch_aguet"
+			],
+			"effects": [
+				{
+					"type": "ability_cooldown_global_mult",
+					"value": 0.97
+				}
+			]
+		},
+		{
+			"id": "ch_piste_3",
+			"display_name": "Piste fraîche III",
+			"description": "Marque +0,5 s.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				-235,
+				1520
+			],
+			"links": [
+				"ch_traqueur"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ch_flair",
+			"display_name": "Flair",
+			"description": "Marque +0,5 s.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				98,
+				1329
+			],
+			"links": [
+				"ch_proie"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ch_proie",
+			"display_name": "Proie",
+			"description": "Quand un ennemi marqué meurt, la marque passe au plus proche.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				19,
+				1209
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "mark_transfer",
+					"range": 300.0
+				}
+			]
+		},
+		{
+			"id": "ch_reflexe_3",
+			"display_name": "Réflexes III",
+			"description": "Compétences : −3 % de recharge.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				-35,
+				1349
+			],
+			"links": [
+				"ch_instinct"
+			],
+			"effects": [
+				{
+					"type": "ability_cooldown_global_mult",
+					"value": 0.97
+				}
+			]
+		},
+		{
+			"id": "ch_instinct",
+			"display_name": "Instinct",
+			"description": "Compétences : −15 % de recharge.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				-114,
+				1229
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "ability_cooldown_global_mult",
+					"value": 0.85
+				}
+			]
+		},
+		{
+			"id": "ch_aguet",
+			"display_name": "Aux aguets",
+			"description": "Compétences : −3 % de recharge.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				-169,
+				1369
+			],
+			"links": [
+				"ch_piege"
+			],
+			"effects": [
+				{
+					"type": "ability_cooldown_global_mult",
+					"value": 0.97
+				}
+			]
+		},
+		{
+			"id": "ch_piege",
+			"display_name": "Piège",
+			"description": "La Roulade laisse un piège : 40 dégâts autour, une fois.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				-248,
+				1249
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "roll_trap",
+					"damage": 40.0,
+					"radius": 70.0,
+					"lifetime": 10.0
+				}
+			]
+		},
+		{
+			"id": "ch_traqueur",
+			"display_name": "Traqueur",
+			"description": "Compétences : −40 % de recharge.",
+			"size": "keystone",
+			"start_for": "",
+			"position": [
+				-408,
+				1546
+			],
+			"links": [],
+			"effects": [
+				{
+					"type": "ability_cooldown_global_mult",
+					"value": 0.6
+				},
+				{
+					"type": "weapon_damage_mult",
+					"value": 0.75
+				}
+			],
+			"drawback": "Dégâts de l'arme normale −25 %."
+		},
+		{
+			"id": "ea_ar_marque_1",
+			"display_name": "Marque glacée I",
+			"description": "Marque +0,5 s.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1100,
+				2380
+			],
+			"links": [
+				"ea_ar_givre_1"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
+				}
+			]
+		},
+		{
+			"id": "ea_ar_givre_1",
+			"display_name": "Pointe de givre I",
+			"description": "Ralentissements du froid un peu plus forts.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1300,
+				2680
+			],
+			"links": [
+				"ea_ar_fleches_givre"
+			],
+			"effects": [
+				{
+					"type": "frost_slow_factor_mult",
+					"value": 0.95,
+					"min_factor": 0.2
+				}
+			]
+		},
+		{
+			"id": "ea_ar_fleches_givre",
+			"display_name": "Flèches de givre",
+			"description": "Un ennemi marqué est ralenti de 25 %.",
+			"size": "notable",
+			"start_for": "",
+			"position": [
+				1600,
+				2800
+			],
+			"links": [
+				"ea_ar_givre_2"
+			],
+			"effects": [
+				{
+					"type": "marked_slow",
+					"factor": 0.75
+				}
+			]
+		},
+		{
+			"id": "ea_ar_givre_2",
+			"display_name": "Pointe de givre II",
+			"description": "Ralentissements du froid un peu plus forts.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				1900,
+				2680
+			],
+			"links": [
+				"ea_ar_marque_2"
+			],
+			"effects": [
+				{
+					"type": "frost_slow_factor_mult",
+					"value": 0.95,
+					"min_factor": 0.2
+				}
+			]
+		},
+		{
+			"id": "ea_ar_marque_2",
+			"display_name": "Marque glacée II",
+			"description": "Marque +0,5 s.",
+			"size": "small",
+			"start_for": "",
+			"position": [
+				2100,
+				2380
+			],
+			"links": [
+				"ma_bon_client"
+			],
+			"effects": [
+				{
+					"type": "mark_duration_bonus",
+					"value": 0.5
 				}
 			]
 		}

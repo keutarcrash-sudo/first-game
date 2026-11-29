@@ -187,6 +187,14 @@ func cancel_dash() -> void:
 	_dash_left = 0.0
 
 
+## Forgets the Rafale shot count and the Tir chargé still time (arbre B2). Called by
+## [AbilityCaster] at every phase change (entering and leaving COMBAT), so neither carries
+## over between waves: every wave starts counting and charging from zero.
+func clear_combat_state() -> void:
+	_shot_index = 0
+	_still_time = 0.0
+
+
 ## True while a [method dash] is in progress.
 func is_dashing() -> bool:
 	return _dash_left > 0.0

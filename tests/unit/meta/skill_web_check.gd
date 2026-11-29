@@ -1,4 +1,4 @@
-## Logic check for SkillWeb and the real assets/data/skill_web.json (arbre A, B1). Run with:
+## Logic check for SkillWeb and the real assets/data/skill_web.json (arbre A, B1, B2). Run with:
 ## godot --headless -s res://tests/unit/meta/skill_web_check.gd
 ## Prints "SKILL WEB OK" or "SKILL WEB FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
@@ -20,6 +20,19 @@ const ARBRE_A_IDS: Array[String] = [
 	"ce_portee", "ce_ameliorations", "ce_prix_tours", "ce_bourse_1", "ce_bourse_2", "ce_depart_en_trombe",
 	"ce_cristal_2", "ce_cristal_blinde", "ce_plus_de_choix", "ce_arsenal",
 ]
+## The 36 node ids added by arbre B1 (common paths): kept for the same reason.
+const ARBRE_B1_IDS: Array[String] = [
+	"in_cadence_1", "in_portee_1", "in_prix_1", "in_cadence_2", "in_portee_2", "in_architecte", "in_prix_2",
+	"in_tour_bonus", "in_cadence_3", "in_surchauffe", "in_portee_3", "in_atelier", "ga_cristal_1", "ga_tours_1",
+	"ga_cristal_2", "ga_tours_2", "ga_cristal_3", "ga_bastion", "ga_tours_3", "ga_releve", "ga_cristal_4",
+	"ga_rempart", "ga_tours_4", "ga_reparation", "ma_or_1", "ma_depart_1", "ma_ramassage_1", "ma_or_2",
+	"ma_depart_2", "ma_avarice", "ma_or_3", "ma_interets", "ma_ramassage_2", "ma_bon_client", "ma_depart_3",
+	"ma_fouineur",
+]
+## The 6 keystones after arbre B2: 3 common paths (B1) and the 3 archer paths.
+const KEYSTONE_IDS: Array[String] = ["in_architecte", "ga_bastion", "ma_avarice", "ti_un_seul_tir", "mi_tempete", "ch_traqueur"]
+## Arbre B2: each archer path is 12 nodes (8 small, 3 notable, 1 keystone) and the eau-archer zone 5 (1 notable).
+const ARBRE_B2_PATHS: Dictionary = {"ti_": [8, 3, 1], "mi_": [8, 3, 1], "ch_": [8, 3, 1], "ea_ar_": [4, 1, 0]}
 
 var _catalog: CardCatalog
 var _specs: SpecializationCatalog
@@ -65,8 +78,8 @@ func _run() -> String:
 
 func _check_shape(web: SkillWeb) -> String:
 	var count: int = web.nodes().size()
-	if count < 75 or count > 90:
-		return "between_75_and_90_nodes (%d)" % count
+	if count < 110 or count > 130:
+		return "between_110_and_130_nodes (%d)" % count
 	var starts := 0
 	var keystones := 0
 	var names: Dictionary = {}
@@ -82,11 +95,17 @@ func _check_shape(web: SkillWeb) -> String:
 		names[web_node.display_name] = true
 	if starts != 3:
 		return "three_starts"
-	if keystones != 3:
-		return "three_keystones (%d)" % keystones
-	for id: String in ARBRE_A_IDS:
+	if keystones != 6:
+		return "six_keystones (%d)" % keystones
+	for id: String in KEYSTONE_IDS:
+		if web.node(id) == null or web.node(id).size != SkillWeb.KEYSTONE_SIZE or web.node(id).drawback.strip_edges().is_empty():
+			return "keystone_%s" % id
+	for id: String in ARBRE_A_IDS + ARBRE_B1_IDS:
 		if web.node(id) == null:
-			return "arbre_a_id_kept_%s" % id
+			return "existing_id_kept_%s" % id
+	var failed_paths: String = _check_b2_paths(web)
+	if not failed_paths.is_empty():
+		return failed_paths
 	for spec_id: String in ["archer", "maitre_feu", "maitre_eau"]:
 		var start: SkillWeb.WebNode = web.start_of(spec_id)
 		if start == null or start.start_for != spec_id or start.cost != 0:
@@ -112,6 +131,26 @@ func _check_shape(web: SkillWeb) -> String:
 		return "costs_by_size"
 	if web.node("inconnue") != null or web.start_of("inconnu") != null:
 		return "unknown_lookups_null"
+	return ""
+
+
+# Arbre B2: the size counts of each archer path and of the eau-archer zone, found by id prefix
+# (no prefix of ARBRE_B2_PATHS is the start of another, so no node is counted twice).
+func _check_b2_paths(web: SkillWeb) -> String:
+	for prefix: String in ARBRE_B2_PATHS:
+		var counts: Array[int] = [0, 0, 0]
+		for web_node: SkillWeb.WebNode in web.nodes():
+			if not web_node.id.begins_with(prefix):
+				continue
+			if web_node.size == &"small":
+				counts[0] += 1
+			elif web_node.size == &"notable":
+				counts[1] += 1
+			elif web_node.size == SkillWeb.KEYSTONE_SIZE:
+				counts[2] += 1
+		var wanted: Array = ARBRE_B2_PATHS[prefix]
+		if counts[0] != int(wanted[0]) or counts[1] != int(wanted[1]) or counts[2] != int(wanted[2]):
+			return "b2_path_%s (%s)" % [prefix, counts]
 	return ""
 
 
