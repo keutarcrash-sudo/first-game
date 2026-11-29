@@ -15,6 +15,8 @@ var gold_lifetime: float
 var gold_blink_time: float
 ## Distance (pixels) from the hero at which a coin is picked up.
 var pickup_radius: float
+## Gold pickup animation: [code]fly_time[/code] and [code]popup_time[/code] in seconds, [code]bounce_scale[/code] the counter's peak scale (> 1).
+var gold_fx: Dictionary = {}
 
 
 ## Reads and validates the JSON file at [param path]. Returns [code]null[/code]
@@ -40,10 +42,24 @@ static func load_from_file(path: String) -> EconomyStats:
 	if float(data["gold_blink_time"]) >= float(data["gold_lifetime"]):
 		push_error("EconomyStats: key 'gold_blink_time' in '%s' must be less than 'gold_lifetime' (got %s and %s)." % [path, data["gold_blink_time"], data["gold_lifetime"]])
 		return null
+	var fx: Variant = data.get("gold_fx")
+	if not fx is Dictionary:
+		push_error("EconomyStats: key 'gold_fx' in '%s' must be an object." % path)
+		return null
+	for fx_key: String in ["fly_time", "popup_time", "bounce_scale"]:
+		var fx_value: Variant = fx.get(fx_key)
+		if not (fx_value is float or fx_value is int) or fx_value <= 0:
+			push_error("EconomyStats: key 'gold_fx.%s' in '%s' must be a positive number (got %s)." % [fx_key, path, fx_value])
+			return null
 	var stats := EconomyStats.new()
 	stats.starting_gold = roundi(data["starting_gold"])
 	stats.gold_per_kill = roundi(data["gold_per_kill"])
 	stats.gold_lifetime = float(data["gold_lifetime"])
 	stats.gold_blink_time = float(data["gold_blink_time"])
 	stats.pickup_radius = float(data["pickup_radius"])
+	stats.gold_fx = {
+		"fly_time": float(fx["fly_time"]),
+		"popup_time": float(fx["popup_time"]),
+		"bounce_scale": float(fx["bounce_scale"]),
+	}
 	return stats

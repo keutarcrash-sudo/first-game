@@ -201,6 +201,10 @@ func _ready() -> void:
 	move_child(gold_field, _enemies.get_index())
 	gold_field.setup(_state, _hero, economy, modifiers)
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: gold_field.clear())
+	var gold_fx := GoldPickupFx.new()
+	add_child(gold_fx)
+	gold_fx.setup(_hud, economy.gold_fx, _state)
+	gold_field.coin_collected.connect(gold_fx.play)
 	_cycle.setup(_state, _spawner, economy, modifiers, curve, _crystal, _field_rect, _rng, gold_field)
 	# The path view is moved to index 0 so it is drawn under every child (crystal, Towers, ...).
 	_path_view = PathView.new()

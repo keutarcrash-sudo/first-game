@@ -5,6 +5,9 @@
 class_name GoldField
 extends Node2D
 
+## Emitted when the hero picks up a coin; [param world_position] is the coin's global position.
+signal coin_collected(world_position: Vector2, amount: int)
+
 const COIN_RADIUS := 7.0
 const COIN_COLOR := Color(1.0, 0.85, 0.25)
 const COIN_OUTLINE_COLOR := Color(1.0, 0.97, 0.7)

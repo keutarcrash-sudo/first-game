@@ -64,6 +64,7 @@ const BANNER_FADE_SECONDS := 0.2
 
 var _hp_bar: HeroHealthBar
 var _info_label: Label
+var _gold_bounce_tween: Tween
 var _prompt_label: Label
 var _state: GameState
 var _build_box: HBoxContainer
@@ -425,6 +426,26 @@ static func _total(composition: Dictionary) -> int:
 	for count: int in composition.values():
 		total += count
 	return total
+
+
+## Screen position of the gold text (centre of the info label), where flying coins land.
+func gold_target_screen_position() -> Vector2:
+	if _info_label == null:
+		return Vector2.ZERO
+	return _info_label.get_global_rect().get_center()
+
+
+## Makes the gold text bounce once (scale pulse around its centre) by [param peak_scale].
+func bounce_gold(peak_scale: float) -> void:
+	if _info_label == null:
+		return
+	_info_label.pivot_offset = _info_label.size * 0.5
+	if _gold_bounce_tween != null and _gold_bounce_tween.is_valid():
+		_gold_bounce_tween.kill()
+	_info_label.scale = Vector2.ONE
+	_gold_bounce_tween = create_tween()
+	_gold_bounce_tween.tween_property(_info_label, "scale", Vector2.ONE * peak_scale, 0.08)
+	_gold_bounce_tween.tween_property(_info_label, "scale", Vector2.ONE, 0.12)
 
 
 ## Shows wave number, gold, phase and the build prompt, and keeps them up to date.
