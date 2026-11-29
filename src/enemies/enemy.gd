@@ -100,6 +100,7 @@ var _touch_distance_sq: float
 var _contact_damage: float
 var _speed: float
 var _radius: float
+var _hit_radius_ratio := 0.0  # Hit zone radius per pixel of sprite height (defence_stats.json).
 var _hp: float
 var _max_hp: float
 var _kamikaze: KamikazeBehaviour  # Set by setup_type for the "kamikaze" behaviour; null otherwise.
@@ -113,6 +114,7 @@ func setup(stats: DefenceStats, hp: float, start_position: Vector2, crystal: Cry
 	_contact_damage = stats.enemy_contact_damage
 	_speed = stats.enemy_speed
 	_radius = stats.enemy_radius
+	_hit_radius_ratio = stats.hit_radius_ratio
 	_hp = hp
 	_max_hp = hp
 	var touch_distance: float = crystal.radius + _radius
@@ -187,7 +189,8 @@ func _ready() -> void:
 	collision_mask = 0
 	monitoring = false
 	var shape := CircleShape2D.new()
-	shape.radius = _radius
+	# The hit zone follows the drawing; the body radius (radius(), contact, push) stays unchanged.
+	shape.radius = maxf(_radius, _visual_height * _hit_radius_ratio)
 	var collision := CollisionShape2D.new()
 	collision.shape = shape
 	add_child(collision)

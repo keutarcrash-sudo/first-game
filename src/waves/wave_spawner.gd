@@ -228,7 +228,8 @@ func _on_crystal_arrived() -> void:
 	wave_finished.emit(_wave_number)
 
 
-## A random point at spawn_distance from the crystal, clamped inside the spawn rectangle.
+## A random point at spawn_distance from the crystal inside the spawn rectangle, kept at least
+## min_spawn_distance away from it when possible (see [SpawnPoint]).
 func _random_spawn_point() -> Vector2:
-	var point: Vector2 = _crystal.global_position + Vector2.from_angle(randf() * TAU) * _stats.spawn_distance
-	return point.clamp(_spawn_rect.position, _spawn_rect.end)
+	var rng: RandomNumberGenerator = _rng if _rng != null else RandomNumberGenerator.new()
+	return SpawnPoint.pick(_crystal.global_position, _stats.spawn_distance, _stats.min_spawn_distance, _stats.spawn_attempts, _spawn_rect, rng)

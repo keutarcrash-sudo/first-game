@@ -5,7 +5,7 @@
 	"bullet_damage": 10.0,
 	"bullet_speed": 700.0,
 	"bullet_max_range": 600.0,
-	"bullet_radius": 5.0,
+	"bullet_radius": 8.0,
 	"arena_width": 2400.0,
 	"arena_height": 1600.0,
 	"hero_max_hp": 100.0,
