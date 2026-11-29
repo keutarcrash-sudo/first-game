@@ -3,7 +3,8 @@
 ## the web is drawn in code (links, start / small / notable / keystone nodes; placed
 ## = hero colour, placeable = light outline, other = grey). Hold the left button to
 ## drag the web, the wheel zooms between [constant ZOOM_MIN] and [constant ZOOM_MAX]
-## around the mouse; hovering a node shows its name, effect and price; a click (the
+## around the mouse; keystones are bigger hexagons; hovering a node shows its name,
+## effect, price to pay (keystones, in red) and price; a click (the
 ## mouse moved less than [constant CLICK_SLOP] px) places it with
 ## [method SkillWeb.allocate], a refusal is shown. « Refaire l'arbre » asks for a
 ## confirmation, then [method SkillWeb.respec] and shows the crystals given back.
@@ -61,7 +62,9 @@ const IDLE_FILL := Color(0.12, 0.13, 0.18)
 const IDLE_LINE := Color(0.36, 0.38, 0.45)
 const PLACEABLE_FILL := Color(0.16, 0.2, 0.28)
 ## Radius in web units of each node size (scaled by the zoom).
-const NODE_RADII := {&"start": 24.0, &"small": 12.0, &"notable": 19.0, &"keystone": 26.0}
+const NODE_RADII := {&"start": 24.0, &"small": 12.0, &"notable": 19.0, &"keystone": 34.0}
+const KEYSTONE_SIDES := 6  # Keystones are hexagons, starts diamonds, the others circles.
+const KEYSTONE_INNER := 0.55  # Inner hexagon outline of a keystone, as a fraction of its radius.
 const LINK_WIDTH := 4.0
 const OUTLINE_WIDTH := 3.0
 const HIT_PADDING := 4.0  # Extra px around a node that still counts as on it.
@@ -78,6 +81,7 @@ var _message_label: Label
 var _tip: PanelContainer
 var _tip_name: Label
 var _tip_text: Label
+var _tip_drawback: Label
 var _tip_cost: Label
 var _confirm: Control
 var _confirm_label: Label
@@ -216,7 +220,15 @@ class WebCanvas extends Control:
 			elif placeable.has(web_node.id):
 				fill = SkillWebScreen.PLACEABLE_FILL
 				line_color = SkillWebScreen.PLACEABLE_COLOR
-			if web_node.size == SkillWeb.START_SIZE or web_node.size == &"keystone":
+			if web_node.size == SkillWeb.KEYSTONE_SIZE:
+				var hexagon: PackedVector2Array = SkillWebScreen.polygon(center, radius, SkillWebScreen.KEYSTONE_SIDES)
+				draw_colored_polygon(hexagon, fill)
+				hexagon.append(hexagon[0])
+				draw_polyline(hexagon, line_color, outline, true)
+				var inner: PackedVector2Array = SkillWebScreen.polygon(center, radius * SkillWebScreen.KEYSTONE_INNER, SkillWebScreen.KEYSTONE_SIDES)
+				inner.append(inner[0])
+				draw_polyline(inner, line_color, outline, true)
+			elif web_node.size == SkillWeb.START_SIZE:
 				var corners := PackedVector2Array([center + Vector2(0.0, -radius), center + Vector2(radius, 0.0), center + Vector2(0.0, radius), center + Vector2(-radius, 0.0)])
 				draw_colored_polygon(corners, fill)
 				corners.append(corners[0])
@@ -240,6 +252,14 @@ func _init() -> void:
 ## Radius in web units of a node of [param node_size].
 static func radius_of(node_size: StringName) -> float:
 	return float(NODE_RADII.get(node_size, NODE_RADII[&"small"]))
+
+
+## Corners of a regular polygon of [param sides] sides around [param center], one corner straight up.
+static func polygon(center: Vector2, radius: float, sides: int) -> PackedVector2Array:
+	var corners := PackedVector2Array()
+	for i: int in sides:
+		corners.append(center + Vector2.UP.rotated(TAU * i / sides) * radius)
+	return corners
 
 
 ## Builds the screen for [param web] (rules and nodes) and [param specs] (hero
@@ -367,6 +387,9 @@ func _make_tooltip() -> Control:
 	_tip_text = _make_label("", TIP_TEXT_FONT_SIZE, TEXT_COLOR)
 	_tip_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_tip_text)
+	_tip_drawback = _make_label("", TIP_TEXT_FONT_SIZE, REFUSAL_COLOR)
+	_tip_drawback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_tip_drawback)
 	_tip_cost = _make_label("", TIP_TEXT_FONT_SIZE, CRYSTALS_COLOR)
 	_tip_cost.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_tip_cost)
@@ -504,6 +527,8 @@ func _on_node_hovered(node_id: String, at: Vector2) -> void:
 		return
 	_tip_name.text = web_node.display_name
 	_tip_text.text = web_node.description
+	_tip_drawback.text = "" if web_node.drawback.is_empty() else "Prix à payer : %s" % web_node.drawback
+	_tip_drawback.visible = not web_node.drawback.is_empty()
 	var state := ""
 	if web_node.size == SkillWeb.START_SIZE:
 		state = "Départ (gratuit)"

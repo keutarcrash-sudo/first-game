@@ -79,7 +79,7 @@ func refresh(gold: int, crystal_full: bool) -> void:
 	_crystal_full = crystal_full
 	_gold_label.text = "Or : %d" % gold
 	_rebuild_stall()
-	var cost: int = _catalog.crystal_repair_cost
+	var cost: int = _repair_price()
 	var can_pay: bool = gold >= cost
 	_repair_button.text = "Réparer le cristal : +%d PV (%d or)" % [roundi(_catalog.crystal_repair_hp), cost]
 	_repair_button.disabled = not can_pay or crystal_full
@@ -104,7 +104,15 @@ func _on_item_pressed(item: ItemDef) -> void:
 
 
 func _price(item: ItemDef) -> int:
-	var base: int = _catalog.price_of(item)
+	return _shown_price(_catalog.price_of(item))
+
+
+# Crystal repair price, discounted like the items (Bon client, arbre B1).
+func _repair_price() -> int:
+	return _shown_price(_catalog.crystal_repair_cost)
+
+
+func _shown_price(base: int) -> int:
 	if not _price_of_base.is_valid():
 		return base
 	return int(_price_of_base.call(base))

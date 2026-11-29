@@ -1,4 +1,4 @@
-## Logic check for SkillWeb and the real assets/data/skill_web.json (arbre A). Run with:
+## Logic check for SkillWeb and the real assets/data/skill_web.json (arbre A, B1). Run with:
 ## godot --headless -s res://tests/unit/meta/skill_web_check.gd
 ## Prints "SKILL WEB OK" or "SKILL WEB FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
@@ -10,6 +10,16 @@ const PROCS_PATH := "res://assets/data/procs.json"
 const SPECS_PATH := "res://assets/data/specializations.json"
 const ABILITIES_PATH := "res://assets/data/abilities.json"
 const TOWERS_PATH := "res://assets/data/towers.json"
+## The 45 node ids of arbre A: saves refer to them, so they must all still exist.
+const ARBRE_A_IDS: Array[String] = [
+	"ar_depart", "ar_critique_1", "ar_critique_2", "ar_degats_crit", "ar_oeil", "ar_marque_1", "ar_marque_2",
+	"ar_traverse", "ar_cadence_1", "ar_cadence_2", "fe_depart", "fe_braise_1", "fe_braise_2", "fe_puissance_1",
+	"fe_combustion", "fe_duree_1", "fe_duree_2", "fe_propagation", "fe_cadence", "fe_puissance_2", "ea_depart",
+	"ea_trempe_1", "ea_trempe_2", "ea_glace", "ea_grand_froid", "ea_gel_1", "ea_gel_2", "ea_gel_mordant",
+	"ea_froid", "ea_cadence", "ce_cristal_1", "ce_peau_dure", "ce_pas_leger", "ce_pillage", "ce_aimant",
+	"ce_portee", "ce_ameliorations", "ce_prix_tours", "ce_bourse_1", "ce_bourse_2", "ce_depart_en_trombe",
+	"ce_cristal_2", "ce_cristal_blinde", "ce_plus_de_choix", "ce_arsenal",
+]
 
 var _catalog: CardCatalog
 var _specs: SpecializationCatalog
@@ -55,14 +65,28 @@ func _run() -> String:
 
 func _check_shape(web: SkillWeb) -> String:
 	var count: int = web.nodes().size()
-	if count < 40 or count > 50:
-		return "between_40_and_50_nodes (%d)" % count
+	if count < 75 or count > 90:
+		return "between_75_and_90_nodes (%d)" % count
 	var starts := 0
+	var keystones := 0
+	var names: Dictionary = {}
 	for web_node: SkillWeb.WebNode in web.nodes():
 		if web_node.size == SkillWeb.START_SIZE:
 			starts += 1
+		if web_node.size == SkillWeb.KEYSTONE_SIZE:
+			keystones += 1
+			if web_node.drawback.strip_edges().is_empty():
+				return "keystone_has_drawback_%s" % web_node.id
+		if names.has(web_node.display_name):
+			return "unique_display_names (%s)" % web_node.display_name
+		names[web_node.display_name] = true
 	if starts != 3:
 		return "three_starts"
+	if keystones != 3:
+		return "three_keystones (%d)" % keystones
+	for id: String in ARBRE_A_IDS:
+		if web.node(id) == null:
+			return "arbre_a_id_kept_%s" % id
 	for spec_id: String in ["archer", "maitre_feu", "maitre_eau"]:
 		var start: SkillWeb.WebNode = web.start_of(spec_id)
 		if start == null or start.start_for != spec_id or start.cost != 0:

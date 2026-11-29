@@ -598,7 +598,7 @@ func _open_treasure() -> void:
 	var slots: int = _item_catalog.treasure_slots + _modifiers.treasure_choices_bonus()  # Fouineur (arbre B1).
 	var items: Array[ItemDef] = _item_pool.draw(slots, _choice_wave())
 	var plan: CardDef = _treasure_plan()
-	if plan != null and items.size() >= _item_catalog.treasure_slots:
+	if plan != null and items.size() >= slots:
 		items.pop_back()
 	if items.is_empty() and plan == null:
 		_state.add_gold(_item_catalog.treasure_fallback_gold)
@@ -630,7 +630,7 @@ func _on_item_bought(item: ItemDef) -> void:
 
 ## Shop crystal repair: no limit, never above the maximum (refused when full).
 func _on_repair_requested() -> void:
-	if not _crystal_full() and _state.spend_gold(_item_catalog.crystal_repair_cost):
+	if not _crystal_full() and _state.spend_gold(_modifiers.shop_price(_item_catalog.crystal_repair_cost)):  # Bon client.
 		_crystal.heal(_item_catalog.crystal_repair_hp)
 	_shop_screen.refresh(_state.gold, _crystal_full())
 
