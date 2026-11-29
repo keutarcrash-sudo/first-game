@@ -33,6 +33,7 @@ const BURST_WAVE_RATIO := 0.5  # The wave burst sits at this fraction of its ran
 const ARCHER_BURST_COLOR := Color(1.0, 0.89, 0.23)
 const FIRE_BURST_COLOR := Color(1.0, 0.54, 0.12)
 const WATER_BURST_COLOR := Color(0.1, 0.89, 1.0)
+const ROLL_TRAP_COLOR := Color(0.75, 0.55, 0.25)
 
 var _state: GameState
 var _hero: Hero
@@ -326,10 +327,42 @@ func _dash_direction() -> Vector2:
 func _cast_dash_crit(def: AbilityDef) -> void:
 	if _hero.is_dashing():
 		return
+	var start: Vector2 = _hero.global_position
 	_hero.dash(_dash_direction(), float(def.values["distance"]), float(def.values["duration"]))
 	var weapon: ArcherWeapon = _hero.archer_weapon()
 	if weapon != null:
 		weapon.force_next_crit()
+	if _modifiers != null and _modifiers.has_flag(&"roll_trap"):
+		_lay_roll_trap(start)
+
+
+## Piège (arbre B2, [code]roll_trap[/code]): a disc at [param at] that, when the first enemy touches
+## it, hits every enemy it touches once (hero source, damage numbers) and disappears. It also
+## disappears after its lifetime or as soon as the phase leaves COMBAT ([GroundZone]).
+func _lay_roll_trap(at: Vector2) -> void:
+	var radius: float = _modifiers.flag_value(&"roll_trap", "radius")
+	var zone := GroundZone.new()
+	zone.setup_circle(radius, _modifiers.flag_value(&"roll_trap", "lifetime"), ROLL_TRAP_COLOR, _state, _enemies)
+	var trap := {"sprung": false}  # Shared by the zone's callbacks: the trap fires once.
+	zone.enemy_inside.connect(_on_roll_trap_enemy_inside.bind(zone, trap))
+	_bullets.add_child(zone)
+	zone.global_position = at
+
+
+## The first enemy touching the trap springs it: every enemy touching it now takes the damage.
+func _on_roll_trap_enemy_inside(_enemy: Enemy, _delta: float, zone: GroundZone, trap: Dictionary) -> void:
+	if bool(trap["sprung"]) or not is_instance_valid(zone):
+		return
+	trap["sprung"] = true
+	zone.queue_free()
+	var damage: float = _modifiers.flag_value(&"roll_trap", "damage") * _modifiers.hero_damage_multiplier()
+	var reach: float = _modifiers.flag_value(&"roll_trap", "radius")
+	for child: Node in _enemies.get_children():
+		var enemy := child as Enemy
+		if enemy == null or enemy.is_queued_for_deletion():
+			continue  # Also skips one killed earlier in this loop.
+		if enemy.global_position.distance_to(zone.global_position) <= reach + enemy.radius():
+			enemy.take_damage(damage, true, &"area")
 
 
 func _cast_dash_fire_trail(def: AbilityDef) -> void:

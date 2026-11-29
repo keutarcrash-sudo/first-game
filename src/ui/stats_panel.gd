@@ -121,7 +121,7 @@ func bind_reserve(reserve: TowerReserve) -> void:
 ## The rows to show: { id, label, value (compared), text (shown) }.
 func _collect_rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
-	var damage: float = _modifiers.hero_damage_multiplier()
+	var damage: float = _modifiers.hero_damage_multiplier() * _modifiers.weapon_damage_factor()  # The normal weapon's real multiplier.
 	rows.append(_row("damage", "Dégâts", damage, "×%.2f" % damage))
 	var archer: ArcherWeapon = _hero.archer_weapon()
 	var elemental: ElementalWeapon = _hero.elemental_weapon()

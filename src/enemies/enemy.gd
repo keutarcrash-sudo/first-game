@@ -24,6 +24,7 @@ signal died_by_hero(position: Vector2)
 const COLOR := Color(1.0, 0.35, 0.3)  # Disc colour, only used when no sprite sheet was given.
 const DAMAGED_DARKEN := 0.55  # Colour brightness at 0 HP, scaled up to 1 at full HP.
 const ENEMY_LAYER := 2  # Bit value of physics layer 2, "enemies".
+const MARK_TRANSFER_MIN_SECONDS := 1.0  # Proie: the shortest mark handed on (rule, plan arbre B2).
 const SLOWED_TINT := Color(0.3, 0.55, 1.0)
 const SLOWED_TINT_AMOUNT := 0.6  # 0 = no tint, 1 = fully blue.
 const BURNING_TINT := Color(1.0, 0.75, 0.15)
@@ -200,6 +201,8 @@ func _physics_process(delta: float) -> void:
 	# tower refreshes it, it ends here, together with the blue tint.
 	if _wet_left > 0.0 and _modifiers != null and _modifiers.has_flag(&"wet_slow"):
 		apply_slow(_modifiers.flag_value(&"wet_slow", "factor"))  # Marée montante; the strongest slow wins.
+	if _mark_left > 0.0 and _modifiers != null and _modifiers.has_flag(&"marked_slow"):
+		apply_slow(_modifiers.flag_value(&"marked_slow", "factor"))  # Flèches de givre (arbre B2); the strongest slow wins.
 	if _timed_slow_left > 0.0:
 		apply_slow(_timed_slow_factor)  # Nexus: the strongest slow wins.
 		_timed_slow_left -= delta
@@ -684,8 +687,22 @@ func _move_pushed(step: Vector2) -> void:
 ## [param heavy] hit (critical, ability) also emits [signal died_heavy]. [param source]
 ## (&"hero", &"cannon", &"area", &"tower_dot") and [param crit] only choose how the damage number looks.
 ## [param by_tower]: the hit comes from a tower (towers T2c kill attribution).
+## Exécution (arbre B2, [code]execute[/code]): a hit that does not come from a tower and leaves
+## the enemy alive under the threshold fraction of its maximum hit points finishes it through
+## the normal death (gold, damage number, hero attribution). Damage over time never executes.
 func take_damage(amount: float, heavy: bool = false, source: StringName = &"hero", crit: bool = false, by_tower: bool = false) -> void:
+	if is_queued_for_deletion():
+		return
 	_damage(amount, true, heavy, false, source, crit, by_tower)
+	if by_tower or is_queued_for_deletion() or _modifiers == null or not _modifiers.has_flag(&"execute"):
+		return
+	if _hp > 0.0 and _hp < _modifiers.flag_value(&"execute", "threshold") * _max_hp:
+		_damage(_hp, false, heavy, false, source, crit, false)
+
+
+## True while the enemy has all its hit points (arbre B2, critique sur pleine vie).
+func is_full_health() -> bool:
+	return _hp >= _max_hp
 
 
 ## Continuous damage (flame cone): like [method take_damage] but without replaying the
@@ -727,8 +744,32 @@ func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool
 		if is_instance_valid(_damage_numbers):
 			_damage_numbers.flush(self)  # Pending burn / area sum shown now, not lost.
 		queue_free()
+		_transfer_mark()
 	else:
 		if show_hit and _sprite != null and _hit_left <= 0.0:
 			_hit_left = HIT_POSE_SECONDS
 			_sprite.play(&"hit")
 		_refresh_look()
+
+
+## Proie (arbre B2, [code]mark_transfer[/code]): a marked enemy that dies hands its mark (the
+## time left, at least 1 s) to the nearest living enemy within range; nothing when there is none.
+## Called once this enemy is queued for deletion, so it never picks itself.
+func _transfer_mark() -> void:
+	if _mark_left <= 0.0 or _modifiers == null or not _modifiers.has_flag(&"mark_transfer"):
+		return
+	var parent: Node = get_parent()
+	if parent == null:
+		return
+	var best: Enemy = null
+	var best_distance: float = _modifiers.flag_value(&"mark_transfer", "range")
+	for child: Node in parent.get_children():
+		var other := child as Enemy
+		if other == null or other == self or other.is_queued_for_deletion():
+			continue
+		var distance: float = global_position.distance_to(other.global_position)
+		if distance <= best_distance:
+			best = other
+			best_distance = distance
+	if best != null:
+		best.extend_mark(maxf(_mark_left, MARK_TRANSFER_MIN_SECONDS))

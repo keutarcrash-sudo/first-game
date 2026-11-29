@@ -53,6 +53,8 @@ var _impact: ImpactFeedback  # Optional: shakes the screen when the hero is hit.
 var _flash_left := 0.0  # Seconds of tint remaining (visual only).
 var _flash_color := HIT_FLASH_COLOR  # Tint of the current flash (visual only).
 var _blink_time := 0.0  # Clock of the invulnerability blink (visual only).
+var _shot_index := 0  # Archer shots fired so far (Rafale counts every n-th one).
+var _still_time := 0.0  # Seconds the hero has stood still since its last charged shot (Tir chargé).
 
 
 ## Gives the hero its tuning values (movement, size, projectile speed and size),
@@ -210,6 +212,11 @@ func _physics_process(delta: float) -> void:
 		velocity = wanted * _stats.hero_speed * (_modifiers.move_speed_factor() if _modifiers != null else 1.0)
 		move_and_slide()
 		global_position = global_position.clamp(_min_position, _max_position)
+	# Tir chargé: only standing still (no key held, no jump) charges; any movement starts over.
+	if moving or was_dashing:
+		_still_time = 0.0
+	else:
+		_still_time += delta
 
 	var to_mouse: Vector2 = get_global_mouse_position() - global_position
 	if to_mouse != Vector2.ZERO:
@@ -316,24 +323,78 @@ func _fire() -> void:
 		_bullet_parent.add_child(bullet)
 		bullet.global_position = global_position
 		return
-	_fire_arrow(true)
+	_fire_archer_shot()
 
 
-## Fires one Archer arrow. [param primary]: a normal shot (consumes a pending Roulade critical and can
-## trigger Tir en rafale); the rafale's second arrow is not primary: it can crit but never starts a rafale.
-func _fire_arrow(primary: bool) -> void:
-	var bullet := HeroBullet.new()
-	bullet.configure(_archer.damage(), _stats.bullet_speed, _archer.max_range(), _stats.bullet_radius, _aim_direction, _arena_rect)
-	bullet.set_proc_source(&"hero", _rules)
+## One Archer shot (arbre B2): the main arrow plus the Tempête de flèches fan
+## ([code]extra_arrows[/code]) and, every n-th shot, the Rafale fan ([code]volley[/code]).
+## Tir chargé ([code]charged_shot[/code]) multiplies every arrow of the shot once the hero
+## has stood still long enough, then starts charging again.
+func _fire_archer_shot() -> void:
+	_shot_index += 1
+	var factor := 1.0
+	var extra := 0
+	var extra_spread := 0.0
+	var volley_arrows := 0
+	var volley_spread := 0.0
+	var volley_shot := false
+	if _modifiers != null:
+		if _modifiers.has_flag(&"charged_shot") and _still_time >= _modifiers.flag_value(&"charged_shot", "still_time"):
+			factor = _modifiers.flag_value(&"charged_shot", "mult")
+			_still_time = 0.0
+		if _modifiers.has_flag(&"extra_arrows"):
+			extra = roundi(_modifiers.flag_value(&"extra_arrows", "count"))
+			extra_spread = _modifiers.flag_value(&"extra_arrows", "spread_deg")
+		if _modifiers.has_flag(&"volley"):
+			volley_shot = ArcherShotPlan.volley_now(_shot_index, roundi(_modifiers.flag_value(&"volley", "every")))
+			volley_arrows = roundi(_modifiers.flag_value(&"volley", "arrows"))
+			volley_spread = _modifiers.flag_value(&"volley", "spread_deg")
+	var angles: PackedFloat32Array = ArcherShotPlan.angles(_aim_direction.angle(), extra, extra_spread, volley_arrows, volley_spread, volley_shot)
+	for i: int in angles.size():
+		_fire_arrow(i == 0, Vector2.from_angle(angles[i]), factor)
+
+
+## Fires one Archer arrow along [param direction] (normalised) with [param damage_factor] (Tir chargé).
+## [param primary]: the main arrow of a shot (consumes a pending Roulade critical and can trigger Tir
+## en rafale); the other arrows of the shot and the rafale's second arrow can crit but do neither.
+## Every arrow fired here may ricochet ([code]ricochet[/code]); a ricocheted arrow is built by
+## [method _fire_ricochet] instead.
+func _fire_arrow(primary: bool, direction: Vector2, damage_factor: float) -> void:
+	var bullet: HeroBullet = _new_arrow(direction, _archer.damage() * damage_factor)
 	var ghost: bool = _modifiers != null and _modifiers.has_flag(&"ghost_arrows")
 	bullet.set_pierce(GHOST_PIERCE if ghost else _archer.pierce())
-	bullet.set_archer(_archer)
 	if primary:
 		bullet.set_guaranteed_crit(_archer.take_forced_crit())
 		if _modifiers != null and _modifiers.has_flag(&"burst_on_crit"):
 			bullet.set_on_crit(_on_arrow_crit)
+	if _modifiers != null and _modifiers.has_flag(&"ricochet"):
+		bullet.set_ricochet(roundi(_modifiers.flag_value(&"ricochet", "count")), _modifiers.flag_value(&"ricochet", "range"), _fire_ricochet)
 	_bullet_parent.add_child(bullet)
 	bullet.global_position = global_position
+
+
+## A ricocheted arrow (arbre B2, Ricochet): leaves [param from] along [param direction] with the plain
+## weapon damage (no Tir chargé), one hit, the targets of [param hit_ids] ignored, and
+## [param count_left] ricochets of its own. It never starts a Rafale, a fan or a Tir en rafale.
+func _fire_ricochet(from: Vector2, direction: Vector2, hit_ids: Dictionary, count_left: int) -> void:
+	if _archer == null or not is_instance_valid(_bullet_parent):
+		return
+	var bullet: HeroBullet = _new_arrow(direction, _archer.damage())
+	bullet.ignore_targets(hit_ids)
+	if count_left > 0 and _modifiers != null:
+		bullet.set_ricochet(count_left, _modifiers.flag_value(&"ricochet", "range"), _fire_ricochet)
+	_bullet_parent.add_child(bullet)
+	bullet.global_position = from
+
+
+## An Archer arrow with the shared settings (source hero, crit rolls, Point faible / pleine vie).
+func _new_arrow(direction: Vector2, hit_damage: float) -> HeroBullet:
+	var bullet := HeroBullet.new()
+	bullet.configure(hit_damage, _stats.bullet_speed, _archer.max_range(), _stats.bullet_radius, direction, _arena_rect)
+	bullet.set_proc_source(&"hero", _rules)
+	bullet.set_archer(_archer)
+	bullet.set_modifiers(_modifiers)
+	return bullet
 
 
 ## Tir en rafale: a critical hit of a normal arrow fires a second arrow at once with the card's chance.
@@ -341,4 +402,4 @@ func _on_arrow_crit() -> void:
 	if _archer == null or _rng == null or _modifiers == null:
 		return
 	if _rng.randf() < _modifiers.flag_value(&"burst_on_crit", "chance"):
-		_fire_arrow(false)
+		_fire_arrow(false, _aim_direction, 1.0)

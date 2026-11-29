@@ -33,6 +33,10 @@ var _color := COLOR
 var _on_crit: Callable  # Called (deferred) on each critical hit; invalid = none (Tir en rafale).
 var _on_enemy_hit: Callable  # Called after each enemy hit with (position, instance id); invalid = none (Obus chargés).
 var _ult_effect: Callable  # Called at each enemy hit, returns the tower's ultimate boost effect ({} = none); invalid = none.
+var _modifiers: PlayerModifiers  # Archer arrows only (Point faible, critique sur pleine vie); null = none.
+var _ricochet_left := 0  # Ricochets this arrow still has (arbre B2, Ricochet).
+var _ricochet_range := 0.0
+var _on_ricochet: Callable  # Called deferred with (from, direction, hit ids, ricochets left); invalid = none.
 
 
 ## Sets the damage source tag (for example [code]&"cannon"[/code]) and the combo
@@ -105,6 +109,29 @@ func set_archer(archer: ArcherWeapon) -> void:
 	_archer = archer
 
 
+## Gives an Archer arrow the card modifiers read at each hit (arbre B2: [code]full_hp_crit[/code],
+## [code]marked_crit_mult[/code]); they only act with [method set_archer]. Call before adding the bullet to the tree.
+func set_modifiers(modifiers: PlayerModifiers) -> void:
+	_modifiers = modifiers
+
+
+## Ricochet (arbre B2): when this arrow spends its last hit on an enemy, it calls [param fire]
+## (deferred) with the hit position, the direction toward the nearest enemy not yet hit within
+## [param max_range] pixels of it, a copy of the ids already hit and [code]count - 1[/code]; nothing
+## when no enemy is in range. [param count] <= 0 = no ricochet. Call before adding the bullet to the tree.
+func set_ricochet(count: int, max_range: float, fire: Callable) -> void:
+	_ricochet_left = maxi(count, 0)
+	_ricochet_range = max_range
+	_on_ricochet = fire
+
+
+## Makes the bullet ignore the targets whose instance ids are the keys of [param hit_ids]
+## (a ricocheted arrow never hits the same enemy again). Call before adding the bullet to the tree.
+func ignore_targets(hit_ids: Dictionary) -> void:
+	for id: Variant in hit_ids:
+		_hit_ids[id] = true
+
+
 ## Sets the values (used by the hero's weapon and the cannon tower, story 004): [param hit_damage],
 ## [param speed] in pixels per second, [param max_range] and [param radius] in pixels,
 ## a normalised [param direction], freed on leaving [param arena_rect]. Call before adding the bullet to the tree.
@@ -149,12 +176,17 @@ func _on_hit(target: Node2D) -> void:
 	if target.has_method(&"take_damage"):
 		var dealt: float = damage
 		var enemy := target as Enemy
-		var crit: bool = _archer != null and (_guaranteed_crit or _archer.roll_crit())
+		# Read before the hit: the mark this hit may set does not count, nor does the damage it deals.
+		var was_marked: bool = enemy != null and enemy.has_state(&"marked")
+		var full_hp_crit: bool = enemy != null and _modifiers != null and _modifiers.has_flag(&"full_hp_crit") and enemy.is_full_health()
+		var crit: bool = _archer != null and (_guaranteed_crit or full_hp_crit or _archer.roll_crit())
 		var heavy: bool = crit  # Only the archer's own crit is a heavy hit (hit-stop); a tower's ult crit is not.
 		if crit:
 			if _on_crit.is_valid():
 				_on_crit.call_deferred()  # Deferred: it adds an arrow, inside a physics signal.
 			dealt *= _archer.crit_multiplier()  # The yellow « N! » damage number replaces the old « CRIT ! » label.
+			if was_marked and _modifiers != null and _modifiers.has_flag(&"marked_crit_mult"):
+				dealt *= _modifiers.flag_value(&"marked_crit_mult", "value")  # Point faible: the whole hit.
 		var boost: Dictionary = {}
 		if enemy != null and _ult_effect.is_valid():
 			boost = _ult_effect.call()
@@ -188,6 +220,33 @@ func _on_hit(target: Node2D) -> void:
 	_hits_left -= 1
 	if _hits_left <= 0:
 		queue_free()
+		var hit_enemy := target as Enemy
+		if hit_enemy != null and _ricochet_left > 0 and _on_ricochet.is_valid():
+			_ricochet_from(hit_enemy)
+
+
+## Ricochet: sends the arrow's last hit on toward the nearest living enemy not yet hit within
+## [member _ricochet_range] of [param hit_enemy]; nothing when there is none.
+func _ricochet_from(hit_enemy: Enemy) -> void:
+	var from: Vector2 = hit_enemy.global_position
+	var parent: Node = hit_enemy.get_parent()
+	if parent == null:
+		return
+	var best: Enemy = null
+	var best_distance: float = _ricochet_range
+	for child: Node in parent.get_children():
+		var other := child as Enemy
+		if other == null or other.is_queued_for_deletion() or _hit_ids.has(other.get_instance_id()):
+			continue
+		var distance: float = from.distance_to(other.global_position)
+		if distance <= best_distance:
+			best = other
+			best_distance = distance
+	if best == null or best_distance <= 0.0:
+		return
+	var direction: Vector2 = (best.global_position - from).normalized()
+	# Deferred: it adds an arrow, inside a physics signal.
+	_on_ricochet.call_deferred(from, direction, _hit_ids.duplicate(), _ricochet_left - 1)
 
 
 func _show_effect(target: Node2D, offset: Vector2, text: String, color: Color) -> void:
