@@ -250,7 +250,7 @@ func gold_lifetime_bonus() -> float:
 	return _gold_lifetime_bonus
 
 
-## Extra cards offered at each choice (added to the skill tree bonus).
+## Extra cards offered at each choice (added to the skill web bonus).
 func cards_offered_bonus() -> int:
 	return _cards_offered_bonus
 

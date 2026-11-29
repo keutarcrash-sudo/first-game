@@ -4,7 +4,7 @@
 class_name SpecializationDef
 extends RefCounted
 
-## Unique id (also used by cards' [code]requires_spec[/code] and the tree's [code]unlock_spec[/code]).
+## Unique id (also used by cards' [code]requires_spec[/code] and the skill web's [code]start_for[/code] and hero unlocks).
 var id: String
 ## Name shown on the choice screen and in the HUD.
 var display_name: String
@@ -12,7 +12,7 @@ var display_name: String
 var description: String
 ## Short stats line shown on the choice screen.
 var stats_line: String
-## True when the specialization can be chosen without any tree upgrade.
+## True when the specialization can be chosen without any skill web level ([SkillWeb]).
 var available_at_start := false
 ## Weapon type, one of [constant SpecializationCatalog.WEAPON_NUMBER_KEYS]; the hero builds its weapon from it.
 var weapon_type: String

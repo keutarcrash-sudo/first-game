@@ -4,7 +4,9 @@
 ## stops spawning, enemies, bullets and the hero, and the defeat screen opens
 ## (story 007): its summary shows the crystals won this game; « Rejouer » reloads this scene.
 ## Arbre A: each won wave gives the played hero crystals ([SkillWeb], saved at once,
-## « +N cristaux »); the hero's web nodes apply when the hero is chosen.
+## « +N cristaux »); the hero's web nodes apply when the hero is chosen. The skill
+## web screen ([SkillWebScreen]) opens from the defeat screen and the hero choice
+## screen (« Arbre »); every change it makes is saved at once.
 ## Start of a game (story 008): specialization choice, then the « Départ en
 ## trombe » card choice when owned, then the world map, then the build phase of wave 1. Étape 5a: the game's
 ## [WorldRun] (world 1 map generated at start), « Monde X — Vague Y/8 », per-type wave
@@ -72,6 +74,8 @@ var _spec_id := ""  # Hero chosen for this game ("" before the choice): receives
 var _crystals_this_game := 0  # Crystals won over this game's won waves (death screen).
 var _banner_before_cards := false  # A « +N cristaux » banner is shown before the card choice opens.
 var _death_screen: DeathScreen
+var _web_screen: SkillWebScreen
+var _web_return_to: StringName = &""  # Screen the skill web was opened from (&"death" or &"spec").
 var _path_view: PathView
 var _decor: DecorField
 var _camera: GameCamera
@@ -321,11 +325,19 @@ func _ready() -> void:
 	_death_screen.setup()
 	_death_screen.tree_pressed.connect(_open_web.bind(&"death"))
 	_death_screen.replay_pressed.connect(_on_replay_pressed)
+	_web_screen = SkillWebScreen.new()
+	add_child(_web_screen)
+	_web_screen.setup(_web, _specs)
+	_web_screen.progress_changed.connect(_on_web_progress_changed)
+	_web_screen.closed.connect(_on_web_closed)
 	_spec_screen = SpecializationChoiceScreen.new()
 	add_child(_spec_screen)
 	_spec_screen.specialization_chosen.connect(_on_spec_chosen)
+	_spec_screen.tree_pressed.connect(_open_web.bind(&"spec"))
+	if _cheats != null:
+		_cheats.crystals_given.connect(_on_crystals_given)
 	_state.begin_spec_choice()
-	_spec_screen.show_specs(_specs.unlocked(_web.unlocked_spec_ids(_progress, _specs)))
+	_show_spec_choice()
 
 
 ## The sheet of [param dir], loaded the first time and shared afterwards
@@ -398,7 +410,7 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 		_open_card_choice.call_deferred()
 
 
-## Offers the drawn cards (3, or more with the skill tree), or ends the choice at
+## Offers the drawn cards (3, or more with the skill web bonus), or ends the choice at
 ## once when none is left. Nothing is shown once the crystal is destroyed.
 func _open_card_choice() -> void:
 	if _lost or _state.phase != GameState.Phase.CARD_CHOICE or _crystal.current_hp <= 0.0:
@@ -764,10 +776,50 @@ func _lose() -> void:
 	_death_screen.open(_state.wave_number, _crystals_this_game)
 
 
-## Opens the skill web screen over the current one; [param _return_to] names where it was
-## opened from ([code]&"death"[/code] or [code]&"spec"[/code]).
-func _open_web(_return_to: StringName) -> void:
-	pass  # TODO(task-4): create and show the SkillWebScreen (nothing happens yet).
+## Opens the skill web screen in place of the current one; [param return_to] names where it was
+## opened from ([code]&"death"[/code] or [code]&"spec"[/code]), shown again on « Retour ».
+## Its tabs are the unlocked heroes, the played hero's (else the first) selected.
+func _open_web(return_to: StringName) -> void:
+	_web_return_to = return_to
+	_death_screen.visible = false
+	_spec_screen.visible = false
+	_web_screen.open(_progress, _web.unlocked_spec_ids(_progress, _specs), _spec_id)
+
+
+## A node was placed or the web was reset in the skill web screen: saved at once.
+func _on_web_progress_changed() -> void:
+	if not _progress.save_web(SAVE_PATH):
+		push_warning("Main: the skill web progress could not be saved to '%s'." % SAVE_PATH)
+
+
+## « Retour » on the skill web screen: back to the defeat screen, or to the hero
+## choice, rebuilt so that heroes unlocked meanwhile appear and levels are current.
+func _on_web_closed() -> void:
+	if _web_return_to == &"death":
+		_death_screen.visible = true
+	else:
+		_show_spec_choice()
+	_web_return_to = &""
+
+
+## F7 (mode test) gave crystals: the hero choice (or the skill web) shows the new
+## levels and the heroes they unlock without replaying.
+func _on_crystals_given() -> void:
+	if _web_screen.visible:
+		_web_screen.open(_progress, _web.unlocked_spec_ids(_progress, _specs), _web_screen.selected_spec())
+	elif _spec_screen.visible:
+		_show_spec_choice()
+
+
+## Shows the hero choice with the unlocked heroes and each one's level (arbre A).
+func _show_spec_choice() -> void:
+	var levels: Dictionary = {}
+	for spec: SpecializationDef in _specs.specs:
+		var earned: int = 0
+		if _progress.heroes.has(spec.id):
+			earned = (_progress.heroes[spec.id] as SaveProgress.HeroProgress).earned
+		levels[spec.id] = _web.level_for(earned)
+	_spec_screen.show_specs(_specs.unlocked(_web.unlocked_spec_ids(_progress, _specs)), levels)
 
 
 ## A fresh game: reloading the scene rebuilds the crystal (full, with the new

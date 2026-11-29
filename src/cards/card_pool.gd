@@ -1,7 +1,7 @@
 ## Draws the cards offered between waves (story 006): distinct cards picked at
 ## random among those the player can still take, the rarity being rolled first
 ## for each slot (spec « Cartes et lisibilité » §5.1, §5.3, §8bis). Cards locked
-## by default are only drawn once the skill tree unlocks them (story 007). Cards
+## by default are only drawn once the skill web unlocks them ([SkillWeb], arbre A). Cards
 ## of a specialization are only drawn when it is the chosen one (story 008).
 ## A card is not drawn before its [member CardDef.min_wave], and a « Plans » card
 ## not once its tower is unlocked (towers T2a §6); a card with a
@@ -22,7 +22,7 @@ var _rerolls_done := 0
 
 ## Gives the pool the cards, the player's modifiers (to know what is still
 ## available), the random generator, the ids of the locked-by-default cards the
-## skill tree unlocked, the extra cards offered per choice, the id of the
+## skill web unlocked, the extra cards offered per choice, the id of the
 ## specialization chosen for this game, the rarities (weights, reroll prices) and
 ## [param is_ability_unlocked], a [code]func(ability_id: String) -> bool[/code]
 ## telling whether an ability can be cast yet.
@@ -37,7 +37,7 @@ func _init(catalog: CardCatalog, modifiers: PlayerModifiers, rng: RandomNumberGe
 	_is_ability_unlocked = is_ability_unlocked
 
 
-## Number of cards of a full offer: the catalog's base + the skill tree bonus + the cards bonus.
+## Number of cards of a full offer: the catalog's base + the skill web bonus + the cards bonus.
 func offer_size() -> int:
 	return _catalog.offered_per_choice + _offered_bonus + _modifiers.cards_offered_bonus()
 

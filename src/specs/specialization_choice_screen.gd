@@ -2,12 +2,15 @@
 ## opens at the start of every game, before anything else, dims the arena and
 ## shows the unlocked specializations side by side. The player clicks one with
 ## the mouse; buttons take no keyboard focus, so Space does nothing here. Owns no
-## game state: it only emits [signal specialization_chosen].
+## game state: it only emits [signal specialization_chosen] and [signal tree_pressed]
+## (arbre A: « Arbre » opens the skill web; each hero's level is handed in by the caller).
 class_name SpecializationChoiceScreen
 extends CanvasLayer
 
 ## Emitted when the player clicks a specialization. The screen hides itself first.
 signal specialization_chosen(spec: SpecializationDef)
+## Emitted when the player clicks « Arbre » (the caller opens the skill web; the screen stays as it is).
+signal tree_pressed
 
 const SCREEN_LAYER := 10  # Same layer as the card choice screen; both never show at once.
 const DIM_COLOR := Color(0.0, 0.0, 0.05, 0.85)
@@ -26,6 +29,10 @@ const PANEL_SPACING := 28
 const SCREEN_SIDE_MARGIN := 40.0  # Minimum free space left and right of the row.
 const TEXT_SPACING := 14
 const COLUMN_SPACING := 32
+const LEVEL_FONT_SIZE := 20
+const LEVEL_COLOR := Color(0.55, 0.9, 1.0)
+const BUTTON_FONT_SIZE := 24
+const BUTTON_SIZE := Vector2(220.0, 50.0)
 
 var _row: HBoxContainer
 
@@ -61,25 +68,38 @@ func _ready() -> void:
 	_row.add_theme_constant_override(&"separation", PANEL_SPACING)
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(_row)
-	var note: Label = _make_label("D'autres spécialisations se débloqueront dans l'arbre", NOTE_FONT_SIZE, NOTE_COLOR)
+	var note: Label = _make_label("D'autres héros se débloquent quand un héros monte de niveau", NOTE_FONT_SIZE, NOTE_COLOR)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(note)
+	var tree_row := HBoxContainer.new()
+	tree_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	tree_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(tree_row)
+	var tree_button := Button.new()
+	tree_button.text = "Arbre"
+	tree_button.focus_mode = Control.FOCUS_NONE  # Space starts waves: a focused button must not react to it.
+	tree_button.custom_minimum_size = BUTTON_SIZE
+	tree_button.add_theme_font_size_override(&"font_size", BUTTON_FONT_SIZE)
+	tree_button.pressed.connect(tree_pressed.emit)
+	tree_row.add_child(tree_button)
 
 
 ## Shows [param specs] (one clickable panel each, even when there is only one)
 ## and waits for a click. Panels narrow when needed so the row fits the screen.
-func show_specs(specs: Array[SpecializationDef]) -> void:
+## [param levels] maps a spec id to its hero's level (arbre A), shown on its
+## panel; a spec missing from it shows no level. Calling it again rebuilds the row.
+func show_specs(specs: Array[SpecializationDef], levels: Dictionary = {}) -> void:
 	for child: Node in _row.get_children():
 		_row.remove_child(child)
 		child.queue_free()
 	var free_width: float = get_viewport().get_visible_rect().size.x - 2.0 * SCREEN_SIDE_MARGIN - PANEL_SPACING * (specs.size() - 1)
 	var panel_width: float = minf(PANEL_SIZE.x, free_width / specs.size())
 	for spec: SpecializationDef in specs:
-		_row.add_child(_make_panel(spec, panel_width))
+		_row.add_child(_make_panel(spec, panel_width, int(levels.get(spec.id, 0))))
 	visible = true
 
 
-func _make_panel(spec: SpecializationDef, width: float) -> Button:
+func _make_panel(spec: SpecializationDef, width: float, level: int) -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE  # Space starts waves: a focused panel must not react to it.
 	button.custom_minimum_size = Vector2(width, PANEL_SIZE.y)
@@ -96,6 +116,10 @@ func _make_panel(spec: SpecializationDef, width: float) -> Button:
 	var name_label: Label = _make_label(spec.display_name, NAME_FONT_SIZE, NAME_COLOR)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(name_label)
+	if level > 0:
+		var level_label: Label = _make_label("Niveau %d" % level, LEVEL_FONT_SIZE, LEVEL_COLOR)
+		level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(level_label)
 	var description: Label = _make_label(spec.description, TEXT_FONT_SIZE, TEXT_COLOR)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	description.size_flags_vertical = Control.SIZE_EXPAND_FILL

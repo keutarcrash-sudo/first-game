@@ -33,6 +33,10 @@ const CRYSTAL_AMOUNT := 100
 const BANNER_CRYSTALS := "+%d CRISTAUX À CHAQUE HÉROS"
 const BANNER_NO_SAVE := "SAUVEGARDE IMPOSSIBLE"
 
+## Emitted after F7 gave the crystals (saved or not): screens showing levels or
+## unlocked heroes refresh (main listens).
+signal crystals_given
+
 var _state: GameState
 var _modifiers: PlayerModifiers
 var _towers: TowerStats
@@ -190,6 +194,7 @@ func give_crystals() -> void:
 		_hud.show_banner(BANNER_CRYSTALS % CRYSTAL_AMOUNT)
 	else:
 		_hud.show_banner(BANNER_NO_SAVE)
+	crystals_given.emit()
 
 
 func _input(event: InputEvent) -> void:
