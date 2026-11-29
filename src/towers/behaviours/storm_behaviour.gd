@@ -65,6 +65,7 @@ func physics_tick(delta: float) -> void:
 		_tower.set_facing(direction.angle())
 	_strike(target, amp)
 	_cooldown = _number("interval") / (1.0 + float(amp["rate"]))
+	_cooldown *= _ctx.modifiers.tower_fire_rate_factor()  # Ingénieur (arbre B1): every tower.
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		_cooldown *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 

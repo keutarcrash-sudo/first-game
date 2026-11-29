@@ -107,7 +107,7 @@ func has_spec(spec_id: String) -> bool:
 
 
 ## The specializations the player may choose: those available at start plus
-## those whose id is in [param unlocked_ids] (from the skill tree), in file order.
+## those whose id is in [param unlocked_ids] (from the skill web, [method SkillWeb.unlocked_spec_ids]), in file order.
 func unlocked(unlocked_ids: PackedStringArray) -> Array[SpecializationDef]:
 	var found: Array[SpecializationDef] = []
 	for spec: SpecializationDef in specs:

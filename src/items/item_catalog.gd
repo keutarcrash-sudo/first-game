@@ -155,7 +155,7 @@ static func _parse_item(raw: Variant, index: int, source: String, rarities: Card
 		return null
 	for j: int in raw["effects"].size():
 		var effect: Variant = raw["effects"][j]
-		if not CardCatalog._is_effect_valid(effect, "items[%d].effects[%d]" % [index, j], source, rules, abilities):
+		if not CardCatalog.is_effect_valid(effect, "items[%d].effects[%d]" % [index, j], source, rules, abilities):
 			return null
 		item.effects.append(effect)
 	return item

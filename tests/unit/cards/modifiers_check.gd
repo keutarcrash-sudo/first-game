@@ -201,4 +201,63 @@ func _run_relics() -> String:
 	mods.take_item(kit)  # Second take ignored: no second kit now.
 	if not mods.has_field_kit() or kits[0] != 1:
 		return "kit_de_terrain"
+	return _run_common_paths()
+
+
+## Arbre B1 common paths: the new effect types are valid, multipliers multiply,
+## Intérêts per 50 at most 10, and the cards malus never drops an offer below 1.
+func _run_common_paths() -> String:
+	var new_effects: Array[Dictionary] = [
+		{"type": "tower_fire_rate_bonus", "value": 0.05},
+		{"type": "tower_damage_mult", "value": 1.5},
+		{"type": "hero_damage_mult", "value": 0.7},
+		{"type": "tower_hp_mult", "value": 1.05},
+		{"type": "revive_time_mult", "value": 0.5},
+		{"type": "crystal_max_hp_mult", "value": 2.0},
+		{"type": "crystal_heal_per_wave", "value": 0.1},
+		{"type": "gold_interest", "per": 50, "max": 10},
+		{"type": "shop_price_mult", "value": 0.85},
+		{"type": "treasure_choices_bonus", "value": 1},
+		{"type": "cards_offered_malus", "value": 1},
+	]
+	for effect: Dictionary in new_effects:
+		if not CardCatalog.is_effect_valid(effect, "effect", "modifiers_check", null, null):
+			return "new_effect_valid_%s" % effect["type"]
+	var mods := PlayerModifiers.new(null)
+	if not is_equal_approx(mods.tower_fire_rate_factor(), 1.0) or not is_equal_approx(mods.tower_hp_factor(), 1.0) or mods.gold_interest(1000) != 0:
+		return "common_paths_defaults"
+	var architecte: Array[Dictionary] = [{"type": "tower_damage_mult", "value": 1.5}, {"type": "hero_damage_mult", "value": 0.7}]
+	mods.apply_tree_effects(architecte)
+	if not is_equal_approx(mods.tower_damage_factor(), 1.5) or not is_equal_approx(mods.hero_damage_factor(), 0.7):
+		return "architecte_factors"
+	if not is_equal_approx(mods.damage_multiplier(), 1.5) or not is_equal_approx(mods.hero_damage_multiplier(), 0.7):
+		return "architecte_in_multipliers"
+	var gardien: Array[Dictionary] = [{"type": "tower_hp_mult", "value": 1.05}, {"type": "tower_hp_mult", "value": 1.05}, {"type": "revive_time_mult", "value": 0.5}]
+	mods.apply_tree_effects(gardien)
+	if not is_equal_approx(mods.tower_hp_factor(), 1.1025):
+		return "tower_hp_mult_multiply"
+	if not is_equal_approx(mods.revive_time_factor(), 0.5):
+		return "revive_time_mult"
+	var surchauffe: Array[Dictionary] = [{"type": "tower_fire_rate_bonus", "value": 0.05}, {"type": "tower_fire_rate_bonus", "value": 0.05}]
+	mods.apply_tree_effects(surchauffe)
+	if not is_equal_approx(mods.tower_fire_rate_factor(), 1.0 / 1.1):
+		return "tower_fire_rate_bonus_adds"
+	var interets: Array[Dictionary] = [{"type": "gold_interest", "per": 50, "max": 10}]
+	mods.apply_tree_effects(interets)
+	if mods.gold_interest(49) != 0 or mods.gold_interest(50) != 1 or mods.gold_interest(1000) != 10:
+		return "gold_interest"
+	var client: Array[Dictionary] = [{"type": "shop_price_mult", "value": 0.85}]
+	mods.apply_tree_effects(client)
+	if mods.shop_price(100) != 85 or mods.shop_price(1) != 1:
+		return "shop_price"
+	var avarice: Array[Dictionary] = [{"type": "cards_offered_malus", "value": 1}]
+	mods.apply_tree_effects(avarice)
+	var catalog := CardCatalog.new()
+	catalog.offered_per_choice = 3
+	var rng := RandomNumberGenerator.new()
+	if CardPool.new(catalog, mods, rng, PackedStringArray(), 0, "", null, Callable()).offer_size() != 2:
+		return "cards_offered_malus"
+	catalog.offered_per_choice = 1
+	if CardPool.new(catalog, mods, rng, PackedStringArray(), 0, "", null, Callable()).offer_size() != 1:
+		return "cards_offered_malus_floor"
 	return ""

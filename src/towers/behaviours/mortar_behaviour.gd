@@ -71,6 +71,7 @@ func physics_tick(delta: float) -> void:
 	var barrage: Dictionary = _ctx.link_of(_record, "barrage")
 	if not barrage.is_empty():
 		_cooldown /= 1.0 + float(barrage["rate_bonus"])  # Barrage (towers T2c), multiplied with the other bonuses.
+	_cooldown *= _ctx.modifiers.tower_fire_rate_factor()  # Ingénieur (arbre B1): every tower.
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		_cooldown *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 

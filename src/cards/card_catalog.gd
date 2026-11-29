@@ -56,6 +56,18 @@ const EFFECT_NUMBER_KEYS := {
 	"path_tower_damage_bonus": ["value"],
 	"path_distance": ["value"],
 	"field_kit": [],
+	# Arbre B1: common paths of the skill web (Ingénieur, Gardien, Marchand).
+	"tower_fire_rate_bonus": ["value"],
+	"tower_damage_mult": ["value"],
+	"hero_damage_mult": ["value"],
+	"tower_hp_mult": ["value"],
+	"revive_time_mult": ["value"],
+	"crystal_max_hp_mult": ["value"],
+	"crystal_heal_per_wave": ["value"],
+	"gold_interest": ["per", "max"],
+	"shop_price_mult": ["value"],
+	"treasure_choices_bonus": ["value"],
+	"cards_offered_malus": ["value"],
 	# Flags: only stored in PlayerModifiers here; their gameplay reads them elsewhere.
 	"burst_on_crit": ["chance"],
 	"ghost_arrows": [],
@@ -198,7 +210,7 @@ static func _parse_card(raw: Variant, index: int, path: String, rules: ProcRules
 		return null
 	for j: int in raw["effects"].size():
 		var effect: Variant = raw["effects"][j]
-		if not _is_effect_valid(effect, "cards[%d].effects[%d]" % [index, j], path, rules, abilities):
+		if not is_effect_valid(effect, "cards[%d].effects[%d]" % [index, j], path, rules, abilities):
 			return null
 		if effect["type"] == "unlock_tower" and (towers == null or towers.def_of(StringName(String(effect["tower_id"]))) == null):
 			push_error("CardCatalog: key 'cards[%d].effects[%d].tower_id' in '%s' must be the id of a tower in towers.json (got %s)." % [index, j, path, effect["tower_id"]])
@@ -207,7 +219,12 @@ static func _parse_card(raw: Variant, index: int, path: String, rules: ProcRules
 	return card
 
 
-static func _is_effect_valid(effect: Variant, where: String, path: String, rules: ProcRules, abilities: AbilityCatalog) -> bool:
+## True when [param effect] is a valid card effect (known type, numeric keys
+## above 0, combo / ability references known). Otherwise prints an error naming
+## [param path] and the key [param where] and returns [code]false[/code].
+## Used by cards, items and the skill web. Tower ids of
+## [code]unlock_tower[/code] are only checked against towers.json by the cards.
+static func is_effect_valid(effect: Variant, where: String, path: String, rules: ProcRules, abilities: AbilityCatalog) -> bool:
 	if not effect is Dictionary or not effect.get("type") is String:
 		push_error("CardCatalog: key '%s.type' in '%s' must be a string." % [where, path])
 		return false

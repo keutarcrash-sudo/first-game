@@ -65,6 +65,7 @@ func physics_tick(delta: float) -> void:
 	if not touched:
 		return  # Due again next frame: the first enemy to enter is hit at once.
 	_tick_left = _number("tick") / (1.0 + float(amp["rate"]))
+	_tick_left *= _ctx.modifiers.tower_fire_rate_factor()  # Ingénieur (arbre B1): every tower.
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		_tick_left *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 	_ring_left = RING_SECONDS

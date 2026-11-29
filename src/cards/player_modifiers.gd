@@ -79,6 +79,19 @@ var _path_damage_bonus := 0.0  # Fondations renforcées.
 var _path_distance := 0.0
 var _field_kit := false  # Kit de terrain.
 var _unlocked_towers: Array[StringName] = []  # Tower ids the player can build, in unlock order.
+# Arbre B1 (common paths): multipliers multiply, bonuses add.
+var _tower_fire_rate_bonus := 0.0
+var _tower_damage_mult := 1.0
+var _hero_damage_mult := 1.0
+var _tower_hp_mult := 1.0
+var _revive_time_mult := 1.0
+var _crystal_max_hp_mult := 1.0
+var _crystal_heal_per_wave := 0.0
+var _interest_per := 0  # Gold kept per +1 interest gold; 0 = no interest.
+var _interest_max := 0
+var _shop_price_mult := 1.0
+var _treasure_choices_bonus := 0
+var _cards_offered_malus := 0
 
 
 ## [param rules] receives the combos unlocked by cards.
@@ -131,6 +144,15 @@ func take(card: CardDef) -> void:
 	if card.rarity == &"legendary":
 		_took_legendary = true
 	for effect: Dictionary in card.effects:
+		_apply_effect(effect)
+	changed.emit()
+
+
+## Applies the skill web's card-type [param effects] (arbre A, [method SkillWeb.effects_for])
+## at the hero's choice, then emits [signal changed] once. Not a card taken: no
+## stack, no legendary flag, nothing added to the taken list.
+func apply_tree_effects(effects: Array[Dictionary]) -> void:
+	for effect: Dictionary in effects:
 		_apply_effect(effect)
 	changed.emit()
 
@@ -200,15 +222,89 @@ func cannon_interval_factor() -> float:
 	return 1.0 / (1.0 + _fire_rate_bonus)
 
 
-## Factor applied to the cannons' shot damage, before combo multipliers (general bonus only).
+## Factor applied to the towers' damage, before combo multipliers: the general bonus
+## times [method tower_damage_factor] (Architecte, arbre B1).
 func damage_multiplier() -> float:
-	return 1.0 + _damage_bonus
+	return (1.0 + _damage_bonus) * tower_damage_factor()
 
 
 ## Factor applied to the hero's shots and abilities, before combo multipliers: the
-## general bonus times the hero-only bonus.
+## general bonus times the hero-only bonus times [method hero_damage_factor] (arbre B1).
 func hero_damage_multiplier() -> float:
-	return (1.0 + _damage_bonus) * (1.0 + _hero_damage_bonus)
+	return (1.0 + _damage_bonus) * (1.0 + _hero_damage_bonus) * hero_damage_factor()
+
+
+## Factor applied to the fire interval of every tower (arbre B1, Ingénieur):
+## 1 / (1 + summed bonuses), below 1 = faster. 1 without the effect.
+func tower_fire_rate_factor() -> float:
+	return 1.0 / (1.0 + _tower_fire_rate_bonus)
+
+
+## Product of the [code]tower_damage_mult[/code] effects (Architecte 1.5); 1 for none.
+## Already included in [method damage_multiplier].
+func tower_damage_factor() -> float:
+	return _tower_damage_mult
+
+
+## Product of the [code]hero_damage_mult[/code] effects (Architecte 0.7); 1 for none.
+## Already included in [method hero_damage_multiplier].
+func hero_damage_factor() -> float:
+	return _hero_damage_mult
+
+
+## Factor applied to every tower's maximum hit points ([method TowerStats.max_hp_for]),
+## product of the [code]tower_hp_mult[/code] effects; 1 for none.
+func tower_hp_factor() -> float:
+	return _tower_hp_mult
+
+
+## Factor applied to the time a wreck takes to be revived ([member TowerStats.revive_time]);
+## product of the [code]revive_time_mult[/code] effects (Relève rapide 0.5); 1 for none.
+func revive_time_factor() -> float:
+	return _revive_time_mult
+
+
+## Factor applied to the crystal's maximum hit points at the hero's choice, after the
+## fixed bonuses (Bastion 2.0); 1 for none.
+func crystal_max_hp_factor() -> float:
+	return _crystal_max_hp_mult
+
+
+## Fraction of the crystal's maximum hit points recovered at each wave won (Réparation 0.1); 0 for none.
+func crystal_heal_per_wave() -> float:
+	return _crystal_heal_per_wave
+
+
+## Interest gold given at a wave won for [param gold] kept (Intérêts): +1 per
+## [code]per[/code] gold, at most [code]max[/code]; 0 without the effect. Added after
+## the gold multipliers, never multiplied by them.
+func gold_interest(gold: int) -> int:
+	if _interest_per <= 0 or gold <= 0:
+		return 0
+	return mini(floori(float(gold) / float(_interest_per)), _interest_max)
+
+
+## Factor applied to the shop's item prices (Bon client 0.85); 1 for none.
+func shop_price_factor() -> float:
+	return _shop_price_mult
+
+
+## Shop price of an item whose base price is [param base], after [method shop_price_factor],
+## rounded and never below 1 (a base of 0 or less stays as it is).
+func shop_price(base: int) -> int:
+	if base <= 0:
+		return base
+	return maxi(roundi(base * _shop_price_mult), 1)
+
+
+## Extra items offered by a treasure (Fouineur).
+func treasure_choices_bonus() -> int:
+	return _treasure_choices_bonus
+
+
+## Cards taken off each choice (Avarice); [CardPool] never offers fewer than 1.
+func cards_offered_malus() -> int:
+	return _cards_offered_malus
 
 
 ## Total extra maximum hit points the hero got from cards.
@@ -241,7 +337,7 @@ func gold_lifetime_bonus() -> float:
 	return _gold_lifetime_bonus
 
 
-## Extra cards offered at each choice (added to the skill tree bonus).
+## Extra cards offered at each choice (added to the skill web bonus).
 func cards_offered_bonus() -> int:
 	return _cards_offered_bonus
 
@@ -372,6 +468,31 @@ func _apply_effect(effect: Dictionary) -> void:
 		"field_kit":
 			_field_kit = true
 			field_kit_requested.emit()
+		"tower_fire_rate_bonus":
+			_tower_fire_rate_bonus += float(effect["value"])
+		"tower_damage_mult":
+			_tower_damage_mult *= float(effect["value"])
+		"hero_damage_mult":
+			_hero_damage_mult *= float(effect["value"])
+		"tower_hp_mult":
+			_tower_hp_mult *= float(effect["value"])
+		"revive_time_mult":
+			_revive_time_mult *= float(effect["value"])
+		"crystal_max_hp_mult":
+			_crystal_max_hp_mult *= float(effect["value"])
+		"crystal_heal_per_wave":
+			_crystal_heal_per_wave += float(effect["value"])
+		"gold_interest":
+			# Several Intérêts effects: the smallest step and the summed cap.
+			var per: int = roundi(effect["per"])
+			_interest_per = per if _interest_per <= 0 else mini(_interest_per, per)
+			_interest_max += roundi(effect["max"])
+		"shop_price_mult":
+			_shop_price_mult *= float(effect["value"])
+		"treasure_choices_bonus":
+			_treasure_choices_bonus += roundi(effect["value"])
+		"cards_offered_malus":
+			_cards_offered_malus += roundi(effect["value"])
 		_:
 			if FLAG_EFFECTS.has(String(effect["type"])):
 				_add_flag(StringName(String(effect["type"])), effect)

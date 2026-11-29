@@ -11,7 +11,7 @@ var display_name: String
 var description: String
 ## What the card works with; empty when not relevant.
 var combines_with: String
-## True when the card is only offered once the skill tree unlocks it (story 007).
+## True when the card is only offered once the skill web unlocks it ([SkillWeb], arbre A).
 var locked_by_default := false
 ## Id of the specialization this card belongs to (story 008): the card is only
 ## offered when that specialization is the one chosen. Empty for every specialization.

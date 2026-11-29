@@ -10,6 +10,10 @@ extends RefCounted
 ## Emitted when the next wave's path is ready (at the start of each BUILD phase).
 ## [param composition] is the wave's enemy count by type ([method WaveSpawner.composition_for]).
 signal wave_prepared(wave_number: int, composition: Dictionary, path: CrystalPath)
+## Emitted when a wave is won (the crystal arrived), with its global number
+## (= [member GameState.waves_completed], already counted), before the card choice
+## starts. Arbre A: main gives the played hero its crystals here.
+signal wave_won(wave_number: int)
 
 var _state: GameState
 var _spawner: WaveSpawner
@@ -78,6 +82,7 @@ func _on_wave_started(wave_number: int) -> void:
 
 func _on_wave_finished(_wave_number: int) -> void:
 	_state.waves_completed += 1
+	wave_won.emit(_state.waves_completed)
 	_state.begin_card_choice()
 
 
