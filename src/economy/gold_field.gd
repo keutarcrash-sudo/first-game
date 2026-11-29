@@ -47,6 +47,7 @@ func _physics_process(delta: float) -> void:
 			continue
 		if hero_valid and (coin["position"] as Vector2).distance_squared_to(hero_position) <= radius_squared:
 			_state.add_gold(coin["amount"])
+			coin_collected.emit(coin["position"], coin["amount"])  # Global position: the field stays at the origin.
 			changed = true
 			continue
 		if age >= blink_start:
