@@ -190,7 +190,7 @@ func _ready() -> void:
 	monitoring = false
 	var shape := CircleShape2D.new()
 	# The hit zone follows the drawing; the body radius (radius(), contact, push) stays unchanged.
-	shape.radius = maxf(_radius, _visual_height * _hit_radius_ratio)
+	shape.radius = hit_radius()
 	var collision := CollisionShape2D.new()
 	collision.shape = shape
 	add_child(collision)
@@ -383,6 +383,12 @@ func _update_visual(target: Vector2) -> void:
 		_hit_left -= get_physics_process_delta_time()
 		if _hit_left <= 0.0:
 			_sprite.play(&"run")
+
+
+## Radius in pixels of the hit zone (the collision shape): the touchable area
+## that clicks and hover must use. Never smaller than [method radius].
+func hit_radius() -> float:
+	return maxf(_radius, _visual_height * _hit_radius_ratio)
 
 
 ## Body radius in pixels.

@@ -267,7 +267,7 @@ func _ready() -> void:
 	alert_pointer.setup(_towers, _state, towers.alert_window)
 	_card_screen = CardChoiceScreen.new()
 	add_child(_card_screen)
-	_card_screen.setup(_rarities, _ability_catalog)
+	_card_screen.setup(_rarities, _ability_catalog, _rules)
 	_card_screen.card_chosen.connect(_on_card_chosen.bind(modifiers))
 	_card_screen.reroll_requested.connect(_on_reroll_requested)
 	_state.phase_changed.connect(_on_phase_changed)

@@ -80,7 +80,7 @@ func _enemy_at(point: Vector2) -> Enemy:
 		if enemy == null or enemy.is_queued_for_deletion():
 			continue
 		var distance_sq: float = point.distance_squared_to(enemy.global_position)
-		var reach: float = enemy.radius() + _stats.designation_click_margin
+		var reach: float = enemy.hit_radius() + _stats.designation_click_margin
 		if distance_sq <= reach * reach and distance_sq < best_sq:
 			best_sq = distance_sq
 			best = enemy

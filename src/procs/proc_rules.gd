@@ -56,6 +56,15 @@ func has_combo(combo_id: String) -> bool:
 	return false
 
 
+## The loaded data of the combo [param combo_id] (id, display_name, source,
+## requires_state, damage_multiplier...), or an empty dictionary if unknown.
+func combo_data(combo_id: String) -> Dictionary:
+	for combo: Dictionary in _combos:
+		if combo["id"] == combo_id:
+			return combo
+	return {}
+
+
 ## Reads and validates the JSON file at [param path] (an object with a "combos"
 ## list). Returns [code]null[/code] and prints an error naming the file and the
 ## faulty key if anything is wrong.

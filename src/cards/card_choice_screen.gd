@@ -42,6 +42,7 @@ var _row: HBoxContainer
 var _reroll_button: Button
 var _rarities: CardRarities
 var _abilities: AbilityCatalog
+var _combo_rules: ProcRules
 
 
 func _init() -> void:
@@ -89,9 +90,12 @@ func _ready() -> void:
 
 ## Gives the screen the rarities (frame colours, labels) and the abilities (name
 ## and key shown on ability cards). Call once before [method show_cards].
-func setup(rarities: CardRarities, abilities: AbilityCatalog) -> void:
+## [param combo_rules] is read to write one combo line per unlock_combo effect
+## of a card; without it no combo line is shown.
+func setup(rarities: CardRarities, abilities: AbilityCatalog, combo_rules: ProcRules = null) -> void:
 	_rarities = rarities
 	_abilities = abilities
+	_combo_rules = combo_rules
 
 
 ## Shows [param cards] (one clickable card each) and waits for a click. Cards
@@ -154,8 +158,13 @@ func _make_card(card: CardDef, width: float) -> Button:
 	var description: Label = _make_label(card.description, TEXT_FONT_SIZE, TEXT_COLOR)
 	description.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(description)
-	if not card.combines_with.is_empty():
-		box.add_child(_make_label("Combine avec : %s" % card.combines_with, COMBINE_FONT_SIZE, COMBINE_COLOR))
+	if _combo_rules != null:
+		for effect: Dictionary in card.effects:
+			if effect.get("type") != "unlock_combo":
+				continue
+			var line: String = ComboText.describe(_combo_rules.combo_data(str(effect.get("combo_id", ""))))
+			if not line.is_empty():
+				box.add_child(_make_label(line, COMBINE_FONT_SIZE, COMBINE_COLOR))
 	return button
 
 

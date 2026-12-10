@@ -71,7 +71,7 @@ func _mouse_over_enemy() -> bool:
 		var enemy := child as Enemy
 		if enemy == null or enemy.is_queued_for_deletion():
 			continue
-		var reach: float = enemy.radius()
+		var reach: float = enemy.hit_radius()
 		if mouse.distance_squared_to(enemy.global_position) <= reach * reach:
 			return true
 	return false
