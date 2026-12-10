@@ -90,7 +90,7 @@
 			"id": "glace_profonde",
 			"rarity": "uncommon",
 			"display_name": "Glace profonde",
-			"description": "Les tours de glace ralentissent plus fort et couvrent 15 % de portée en plus.",
+			"description": "Les tours de glace ralentissent 20 % plus fort et ont 15 % de portée en plus.",
 			"combines_with": "tout ce qui exploite les ennemis ralentis",
 			"max_stacks": 3,
 			"effects": [
@@ -126,7 +126,7 @@
 			"rarity": "rare",
 			"locked_by_default": true,
 			"display_name": "Tir brisant",
-			"description": "Combo Glace + Héros : les tirs du héros font ×2 de dégâts sur les ennemis ralentis.",
+			"description": "Débloque un combo : tes tirs punissent les ennemis ralentis par la glace.",
 			"combines_with": "Tour de glace",
 			"max_stacks": 1,
 			"effects": [
@@ -218,7 +218,7 @@
 			"rarity": "uncommon",
 			"requires_spec": "archer",
 			"display_name": "Flèche lourde",
-			"description": "Les coups critiques font +0,5 × de dégâts.",
+			"description": "Multiplicateur des coups critiques +0,5.",
 			"combines_with": "",
 			"max_stacks": 3,
 			"effects": [
@@ -339,7 +339,7 @@
 			"rarity": "common",
 			"requires_spec": "maitre_feu",
 			"display_name": "Braises ardentes",
-			"description": "La brûlure fait 2 dégâts par seconde de plus.",
+			"description": "Les ennemis en feu subissent 2 dégâts de plus par seconde.",
 			"combines_with": "Feu + Canon",
 			"max_stacks": 4,
 			"effects": [
@@ -354,7 +354,7 @@
 			"rarity": "common",
 			"requires_spec": "maitre_feu",
 			"display_name": "Longue combustion",
-			"description": "La brûlure dure 1 s de plus.",
+			"description": "Les ennemis restent en feu 1 s de plus.",
 			"combines_with": "Feu + Canon",
 			"max_stacks": 3,
 			"effects": [
@@ -369,7 +369,7 @@
 			"rarity": "uncommon",
 			"requires_spec": "maitre_feu",
 			"display_name": "Cadence infernale",
-			"description": "+20 % de cadence de tir.",
+			"description": "Le héros tire 20 % plus vite.",
 			"combines_with": "",
 			"max_stacks": 4,
 			"effects": [
@@ -420,7 +420,7 @@
 			"rarity": "rare",
 			"requires_spec": "maitre_feu",
 			"display_name": "Frappe du brasier",
-			"description": "Combo Feu + Héros : les tirs du héros font ×2 de dégâts sur les ennemis qui brûlent.",
+			"description": "Débloque un combo : tes tirs punissent les ennemis en feu.",
 			"combines_with": "Canons incendiaires (nécessaire pour enflammer les ennemis)",
 			"max_stacks": 1,
 			"effects": [
@@ -531,7 +531,7 @@
 			"rarity": "uncommon",
 			"requires_spec": "maitre_eau",
 			"display_name": "Gel profond",
-			"description": "Le gel dure 1 s de plus.",
+			"description": "Les ennemis restent gelés 1 s de plus.",
 			"combines_with": "Tour de glace",
 			"max_stacks": 3,
 			"effects": [
@@ -546,7 +546,7 @@
 			"rarity": "uncommon",
 			"requires_spec": "maitre_eau",
 			"display_name": "Marée",
-			"description": "+20 % de cadence de tir.",
+			"description": "Le héros tire 20 % plus vite.",
 			"combines_with": "",
 			"max_stacks": 4,
 			"effects": [
@@ -725,7 +725,7 @@
 			"id": "tour_de_renfort",
 			"rarity": "rare",
 			"display_name": "Tour de renfort",
-			"description": "Une tour de base gratuite rejoint la réserve (le type que vous avez le moins).",
+			"description": "Une tour de base gratuite rejoint ta réserve (du type que tu as le moins).",
 			"combines_with": "",
 			"max_stacks": null,
 			"effects": [
