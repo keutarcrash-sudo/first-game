@@ -1,6 +1,7 @@
 ## Defeat screen (story 007, arbre A): the game's summary — wave reached and
 ## crystals earned during this game (already banked wave by wave, see
-## [code]main.gd[/code]) — with the « Arbre » button (opens the skill web) and
+## [code]main.gd[/code]) and the hero's level bar filling from before the game to
+## now (volet C2) — with the « Arbre » button (opens the skill web) and
 ## « Rejouer ». Works while the tree is paused, sits above every other layer
 ## and stops clicks from reaching the game. Owns no state: it only emits
 ## [signal tree_pressed] / [signal replay_pressed].
@@ -23,9 +24,11 @@ const TITLE_COLOR := Color(1.0, 0.4, 0.35)
 const TEXT_COLOR := Color(0.9, 0.95, 1.0)
 const CRYSTALS_COLOR := Color(0.55, 0.9, 1.0)
 const BUTTON_SIZE := Vector2(240.0, 54.0)
+const LEVEL_BAR_WIDTH := 420.0
 
 var _wave_label: Label
 var _crystals_label: Label
+var _level_bar: HeroLevelBar
 
 
 func _init() -> void:
@@ -59,6 +62,11 @@ func setup() -> void:
 	column.add_child(_wave_label)
 	_crystals_label = _make_label("", INFO_FONT_SIZE, CRYSTALS_COLOR)
 	column.add_child(_crystals_label)
+	_level_bar = HeroLevelBar.new()
+	_level_bar.custom_minimum_size.x = LEVEL_BAR_WIDTH
+	_level_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_level_bar.visible = false
+	column.add_child(_level_bar)
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override(&"separation", BUTTON_SEPARATION)
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -68,11 +76,17 @@ func setup() -> void:
 
 
 ## Shows the screen for a game that reached wave [param wave_reached] and
-## earned [param crystals_earned] crystals over its won waves.
-func open(wave_reached: int, crystals_earned: int) -> void:
+## earned [param crystals_earned] crystals over its won waves. The hero's level
+## bar fills from [param progress_before] (at the hero choice) to
+## [param progress_after] (now), both [method SkillWeb.level_progress]
+## dictionaries; it is hidden when [param progress_after] is empty.
+func open(wave_reached: int, crystals_earned: int, progress_before: Dictionary = {}, progress_after: Dictionary = {}) -> void:
 	_wave_label.text = "Vague atteinte : %d" % wave_reached
 	_crystals_label.text = "Cristaux gagnés pendant la partie : %d" % crystals_earned
 	visible = true
+	_level_bar.visible = not progress_after.is_empty()
+	if _level_bar.visible:
+		_level_bar.animate_to(progress_after if progress_before.is_empty() else progress_before, progress_after)
 
 
 func _make_button(text: String, on_pressed: Callable) -> Button:

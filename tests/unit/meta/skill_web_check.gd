@@ -170,6 +170,12 @@ func _check_formulas(web: SkillWeb) -> String:
 		return "crystals_to_next_level"
 	if web.earned_for_level(6) != 150:
 		return "earned_for_level_6"
+	# level_progress: [earned, level, current, needed].
+	var progresses: Array[Array] = [[0, 1, 0, 20], [19, 1, 19, 20], [20, 2, 0, 25], [50, 3, 5, 30]]
+	for row: Array in progresses:
+		var progress: Dictionary = web.level_progress(row[0])
+		if progress.get("level") != row[1] or progress.get("current") != row[2] or progress.get("needed") != row[3]:
+			return "level_progress_%d" % row[0]
 	return ""
 
 

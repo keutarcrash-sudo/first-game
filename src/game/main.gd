@@ -48,6 +48,16 @@ const TREASURE_GOLD_BANNER := "+%d OR"
 const SAVE_PATH := "user://progress.json"
 ## Banner shown when a won wave gives crystals to the played hero (arbre A).
 const CRYSTALS_BANNER := "+%d cristaux"
+## Line added under [constant CRYSTALS_BANNER] when the won wave raised the hero's
+## level, with the last level reached (volet C2). Broken in two so it fits the screen
+## at the banner's size.
+const LEVEL_BANNER := "NIVEAU %d !\n+1 case dans l'arbre"
+## Width of the level bar shown under the end-of-wave banner (volet C2).
+const WAVE_LEVEL_BAR_WIDTH := 420.0
+## Gap between the screen centre and the level bar, per banner line (half a line
+## of the 96 px banner) plus a margin.
+const WAVE_LEVEL_BAR_LINE_OFFSET := 58.0
+const WAVE_LEVEL_BAR_MARGIN := 24.0
 ## Seconds the hero's death animation plays before the defeat screen opens.
 const HERO_DEATH_SECONDS := 0.8
 ## Id prefix of the "Nouvelle compétence" cards, followed by the slot (a, e, r).
@@ -72,6 +82,8 @@ var _web: SkillWeb
 var _progress: SaveProgress
 var _spec_id := ""  # Hero chosen for this game ("" before the choice): receives the crystals.
 var _crystals_this_game := 0  # Crystals won over this game's won waves (death screen).
+var _earned_at_start := 0  # The hero's earned crystals at the hero choice (death screen level bar).
+var _wave_level_bar: HeroLevelBar  # Under the « +N cristaux » banner, built on the first won wave.
 var _banner_before_cards := false  # A « +N cristaux » banner is shown before the card choice opens.
 var _death_screen: DeathScreen
 var _web_screen: SkillWebScreen
@@ -368,6 +380,7 @@ func _unhandled_input(event: InputEvent) -> void:
 ## map in consultation, then the build phase of wave 1.
 func _on_spec_chosen(spec: SpecializationDef) -> void:
 	_spec_id = spec.id
+	_earned_at_start = _hero_earned(spec.id)
 	for combo_id: String in spec.combo_ids:
 		_rules.activate(combo_id)
 	if spec.freeze_duration > 0.0:
@@ -711,10 +724,11 @@ func _on_wave_won(wave_number: int) -> void:
 	if _lost or _spec_id.is_empty() or _crystal.max_hp <= 0.0:
 		return
 	var crystals: int = _web.crystals_for_wave(wave_number, _crystal.current_hp / _crystal.max_hp)
+	var earned_before: int = _hero_earned(_spec_id)
 	_progress.add_crystals(_spec_id, crystals)
 	_progress.save_web(SAVE_PATH)
 	_crystals_this_game += crystals
-	_hud.show_banner(CRYSTALS_BANNER % crystals)
+	_show_wave_crystals(crystals, earned_before, _hero_earned(_spec_id))
 	_banner_before_cards = true
 	# Arbre B1, after the crystals (they reward the life the wave left): Réparation, then
 	# Intérêts on the gold kept, added as is (never multiplied by Avarice).
@@ -788,7 +802,9 @@ func _lose() -> void:
 		return
 	_lost = true
 	get_tree().paused = true
-	_death_screen.open(_state.wave_number, _crystals_this_game)
+	var after: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_hero_earned(_spec_id))
+	var before: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_earned_at_start)
+	_death_screen.open(_state.wave_number, _crystals_this_game, before, after)
 
 
 ## Opens the skill web screen in place of the current one; [param return_to] names where it was
@@ -826,15 +842,46 @@ func _on_crystals_given() -> void:
 		_show_spec_choice()
 
 
-## Shows the hero choice with the unlocked heroes and each one's level (arbre A).
+## Shows the hero choice with the unlocked heroes and each one's level progress
+## (arbre A, volet C2).
 func _show_spec_choice() -> void:
-	var levels: Dictionary = {}
+	var progresses: Dictionary = {}
 	for spec: SpecializationDef in _specs.specs:
-		var earned: int = 0
-		if _progress.heroes.has(spec.id):
-			earned = (_progress.heroes[spec.id] as SaveProgress.HeroProgress).earned
-		levels[spec.id] = _web.level_for(earned)
-	_spec_screen.show_specs(_specs.unlocked(_web.unlocked_spec_ids(_progress, _specs)), levels)
+		progresses[spec.id] = _web.level_progress(_hero_earned(spec.id))
+	_spec_screen.show_specs(_specs.unlocked(_web.unlocked_spec_ids(_progress, _specs)), progresses)
+
+
+## Total crystals [param spec_id]'s hero ever earned (0 for a hero never played).
+func _hero_earned(spec_id: String) -> int:
+	if not _progress.heroes.has(spec_id):
+		return 0
+	return (_progress.heroes[spec_id] as SaveProgress.HeroProgress).earned
+
+
+## End of a won wave (volet C2): one banner « +N cristaux », with the level line
+## of the last level reached when the hero went up (one banner, even over several
+## levels), and the hero's level bar under it filling from [param earned_before]
+## to [param earned_after], hidden with the banner.
+func _show_wave_crystals(crystals: int, earned_before: int, earned_after: int) -> void:
+	var before: Dictionary = _web.level_progress(earned_before)
+	var after: Dictionary = _web.level_progress(earned_after)
+	var text: String = CRYSTALS_BANNER % crystals
+	var lines: int = 1
+	if int(after["level"]) > int(before["level"]):
+		text += "\n" + LEVEL_BANNER % int(after["level"])
+		lines = 3
+	_hud.show_banner(text)
+	if _wave_level_bar == null:
+		_wave_level_bar = HeroLevelBar.new()
+		_wave_level_bar.custom_minimum_size.x = WAVE_LEVEL_BAR_WIDTH
+		_hud.add_child(_wave_level_bar)
+	var view: Vector2 = _hud.get_viewport().get_visible_rect().size
+	_wave_level_bar.size = _wave_level_bar.custom_minimum_size
+	_wave_level_bar.position = Vector2((view.x - WAVE_LEVEL_BAR_WIDTH) * 0.5,
+			view.y * 0.5 + lines * WAVE_LEVEL_BAR_LINE_OFFSET + WAVE_LEVEL_BAR_MARGIN)
+	_wave_level_bar.visible = true
+	_wave_level_bar.animate_to(before, after)
+	get_tree().create_timer(CrystalHud.BANNER_SECONDS, false).timeout.connect(_wave_level_bar.hide)
 
 
 ## A fresh game: reloading the scene rebuilds the crystal (full, with the new

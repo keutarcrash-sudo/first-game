@@ -200,6 +200,16 @@ func crystals_to_next_level(earned: int) -> int:
 	return earned_for_level(level_for(earned) + 1) - earned
 
 
+## Progress of a hero who earned [param earned] crystals in total, for a level
+## bar: [code]{"level": int, "current": int, "needed": int}[/code] where
+## [code]current[/code] is the crystals earned since the start of the level and
+## [code]needed[/code] the crystals that level asks to reach the next one.
+func level_progress(earned: int) -> Dictionary:
+	var level: int = level_for(earned)
+	var start: int = earned_for_level(level)
+	return {"level": level, "current": earned - start, "needed": earned_for_level(level + 1) - start}
+
+
 ## Node ceiling of a hero who earned [param earned] crystals: base_slots + level.
 ## The start node does not count.
 func slots_for(earned: int) -> int:

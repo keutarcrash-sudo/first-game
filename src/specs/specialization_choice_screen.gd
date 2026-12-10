@@ -3,7 +3,8 @@
 ## shows the unlocked specializations side by side. The player clicks one with
 ## the mouse; buttons take no keyboard focus, so Space does nothing here. Owns no
 ## game state: it only emits [signal specialization_chosen] and [signal tree_pressed]
-## (arbre A: « Arbre » opens the skill web; each hero's level is handed in by the caller).
+## (arbre A: « Arbre » opens the skill web; each hero's level progress is handed in by the
+## caller and shown as a [HeroLevelBar], volet C2).
 class_name SpecializationChoiceScreen
 extends CanvasLayer
 
@@ -23,14 +24,12 @@ const TEXT_COLOR := Color(0.9, 0.95, 1.0)
 const NAME_COLOR := Color(1.0, 0.9, 0.35)
 const STATS_COLOR := Color(0.55, 0.9, 1.0)
 const NOTE_COLOR := Color(0.6, 0.63, 0.72)
-const PANEL_SIZE := Vector2(320.0, 320.0)
+const PANEL_SIZE := Vector2(320.0, 350.0)  # Tall enough for the level bar.
 const PANEL_PADDING := 16.0
 const PANEL_SPACING := 28
 const SCREEN_SIDE_MARGIN := 40.0  # Minimum free space left and right of the row.
 const TEXT_SPACING := 14
 const COLUMN_SPACING := 32
-const LEVEL_FONT_SIZE := 20
-const LEVEL_COLOR := Color(0.55, 0.9, 1.0)
 const BUTTON_FONT_SIZE := 24
 const BUTTON_SIZE := Vector2(220.0, 50.0)
 
@@ -86,20 +85,22 @@ func _ready() -> void:
 
 ## Shows [param specs] (one clickable panel each, even when there is only one)
 ## and waits for a click. Panels narrow when needed so the row fits the screen.
-## [param levels] maps a spec id to its hero's level (arbre A), shown on its
-## panel; a spec missing from it shows no level. Calling it again rebuilds the row.
-func show_specs(specs: Array[SpecializationDef], levels: Dictionary = {}) -> void:
+## [param progresses] maps a spec id to its hero's level progress (a
+## [method SkillWeb.level_progress] dictionary), shown as a level bar on its
+## panel; a spec missing from it shows no bar. Calling it again rebuilds the row.
+func show_specs(specs: Array[SpecializationDef], progresses: Dictionary = {}) -> void:
 	for child: Node in _row.get_children():
 		_row.remove_child(child)
 		child.queue_free()
 	var free_width: float = get_viewport().get_visible_rect().size.x - 2.0 * SCREEN_SIDE_MARGIN - PANEL_SPACING * (specs.size() - 1)
 	var panel_width: float = minf(PANEL_SIZE.x, free_width / specs.size())
 	for spec: SpecializationDef in specs:
-		_row.add_child(_make_panel(spec, panel_width, int(levels.get(spec.id, 0))))
+		var progress: Dictionary = progresses.get(spec.id, {})
+		_row.add_child(_make_panel(spec, panel_width, progress))
 	visible = true
 
 
-func _make_panel(spec: SpecializationDef, width: float, level: int) -> Button:
+func _make_panel(spec: SpecializationDef, width: float, progress: Dictionary) -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE  # Space starts waves: a focused panel must not react to it.
 	button.custom_minimum_size = Vector2(width, PANEL_SIZE.y)
@@ -116,10 +117,11 @@ func _make_panel(spec: SpecializationDef, width: float, level: int) -> Button:
 	var name_label: Label = _make_label(spec.display_name, NAME_FONT_SIZE, NAME_COLOR)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(name_label)
-	if level > 0:
-		var level_label: Label = _make_label("Niveau %d" % level, LEVEL_FONT_SIZE, LEVEL_COLOR)
-		level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		box.add_child(level_label)
+	if not progress.is_empty():
+		var level_bar := HeroLevelBar.new()
+		level_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		level_bar.show_progress(progress)
+		box.add_child(level_bar)
 	var description: Label = _make_label(spec.description, TEXT_FONT_SIZE, TEXT_COLOR)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	description.size_flags_vertical = Control.SIZE_EXPAND_FILL

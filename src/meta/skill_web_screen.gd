@@ -1,5 +1,6 @@
 ## Skill web screen (arbre A, spec §6): one tab per unlocked hero; at the top the
-## hero's crystals, level (and crystals to the next one) and placed nodes / ceiling;
+## hero's level bar ([HeroLevelBar], volet C2), crystals and placed nodes / ceiling,
+## and a « ? » button showing or hiding [constant HELP_LINES];
 ## the web is drawn in code (links, start / small / notable / keystone nodes; placed
 ## = hero colour, placeable = light outline, other = grey). Hold the left button to
 ## drag the web, the wheel zooms between [constant ZOOM_MIN] and [constant ZOOM_MAX]
@@ -57,6 +58,16 @@ const HERO_COLORS := {
 	"maitre_eau": Color(0.1, 0.89, 1.0),
 }
 const DEFAULT_HERO_COLOR := Color(0.85, 0.5, 1.0)
+const LEVEL_BAR_WIDTH := 320.0
+const HELP_BUTTON_SIZE := Vector2(48.0, 48.0)
+const HELP_WIDTH := 640.0
+const HELP_FONT_SIZE := 18
+## Lines shown by the « ? » button (volet C2): how crystals, levels and nodes work.
+const HELP_LINES: Array[String] = [
+	"Chaque vague réussie rapporte des cristaux au héros joué (plus si le cristal arrive en bonne santé).",
+	"Les cristaux achètent des cases ; le total gagné fait monter le niveau du héros.",
+	"Chaque niveau donne une case de plus à poser. Il n'y a pas de niveau maximum.",
+]
 const PLACEABLE_COLOR := Color(0.92, 0.96, 1.0)  # Outline of a node that can be placed now.
 const IDLE_FILL := Color(0.12, 0.13, 0.18)
 const IDLE_LINE := Color(0.36, 0.38, 0.45)
@@ -77,6 +88,8 @@ var _spec_id := ""  # Hero of the selected tab.
 var _canvas: WebCanvas
 var _tabs: HBoxContainer
 var _info_label: Label
+var _level_bar: HeroLevelBar
+var _help: PanelContainer
 var _message_label: Label
 var _tip: PanelContainer
 var _tip_name: Label
@@ -312,6 +325,7 @@ func open(progress: SaveProgress, unlocked: PackedStringArray, focus_spec: Strin
 	_tip.visible = false
 	if was_hidden:
 		_set_message("", TEXT_COLOR)
+		_help.visible = false
 	visible = true
 	_refresh()
 	if was_hidden:
@@ -342,10 +356,46 @@ func _make_top_bar() -> Control:
 	_tabs.add_theme_constant_override(&"separation", BAR_SEPARATION)
 	_tabs.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(_tabs)
+	var info_row := HBoxContainer.new()
+	info_row.add_theme_constant_override(&"separation", BAR_SEPARATION * 2)
+	info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(info_row)
+	_level_bar = HeroLevelBar.new()
+	_level_bar.custom_minimum_size.x = LEVEL_BAR_WIDTH
+	info_row.add_child(_level_bar)
 	_info_label = _make_label("", INFO_FONT_SIZE, CRYSTALS_COLOR)
 	NeonFonts.style_label(_info_label, NeonFonts.title())
-	bar.add_child(_info_label)
+	_info_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info_row.add_child(_info_label)
+	var help_button: Button = _make_button("?", _on_help_pressed)
+	help_button.custom_minimum_size = HELP_BUTTON_SIZE
+	help_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info_row.add_child(help_button)
+	bar.add_child(_make_help())
 	return bar
+
+
+func _make_help() -> Control:
+	_help = PanelContainer.new()
+	_help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_help.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_help.custom_minimum_size = Vector2(HELP_WIDTH, 0.0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = TIP_BACKGROUND
+	style.border_color = TIP_BORDER
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(10.0)
+	_help.add_theme_stylebox_override(&"panel", style)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_help.add_child(box)
+	for line: String in HELP_LINES:
+		var label: Label = _make_label(line, HELP_FONT_SIZE, TEXT_COLOR)
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(label)
+	_help.visible = false
+	return _help
 
 
 func _make_bottom_bar() -> Control:
@@ -441,6 +491,7 @@ func _refresh() -> void:
 		_tabs.add_child(tab)
 	if _spec_id.is_empty():
 		_info_label.text = "Aucun héros débloqué."
+		_level_bar.visible = false
 		_canvas.placed = PackedStringArray()
 		_canvas.placeable = PackedStringArray()
 		_canvas.queue_redraw()
@@ -448,9 +499,9 @@ func _refresh() -> void:
 	var hero: SaveProgress.HeroProgress = _hero_view(_spec_id)
 	var placed: PackedStringArray = _web.placed_ids(_spec_id, _progress)
 	var placed_count: int = placed.size() - (1 if _web.start_of(_spec_id) != null else 0)
-	_info_label.text = "Cristaux : %d     Niveau %d (encore %d cristaux)     Cases : %d / %d" % [
-		hero.crystals, _web.level_for(hero.earned), _web.crystals_to_next_level(hero.earned),
-		placed_count, _web.slots_for(hero.earned)]
+	_level_bar.visible = true
+	_level_bar.show_progress(_web.level_progress(hero.earned))
+	_info_label.text = "Cristaux : %d     Cases : %d / %d" % [hero.crystals, placed_count, _web.slots_for(hero.earned)]
 	var placeable := PackedStringArray()
 	for web_node: SkillWeb.WebNode in _web.nodes():
 		if _web.refusal(_spec_id, web_node.id, _progress).is_empty():
@@ -497,6 +548,11 @@ func _make_label(text: String, font_size: int, color: Color) -> Label:
 	label.add_theme_font_size_override(&"font_size", font_size)
 	label.add_theme_color_override(&"font_color", color)
 	return label
+
+
+## « ? »: shows or hides the help lines.
+func _on_help_pressed() -> void:
+	_help.visible = not _help.visible
 
 
 func _on_tab_pressed(spec_id: String) -> void:
