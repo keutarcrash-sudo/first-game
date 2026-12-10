@@ -1,6 +1,6 @@
 ## Hero level bar (volet C2, docs/superpowers/specs/2026-12-10-volet-c2-comprendre-design.md):
 ## « Niv. N » then a neon bar filled by the crystals earned since the start of the
-## level out of those the level needs, and under it « x / y cristaux → niv. N+1 ».
+## level out of those the level needs, and under it « x / y cristaux pour le niv. N+1 » (no arrow: the title fonts lack U+2192).
 ## Fed with the dictionaries of [method SkillWeb.level_progress]
 ## ([code]{"level", "current", "needed"}[/code]); display only, it knows no rule.
 ## [method animate_to] fills it from one progress to another, wrapping at each level
@@ -130,7 +130,7 @@ func _stop() -> void:
 
 func _update_texts() -> void:
 	_level_label.text = "Niv. %d" % _level
-	_text_label.text = "%d / %d cristaux → niv. %d" % [floori(_current), _needed, _level + 1]
+	_text_label.text = "%d / %d cristaux pour le niv. %d" % [floori(_current), _needed, _level + 1]
 
 
 func _layout() -> void:

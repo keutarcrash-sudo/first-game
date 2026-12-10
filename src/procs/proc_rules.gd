@@ -61,7 +61,7 @@ func has_combo(combo_id: String) -> bool:
 func combo_data(combo_id: String) -> Dictionary:
 	for combo: Dictionary in _combos:
 		if combo["id"] == combo_id:
-			return combo
+			return combo.duplicate()  # A copy: callers must not change the rules.
 	return {}
 
 
