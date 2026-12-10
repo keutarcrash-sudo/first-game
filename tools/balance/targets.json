@@ -1,0 +1,79 @@
+{
+	"_doc": "Hypothèses et objectifs du modèle d'équilibrage (tools/balance/model.py). Une vague est « tenue » si dégâts possibles >= PV totaux des ennemis x margin. « Vague atteinte » = nombre de vagues tenues d'affilée depuis la vague 1 (c'est aussi ce qui rapporte les cristaux). Tout ce qui suit est une estimation à régler après les parties de test.",
+	"margin": 1.25,
+	"_margin_doc": "Marge de sécurité : il faut pouvoir infliger 25 % de plus que la vie totale (les ennemis arrivent par vagues, une partie des tirs est perdue sur les ennemis déjà morts, le chariot ne s'arrête pas).",
+	"max_wave": 60,
+	"assumptions": {
+		"_doc": "Facteurs communs à tous les profils.",
+		"pierce_share": 0.3,
+		"_pierce_share_doc": "Part d'un ennemi supplémentaire réellement touché par cran de traversée au-delà du premier (les ennemis ne sont pas toujours alignés).",
+		"extra_arrow_share": 0.35,
+		"_extra_arrow_share_doc": "Part d'une flèche supplémentaire en éventail qui touche (effet extra_arrows).",
+		"burn_targets": 1.5,
+		"_burn_targets_doc": "Nombre moyen d'ennemis qui brûlent en même temps grâce au héros du feu (brûlure non cumulée).",
+		"ability_bonus_per_unlock": 0.1,
+		"_ability_bonus_per_unlock_doc": "Chaque compétence débloquée (abilities.json unlock_after_waves) ajoute +10 % aux dégâts du héros.",
+		"mid_wave_gold_share": 0.5,
+		"_mid_wave_gold_share_doc": "Part de l'or de la vague en cours déjà dépensée pendant cette vague.",
+		"max_towers": 12,
+		"_max_towers_doc": "Nombre de tours qu'un joueur pose et gère au plus (place sur la carte, attention).",
+		"upgrade_dps_mult": [1.0, 1.5, 2.0],
+		"_upgrade_dps_mult_doc": "Dégâts d'une tour aux niveaux 1, 2 et 3 (les branches ont des effets variés : moyenne supposée).",
+		"tower_multi_hit": { "shooter": 1.0, "chain_lightning": 2.0, "flame_cone": 1.5, "mortar": 2.0 },
+		"_tower_multi_hit_doc": "Ennemis touchés en moyenne par un tir, selon le comportement de la tour (chaîne, cône, zone). Les tours de glace et l'amplificateur ne sont pas comptées comme dégâts."
+	},
+	"profiles": {
+		"_doc": "hero_efficiency / tower_efficiency : part du temps de vague où le héros / les tours infligent leurs dégâts (déplacements, portée, ennemis hors de portée). card_bonus_per_wave : bonus moyen de dégâts par carte (une carte par vague gagnée). gold_spent : part de l'or gagné dépensée en tours et améliorations. tree_after_runs : arbre posé par la simulation de progression après ce nombre de parties. pieces : multiplicateurs d'un build assemblé (applies: hero, towers ou all) à partir d'une vague.",
+		"debutant": {
+			"hero_efficiency": 0.45,
+			"tower_efficiency": 0.35,
+			"card_bonus_per_wave": 0.03,
+			"gold_spent": 0.75,
+			"_doc": "1re partie, sans arbre, jeu correct : cartes moyennes, peu de tours. Les parties suivantes de la progression vont linéairement vers « habitue » (progression.habitue_from_run)."
+		},
+		"habitue": {
+			"hero_efficiency": 0.6,
+			"tower_efficiency": 0.45,
+			"card_bonus_per_wave": 0.05,
+			"gold_spent": 0.9,
+			"tree_after_runs": 4,
+			"_doc": "Arbre de 3 à 5 parties, cartes moyennes, bonne gestion de l'or."
+		},
+		"build": {
+			"hero_efficiency": 0.65,
+			"tower_efficiency": 0.5,
+			"card_bonus_per_wave": 0.06,
+			"gold_spent": 0.95,
+			"tree_after_runs": 20,
+			"extra_tower_kinds": ["tesla", "mortar"],
+			"pieces": [
+				{ "name": "évolution de tours", "applies": "towers", "from_wave": 6, "mult": 1.5 },
+				{ "name": "combo du héros", "applies": "all", "from_wave": 8, "mult": 1.3 },
+				{ "name": "cartes rares du héros", "applies": "hero", "from_wave": 10, "mult": 1.4 }
+			],
+			"_doc": "Build assemblé (~20 parties) : case clé et arbre de la progression, évolutions de tours, combo, rares du héros. Pièces multiplicatives (§3.2)."
+		}
+	},
+	"progression": {
+		"max_runs": 25,
+		"hp_fraction": 0.7,
+		"habitue_from_run": 4,
+		"_doc": "hp_fraction : PV du cristal en fin de vague (bonus « intact »). Chaque héros part d'une sauvegarde vide et achète, après chaque partie, le chemin le moins cher vers la case clé la plus proche de son départ, dans la limite du plafond et de ses cristaux, puis les cases voisines les moins chères. Les déblocages de héros suivent les parties du héros de départ."
+	},
+	"targets": [
+		{ "id": "debutant_archer", "label": "1re partie de l'archer sans arbre : vague atteinte", "kind": "beginner_wave", "spec": "archer", "min": 4, "max": 5 },
+		{ "id": "debutant_feu", "label": "1re partie du Maître du feu sans arbre : vague atteinte", "kind": "beginner_wave", "spec": "maitre_feu", "min": 4, "max": 5 },
+		{ "id": "debutant_eau", "label": "1re partie du Maître de l'eau sans arbre : vague atteinte", "kind": "beginner_wave", "spec": "maitre_eau", "min": 4, "max": 5 },
+		{ "id": "monde1_archer", "label": "Archer : partie où le monde 1 (8 vagues) est fini", "kind": "world1_run", "spec": "archer", "min": 3, "max": 5 },
+		{ "id": "monde1_feu", "label": "Maître du feu : partie où le monde 1 est fini", "kind": "world1_run", "spec": "maitre_feu", "min": 3, "max": 5 },
+		{ "id": "monde1_eau", "label": "Maître de l'eau : partie où le monde 1 est fini", "kind": "world1_run", "spec": "maitre_eau", "min": 3, "max": 5 },
+		{ "id": "cle_archer", "label": "Archer : partie de la 1re case clé", "kind": "first_keystone_run", "spec": "archer", "min": 5, "max": 6 },
+		{ "id": "cle_feu", "label": "Maître du feu : partie de la 1re case clé", "kind": "first_keystone_run", "spec": "maitre_feu", "min": 5, "max": 6 },
+		{ "id": "cle_eau", "label": "Maître de l'eau : partie de la 1re case clé", "kind": "first_keystone_run", "spec": "maitre_eau", "min": 5, "max": 6 },
+		{ "id": "deblocage_feu", "label": "Partie où le Maître du feu se débloque", "kind": "unlock_run", "spec": "maitre_feu", "min": 2, "max": 3 },
+		{ "id": "deblocage_eau", "label": "Partie où le Maître de l'eau se débloque", "kind": "unlock_run", "spec": "maitre_eau", "min": 5, "max": 6 },
+		{ "id": "build_archer", "label": "Archer, build assemblé : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "archer", "min": 20 },
+		{ "id": "build_feu", "label": "Maître du feu, build assemblé : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "maitre_feu", "min": 20 },
+		{ "id": "build_eau", "label": "Maître de l'eau, build assemblé : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "maitre_eau", "min": 20 }
+	]
+}
