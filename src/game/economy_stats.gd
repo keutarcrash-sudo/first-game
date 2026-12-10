@@ -7,8 +7,11 @@ extends RefCounted
 
 ## Gold the player owns at the start of the game.
 var starting_gold: int
-## Gold dropped on the ground by each enemy killed.
+## Gold dropped on the ground by each enemy killed on wave 1 (see [method gold_per_kill_at]).
 var gold_per_kill: int
+## Fraction of [member gold_per_kill] added per wave after the first (volet C3 §8bis):
+## enemy counts are capped, so the gold of a kill grows with the wave.
+var gold_per_kill_growth: float
 ## Seconds a gold coin stays on the ground before it disappears.
 var gold_lifetime: float
 ## Seconds before disappearing during which a coin blinks.
@@ -39,6 +42,10 @@ static func load_from_file(path: String) -> EconomyStats:
 			var rule: String = "non-negative" if key == "starting_gold" else "positive"
 			push_error("EconomyStats: key '%s' in '%s' must be a %s number (got %s)." % [key, path, rule, value])
 			return null
+	var growth: Variant = data.get("gold_per_kill_growth")
+	if not (growth is float or growth is int) or growth < 0:
+		push_error("EconomyStats: key 'gold_per_kill_growth' in '%s' must be a number of zero or more (got %s)." % [path, growth])
+		return null
 	if float(data["gold_blink_time"]) >= float(data["gold_lifetime"]):
 		push_error("EconomyStats: key 'gold_blink_time' in '%s' must be less than 'gold_lifetime' (got %s and %s)." % [path, data["gold_blink_time"], data["gold_lifetime"]])
 		return null
@@ -54,6 +61,7 @@ static func load_from_file(path: String) -> EconomyStats:
 	var stats := EconomyStats.new()
 	stats.starting_gold = roundi(data["starting_gold"])
 	stats.gold_per_kill = roundi(data["gold_per_kill"])
+	stats.gold_per_kill_growth = float(growth)
 	stats.gold_lifetime = float(data["gold_lifetime"])
 	stats.gold_blink_time = float(data["gold_blink_time"])
 	stats.pickup_radius = float(data["pickup_radius"])
@@ -63,3 +71,10 @@ static func load_from_file(path: String) -> EconomyStats:
 		"bounce_scale": float(fx["bounce_scale"]),
 	}
 	return stats
+
+
+## Base gold of one kill on wave [param wave] (1-based), before the card, tree and
+## item bonuses: [code]roundi(gold_per_kill x (1 + gold_per_kill_growth x (wave - 1)))[/code].
+## Same rule as [code]gold_per_kill[/code] in tools/balance/model.py.
+func gold_per_kill_at(wave: int) -> int:
+	return roundi(gold_per_kill * (1.0 + gold_per_kill_growth * (maxi(wave, 1) - 1)))

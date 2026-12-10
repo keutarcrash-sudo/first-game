@@ -5,7 +5,7 @@ extends SceneTree
 
 const WAVES_PATH := "res://assets/data/waves.json"
 const WAVES_PER_WORLD := 8
-const FINAL_COUNT_MULT := 1.5
+const FINAL_COUNT_MULT := 1.15
 
 
 func _init() -> void:
@@ -22,7 +22,7 @@ func _run() -> String:
 	if curve == null:
 		return "the shipped waves.json loads"
 	if curve.waves_per_world != WAVES_PER_WORLD or not is_equal_approx(curve.final_count_mult, FINAL_COUNT_MULT):
-		return "waves.json world block is 8 waves, x1.5 final wave"
+		return "waves.json world block is 8 waves, x1.15 final wave"
 
 	var run := WorldRun.new(WAVES_PER_WORLD)
 	if run.world != 1 or run.column != -1:

@@ -1,15 +1,16 @@
 {
 	"spawn_window": 0.7,
 	"path": { "segment_length": 160.0, "max_turn_degrees": 50.0, "margin": 120.0 },
-	"waves": [
-		{ "enemy_count": 6, "hp_multiplier": 1.0, "path_length": 900.0 },
-		{ "enemy_count": 9, "hp_multiplier": 1.0, "path_length": 1100.0 },
-		{ "enemy_count": 12, "hp_multiplier": 1.5, "path_length": 1300.0 }
-	],
-	"growth": {
-		"enemy_count_per_wave": 3.0,
-		"hp_multiplier_per_wave": 0.25,
-		"path_length_per_wave": 200.0
+	"curve": {
+		"base_count": 5,
+		"count_per_wave": 2.5,
+		"count_cap": 35,
+		"hp_linear_per_wave": 0.25,
+		"exp_from_wave": 6,
+		"hp_growth": 1.10,
+		"path_base": 900.0,
+		"path_per_wave": 300.0,
+		"path_cap": 1800.0
 	},
-	"world": { "waves_per_world": 8, "final_count_mult": 1.5 }
+	"world": { "waves_per_world": 8, "final_count_mult": 1.15 }
 }

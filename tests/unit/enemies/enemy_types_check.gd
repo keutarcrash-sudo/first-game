@@ -25,8 +25,8 @@ func _run() -> String:
 	var cases: Array = [
 		["goblin", 1, GOBLIN_BASE], ["goblin", 9, GOBLIN_BASE],
 		["kamikaze", 2, 0], ["kamikaze", 3, 1], ["kamikaze", 4, 2], ["kamikaze", 5, 3],
-		["artilleur", 4, 0], ["artilleur", 5, 1], ["artilleur", 6, 1], ["artilleur", 7, 2],
-		["saboteur", 3, 0], ["saboteur", 4, 1], ["saboteur", 5, 1], ["saboteur", 6, 2],
+		["artilleur", 4, 0], ["artilleur", 5, 3], ["artilleur", 6, 3], ["artilleur", 7, 4],
+		["saboteur", 3, 0], ["saboteur", 4, 2], ["saboteur", 5, 2], ["saboteur", 6, 3],
 	]
 	for c: Array in cases:
 		var got: int = types.count_for(c[0], c[1], GOBLIN_BASE)
@@ -93,7 +93,7 @@ func _check_saboteur_validation(good: Dictionary) -> String:
 ## Wave composition by type (étape 5a, spec §8bis) and its preview text.
 func _check_composition(types: EnemyTypes) -> String:
 	var wave_5: Dictionary = types.composition(5, 18, 1.0)
-	if wave_5 != {"goblin": 18, "kamikaze": 3, "artilleur": 1, "saboteur": 1}:
+	if wave_5 != {"goblin": 18, "kamikaze": 3, "artilleur": 3, "saboteur": 2}:
 		return "composition(5, 18, 1.0) = %s" % wave_5
 	if wave_5.keys() != ["goblin", "kamikaze", "artilleur", "saboteur"]:
 		return "composition lists the types in file order"
