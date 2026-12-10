@@ -1045,7 +1045,7 @@
 		{
 			"id": "in_architecte",
 			"display_name": "Architecte",
-			"description": "Clé de l'Ingénieur : les tours font +50 % de dégâts, mais le héros −30 %.",
+			"description": "Clé de l'Ingénieur : les tours font +50 % de dégâts.",
 			"size": "keystone",
 			"start_for": "",
 			"position": [
@@ -1286,7 +1286,7 @@
 		{
 			"id": "ga_bastion",
 			"display_name": "Bastion",
-			"description": "Clé du Gardien : le cristal a ×2 PV max, mais les tours ont −30 % de PV.",
+			"description": "Clé du Gardien : le cristal a ×2 PV max.",
 			"size": "keystone",
 			"start_for": "",
 			"position": [
@@ -1526,7 +1526,7 @@
 		{
 			"id": "ma_avarice",
 			"display_name": "Avarice",
-			"description": "Clé du Marchand : les ennemis tués donnent +60 % d'or, mais une carte de moins est proposée à chaque choix.",
+			"description": "Clé du Marchand : les ennemis tués donnent +60 % d'or (or de départ et Intérêts exclus).",
 			"size": "keystone",
 			"start_for": "",
 			"position": [
@@ -1882,7 +1882,7 @@
 		{
 			"id": "ti_un_seul_tir",
 			"display_name": "Un seul tir",
-			"description": "Dégâts de l'arme ×2,5, mais le héros tire 2 fois moins vite. Coup critique garanti sur un ennemi à pleine vie.",
+			"description": "Dégâts de l'arme ×2,5. Coup critique garanti sur un ennemi à pleine vie.",
 			"size": "keystone",
 			"start_for": "",
 			"position": [
@@ -2130,7 +2130,7 @@
 		{
 			"id": "mi_tempete",
 			"display_name": "Tempête de flèches",
-			"description": "+3 flèches par tir, en éventail, mais l'arme fait −60 % de dégâts.",
+			"description": "+3 flèches par tir, en éventail.",
 			"size": "keystone",
 			"start_for": "",
 			"position": [
@@ -2174,7 +2174,7 @@
 		{
 			"id": "ch_reflexe_1",
 			"display_name": "Réflexes I",
-			"description": "Toutes les compétences se rechargent 3 % plus vite.",
+			"description": "Le temps de recharge de toutes les compétences baisse de 3 %.",
 			"size": "small",
 			"start_for": "",
 			"position": [
@@ -2216,7 +2216,7 @@
 		{
 			"id": "ch_reflexe_2",
 			"display_name": "Réflexes II",
-			"description": "Toutes les compétences se rechargent 3 % plus vite.",
+			"description": "Le temps de recharge de toutes les compétences baisse de 3 %.",
 			"size": "small",
 			"start_for": "",
 			"position": [
@@ -2295,7 +2295,7 @@
 		{
 			"id": "ch_reflexe_3",
 			"display_name": "Réflexes III",
-			"description": "Toutes les compétences se rechargent 3 % plus vite.",
+			"description": "Le temps de recharge de toutes les compétences baisse de 3 %.",
 			"size": "small",
 			"start_for": "",
 			"position": [
@@ -2315,7 +2315,7 @@
 		{
 			"id": "ch_instinct",
 			"display_name": "Instinct",
-			"description": "Toutes les compétences se rechargent 15 % plus vite.",
+			"description": "Le temps de recharge de toutes les compétences baisse de 15 %.",
 			"size": "notable",
 			"start_for": "",
 			"position": [
@@ -2333,7 +2333,7 @@
 		{
 			"id": "ch_aguet",
 			"display_name": "Aux aguets",
-			"description": "Toutes les compétences se rechargent 3 % plus vite.",
+			"description": "Le temps de recharge de toutes les compétences baisse de 3 %.",
 			"size": "small",
 			"start_for": "",
 			"position": [
@@ -2373,7 +2373,7 @@
 		{
 			"id": "ch_traqueur",
 			"display_name": "Traqueur",
-			"description": "Toutes les compétences se rechargent 40 % plus vite, mais l'arme fait −25 % de dégâts.",
+			"description": "Le temps de recharge de toutes les compétences baisse de 40 %.",
 			"size": "keystone",
 			"start_for": "",
 			"position": [

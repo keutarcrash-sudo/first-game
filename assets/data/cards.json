@@ -234,7 +234,7 @@
 			"requires_spec": "archer",
 			"requires_ability": "roulade",
 			"display_name": "Esquive",
-			"description": "La Roulade se recharge 30 % plus vite.",
+			"description": "La Roulade se recharge en 30 % de temps en moins.",
 			"combines_with": "",
 			"max_stacks": 2,
 			"effects": [
@@ -586,7 +586,7 @@
 			"requires_spec": "maitre_eau",
 			"requires_ability": "glissade",
 			"display_name": "Glisse",
-			"description": "La Glissade se recharge 30 % plus vite.",
+			"description": "La Glissade se recharge en 30 % de temps en moins.",
 			"combines_with": "",
 			"max_stacks": 2,
 			"effects": [

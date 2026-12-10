@@ -119,7 +119,8 @@ def main():
     for i in load("items.json")["items"]:
         check("objet", i["id"], i["description"], i.get("effects", []))
     for n in load("skill_web.json")["nodes"]:
-        check("case", n["id"], n["description"], n["effects"])
+        # A keystone's downside is shown apart (« Prix à payer : <drawback> »): read both.
+        check("case", n["id"], (n["description"] + " " + n.get("drawback", "")).strip(), n["effects"])
     for a in abilities.values():
         allowed = set()  # The cooldown is shown apart: a text citing it is suspect.
         for _, v in numeric_items(a["values"]):
