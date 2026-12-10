@@ -36,6 +36,11 @@ PRODUCT_EFFECTS = (
 )
 MODELLED_EFFECTS = SUM_EFFECTS + PRODUCT_EFFECTS + ("extra_arrows",)
 
+def roundi(value):
+    """Godot's roundi: rounds half away from zero (Python's round() rounds half to even)."""
+    return int(math.floor(abs(value) + 0.5)) * (1 if value >= 0 else -1)
+
+
 DATA_FILES = {
     "waves": "waves.json",
     "defence": "defence_stats.json",
@@ -79,7 +84,7 @@ def wave_params(wave, waves_cfg):
     if "curve" in waves_cfg:
         c = waves_cfg["curve"]
         n = wave - 1
-        count = min(int(c["count_cap"]), int(round(c["base_count"] + c["count_per_wave"] * n)))
+        count = min(int(c["count_cap"]), roundi(c["base_count"] + c["count_per_wave"] * n))
         exp_from = int(c["exp_from_wave"])
         if wave <= exp_from:
             hp = 1.0 + c["hp_linear_per_wave"] * n
@@ -91,13 +96,13 @@ def wave_params(wave, waves_cfg):
     index = wave - 1
     if index < len(listed):
         w = listed[index]
-        return {"enemy_count": int(round(w["enemy_count"])), "hp_multiplier": float(w["hp_multiplier"]),
+        return {"enemy_count": roundi(w["enemy_count"]), "hp_multiplier": float(w["hp_multiplier"]),
                 "path_length": float(w["path_length"])}
     steps = index - len(listed) + 1
     last = listed[-1]
     g = waves_cfg["growth"]
     return {
-        "enemy_count": int(round(last["enemy_count"] + g["enemy_count_per_wave"] * steps)),
+        "enemy_count": roundi(last["enemy_count"] + g["enemy_count_per_wave"] * steps),
         "hp_multiplier": last["hp_multiplier"] + g["hp_multiplier_per_wave"] * steps,
         "path_length": last["path_length"] + g["path_length_per_wave"] * steps,
     }
@@ -120,7 +125,7 @@ def wave_composition(wave, waves_cfg, enemy_cfg):
             continue
         base = params["enemy_count"] if int(t["base_count"]) == -1 else int(t["base_count"])
         count = base + math.floor(float(t.get("per_wave", 0.0)) * (wave - start))
-        count = int(round(count * mult))
+        count = roundi(count * mult)
         if count > 0:
             result[t["id"]] = count
     return result
@@ -221,7 +226,7 @@ def hero_dps(profile, wave, data):
     chance = min(1.0, float(weapon.get("crit_chance", 0.0)) + tree["crit_chance_bonus"])
     crit_mult = float(weapon.get("crit_multiplier", 1.0)) + tree["crit_multiplier_bonus"]
     if weapon.get("crit_chance", 0.0) == 0.0 and tree["crit_chance_bonus"] > 0 and crit_mult <= 1.0:
-        crit_mult = 2.0  # crit added by the tree on a weapon without crits: assume x2
+        crit_mult = float(a.get("tree_crit_default_mult", 2.0))  # crit added by the tree on a weapon without crits
     crit = 1.0 + chance * (crit_mult - 1.0)
     pierce = float(weapon.get("pierce", 1)) + tree["pierce_bonus"]
     hits = 1.0 + max(0.0, pierce - 1.0) * float(a.get("pierce_share", 0.3))
@@ -237,10 +242,11 @@ def hero_dps(profile, wave, data):
 
 
 def gold_per_kill(wave, data, tree):
-    """Gold of one kill on wave: round(gold_per_kill x (1 + growth x (w-1))) + bonus, x mult."""
+    """Gold of one kill on wave, as the game: roundi((roundi(gold_per_kill x (1 + growth x (w-1)))
+    + bonus) x mult) (PlayerModifiers.gold_per_kill)."""
     eco = data["economy"]
-    base = round(float(eco["gold_per_kill"]) * (1.0 + float(eco.get("gold_per_kill_growth", 0.0)) * (wave - 1)))
-    return (base + tree["gold_per_kill_bonus"]) * tree["gold_per_kill_mult"]
+    base = roundi(float(eco["gold_per_kill"]) * (1.0 + float(eco.get("gold_per_kill_growth", 0.0)) * (wave - 1)))
+    return roundi((base + tree["gold_per_kill_bonus"]) * tree["gold_per_kill_mult"])
 
 
 def gold_available(profile, wave, data):
@@ -277,7 +283,9 @@ def buy_towers(budget, kinds, data, tree, max_towers):
     a = data.get("assumptions", {})
     reserve = data["towers"]["reserve"]
     level_mult = [float(x) for x in a.get("upgrade_dps_mult", [1.0, 1.5, 2.0])]
-    upgrade_costs = [float(c) * tree["upgrade_cost_mult"] for c in reserve["upgrade_costs"]]
+    # As TowerReserve: upgrade factor = tower_cost_mult x upgrade_cost_mult, rounded per cost.
+    upgrade_costs = [roundi(float(c) * tree["tower_cost_mult"] * tree["upgrade_cost_mult"])
+                     for c in reserve["upgrade_costs"]]
     kinds = [k for k in kinds if data["towers"]["towers"][k]["behaviour"] in DAMAGE_BEHAVIOURS]
     base_dps = {k: tower_kind_dps(k, data) for k in kinds}
     paid = {k: 0 for k in kinds}
@@ -287,7 +295,7 @@ def buy_towers(budget, kinds, data, tree, max_towers):
         best = None  # (dps per gold, cost, action)
         if len(towers) < max_towers:
             for k in kinds:
-                cost = round((data["towers"]["towers"][k]["base_cost"] + reserve["price_step"] * paid[k])
+                cost = roundi((data["towers"]["towers"][k]["base_cost"] + reserve["price_step"] * paid[k])
                              * tree["tower_cost_mult"])
                 if spent + cost <= budget and (best is None or base_dps[k] / cost > best[0]):
                     best = (base_dps[k] / cost, cost, ("buy", k))
@@ -381,18 +389,35 @@ def node_cost(node, web_cfg):
     return int(web_cfg["sizes"].get(node["size"], 0))
 
 
-def keystone_path(web_cfg, hero):
-    """Cheapest node path (crystals, then node count) from hero's start to a keystone,
-    without the start and without crossing another keystone or start. [] if none."""
+def keystone_owner(node_id, owners):
+    """Owner of a keystone from its id prefix in owners (targets.json keystone_owners):
+    a hero id or "common". An id that matches no prefix counts as "common"."""
+    for prefix, owner in (owners or {}).items():
+        if not prefix.startswith("_") and node_id.startswith(prefix):
+            return owner
+    return "common"
+
+
+def _web_graph(web_cfg):
+    """(nodes by id, undirected links by id) of the web."""
     nodes = {n["id"]: n for n in web_cfg["nodes"]}
-    start = next((n["id"] for n in web_cfg["nodes"] if n.get("start_for") == hero), None)
-    if start is None:
-        return []
     links = {i: set(n.get("links", [])) for i, n in nodes.items()}
-    for i, n in nodes.items():  # links are undirected
+    for i, n in nodes.items():
         for j in n.get("links", []):
             if j in links:
                 links[j].add(i)
+    return nodes, links
+
+
+def _start_of(web_cfg, hero):
+    return next((n["id"] for n in web_cfg["nodes"] if n.get("start_for") == hero), None)
+
+
+def _cheapest_keystone_path(web_cfg, start, accept):
+    """Cheapest path (crystals, then node count) from start to a keystone accepted by
+    accept(id), without the start, never through a start or another keystone (a hero
+    places one keystone). (path, keystone id) or ([], None)."""
+    nodes, links = _web_graph(web_cfg)
     queue = [(0, 0, start, [])]
     seen = set()
     while queue:
@@ -401,12 +426,75 @@ def keystone_path(web_cfg, hero):
             continue
         seen.add(current)
         if nodes[current]["size"] == "keystone":
-            return path
+            if accept(current):
+                return path, current
+            continue
         for nxt in sorted(links[current]):
             if nxt in seen or nodes[nxt]["size"] == "start":
                 continue
             heapq.heappush(queue, (cost + node_cost(nodes[nxt], web_cfg), length + 1, nxt, path + [nxt]))
-    return []
+    return [], None
+
+
+def keystone_choice(web_cfg, hero, owners=None):
+    """The keystone the hero aims at: his own keystone (owners prefix map) with the
+    cheapest path; if he has none, the nearest common keystone (fallback until the
+    hero's own keystones exist). {"path", "keystone", "owner": "own" | "common" | None}."""
+    start = _start_of(web_cfg, hero)
+    if start is None:
+        return {"path": [], "keystone": None, "owner": None}
+    path, key = _cheapest_keystone_path(web_cfg, start, lambda i: keystone_owner(i, owners) == hero)
+    if key is not None:
+        return {"path": path, "keystone": key, "owner": "own"}
+    path, key = _cheapest_keystone_path(web_cfg, start, lambda i: keystone_owner(i, owners) == "common")
+    return {"path": path, "keystone": key, "owner": "common" if key else None}
+
+
+def keystone_path(web_cfg, hero, owners=None):
+    """Node path (without the start) of keystone_choice."""
+    return keystone_choice(web_cfg, hero, owners)["path"]
+
+
+def _hops_from(web_cfg, start):
+    """Fewest nodes (start excluded) from start to every keystone, never through a start
+    or another keystone."""
+    nodes, links = _web_graph(web_cfg)
+    hops = {start: 0}
+    frontier = [start]
+    result = {}
+    while frontier:
+        nxt_frontier = []
+        for current in frontier:
+            for nxt in sorted(links[current]):
+                if nxt in hops or nodes[nxt]["size"] == "start":
+                    continue
+                hops[nxt] = hops[current] + 1
+                if nodes[nxt]["size"] == "keystone":
+                    result[nxt] = hops[nxt]
+                else:
+                    nxt_frontier.append(nxt)
+        frontier = nxt_frontier
+    return result
+
+
+def keystone_hops(web_cfg, owners=None):
+    """Hop counts (nodes from a start, start excluded) of the keystones:
+    {"own": {hero: {keystone: hops from his start}}, "common": {keystone: hops from the
+    nearest start}}. Keystones of a hero that has no start in the web are left out."""
+    starts = {n["start_for"]: n["id"] for n in web_cfg["nodes"] if n.get("size") == "start"}
+    from_start = {hero: _hops_from(web_cfg, sid) for hero, sid in starts.items()}
+    own = {hero: {} for hero in starts}
+    common = {}
+    for n in web_cfg["nodes"]:
+        if n["size"] != "keystone":
+            continue
+        owner = keystone_owner(n["id"], owners)
+        if owner == "common":
+            found = [h[n["id"]] for h in from_start.values() if n["id"] in h]
+            common[n["id"]] = min(found) if found else None
+        elif owner in own:
+            own[owner][n["id"]] = from_start[owner].get(n["id"])
+    return {"own": own, "common": common}
 
 
 def _next_extra_node(web_cfg, placed, hero):
@@ -439,7 +527,8 @@ def simulate_hero(data, targets, hero, max_runs=None):
     margin = float(targets.get("margin", 1.0))
     max_wave = int(targets.get("max_wave", 60))
     nodes = {n["id"]: n for n in web["nodes"]}
-    path = keystone_path(web, hero)
+    choice = keystone_choice(web, hero, targets.get("keystone_owners"))
+    path = choice["path"]
     earned = crystals = 0
     placed = []
     rows = []
@@ -468,7 +557,8 @@ def simulate_hero(data, targets, hero, max_runs=None):
         rows.append({"run": run, "held": held, "gained": gained, "earned": earned,
                      "level": level_for(earned, web), "slots": slots_for(earned, web),
                      "placed": len(placed), "keystone": first_keystone is not None and first_keystone <= run})
-    return {"rows": rows, "path": path, "first_keystone_run": first_keystone,
+    return {"rows": rows, "path": path, "keystone": choice["keystone"], "keystone_owner": choice["owner"],
+            "first_keystone_run": first_keystone,
             "world1_run": world1, "trees": trees}
 
 
@@ -509,10 +599,16 @@ def profile_names(targets):
     return [name for name in targets["profiles"] if not name.startswith("_")]
 
 
+def with_assumptions(data, targets):
+    """A shallow copy of data carrying targets["assumptions"] (read by the damage model)."""
+    return dict(data, assumptions=targets.get("assumptions", {}))
+
+
 def evaluate(data, targets):
-    """Every measured value the targets refer to: progression plus waves held per
-    profile and hero. Returns {"progression": ..., "held": {profile: {hero: waves}}}."""
-    data = dict(data, assumptions=targets.get("assumptions", {}))
+    """Every measured value the targets refer to. Returns {"data": data with the
+    assumptions, "progression": ..., "held": {profile: {hero: waves}}, "hops":
+    keystone_hops, "max_wave": int}."""
+    data = with_assumptions(data, targets)
     progression = simulate_progression(data, targets)
     margin = float(targets.get("margin", 1.0))
     max_wave = int(targets.get("max_wave", 60))
@@ -522,11 +618,17 @@ def evaluate(data, targets):
         for spec in data["specializations"]["specializations"]:
             profile = profile_for(data, targets, name, spec["id"], progression)
             held[name][spec["id"]] = furthest_wave(profile, data, margin, max_wave)
-    return {"progression": progression, "held": held}
+    return {"data": data, "progression": progression, "held": held,
+            "hops": keystone_hops(data["skill_web"], targets.get("keystone_owners")), "max_wave": max_wave}
 
 
 def measure(target, results):
-    """The value a target row checks (None when never reached)."""
+    """The value a target row checks (None when never reached / not measurable).
+
+    Kinds: beginner_wave, build_wave, profile_wave (profile), profile_gap (profile_a -
+    profile_b waves held), world1_run, first_keystone_run, unlock_run,
+    own_keystone_hops (farthest own keystone of spec), common_keystone_hops (farthest
+    common keystone from its nearest start)."""
     kind = target["kind"]
     prog = results["progression"]
     if kind == "beginner_wave":
@@ -535,13 +637,36 @@ def measure(target, results):
         return results["held"]["build"][target["spec"]]
     if kind == "profile_wave":
         return results["held"][target["profile"]][target["spec"]]
+    if kind == "profile_gap":
+        held = results["held"]
+        return held[target["profile_a"]][target["spec"]] - held[target["profile_b"]][target["spec"]]
     if kind == "world1_run":
         return prog["heroes"][target["spec"]]["world1_run"]
     if kind == "first_keystone_run":
         return prog["heroes"][target["spec"]]["first_keystone_run"]
     if kind == "unlock_run":
         return prog["unlocks"].get(target["spec"])
+    if kind == "own_keystone_hops":
+        hops = [h for h in results["hops"]["own"].get(target["spec"], {}).values() if h is not None]
+        return max(hops) if hops else None
+    if kind == "common_keystone_hops":
+        hops = results["hops"]["common"].values()
+        return None if not hops or None in hops else max(hops)
     raise ValueError("unknown target kind '%s'" % kind)
+
+
+def is_met(value, target):
+    """True when value lies in [target min, target max] (a missing bound is open)."""
+    lo, hi = target.get("min"), target.get("max")
+    return value is not None and (lo is None or value >= lo) and (hi is None or value <= hi)
+
+
+def range_text(target):
+    """The expected range of a target row as text."""
+    lo, hi = target.get("min"), target.get("max")
+    if lo is not None and hi is not None:
+        return "[%s, %s]" % (lo, hi)
+    return ">= %s" % lo if lo is not None else "<= %s" % hi
 
 
 def check_targets(data, targets, results=None):
@@ -551,15 +676,7 @@ def check_targets(data, targets, results=None):
     failed = []
     for target in targets["targets"]:
         value = measure(target, results)
-        lo, hi = target.get("min"), target.get("max")
-        ok = value is not None and (lo is None or value >= lo) and (hi is None or value <= hi)
-        if not ok:
+        if not is_met(value, target):
             failed.append("%s: %s — mesuré %s, attendu %s" % (
-                target["id"], target["label"], "jamais" if value is None else value, _range_text(lo, hi)))
+                target["id"], target["label"], "jamais" if value is None else value, range_text(target)))
     return failed
-
-
-def _range_text(lo, hi):
-    if lo is not None and hi is not None:
-        return "[%s, %s]" % (lo, hi)
-    return ">= %s" % lo if lo is not None else "<= %s" % hi

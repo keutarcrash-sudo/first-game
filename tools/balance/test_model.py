@@ -13,12 +13,14 @@ import model  # noqa: E402
 
 
 def toy_data():
-    """A small but complete data set: one hero, one tower, a 4-node web."""
+    """A small but complete data set: one hero, one tower, a 4-node web. Waves and
+    enemy types copy today's waves.json / enemy_types.json values (old format)."""
     return {
         "waves": {
             "waves": [
                 {"enemy_count": 6, "hp_multiplier": 1.0, "path_length": 900.0},
                 {"enemy_count": 9, "hp_multiplier": 1.0, "path_length": 1100.0},
+                {"enemy_count": 12, "hp_multiplier": 1.5, "path_length": 1300.0},
             ],
             "growth": {"enemy_count_per_wave": 3.0, "hp_multiplier_per_wave": 0.25,
                        "path_length_per_wave": 200.0},
@@ -29,6 +31,8 @@ def toy_data():
             "types": [
                 {"id": "goblin", "hp_mult": 1.0, "start_wave": 1, "base_count": -1},
                 {"id": "kamikaze", "hp_mult": 0.6, "start_wave": 3, "base_count": 1, "per_wave": 1.0},
+                {"id": "artilleur", "hp_mult": 1.5, "start_wave": 5, "base_count": 1, "per_wave": 0.5},
+                {"id": "saboteur", "hp_mult": 0.8, "start_wave": 4, "base_count": 1, "per_wave": 0.5},
             ],
         },
         "defence": {"crystal_speed": 55.0},
@@ -107,6 +111,60 @@ class WaveTests(unittest.TestCase):
     def test_wave_duration(self):
         data = toy_data()
         self.assertAlmostEqual(model.wave_duration(1, data["waves"], 55.0), 900.0 / 55.0)
+
+
+class LiteralValueTests(unittest.TestCase):
+    def test_roundi_rounds_half_away_from_zero(self):
+        self.assertEqual(model.roundi(8.5), 9)
+        self.assertEqual(model.roundi(-8.5), -9)
+        self.assertEqual(model.roundi(40.5), 41)
+        self.assertEqual(model.roundi(2.4), 2)
+
+    def test_old_format_wave_4(self):
+        params = model.wave_params(4, toy_data()["waves"])
+        self.assertEqual(params["enemy_count"], 15)
+        self.assertAlmostEqual(params["hp_multiplier"], 1.75)
+        self.assertAlmostEqual(params["path_length"], 1500.0)
+
+    def test_final_wave_8_composition_matches_the_game(self):
+        # Goblins 27 x 1.5 = 40.5 -> 41 and saboteurs 3 x 1.5 = 4.5 -> 5 with roundi.
+        data = toy_data()
+        comp = model.wave_composition(8, data["waves"], data["enemies"])
+        self.assertEqual(comp["goblin"], 41)
+        self.assertEqual(comp["saboteur"], 5)
+        self.assertEqual(comp["kamikaze"], 9)
+        self.assertEqual(comp["artilleur"], 3)
+
+    def test_crystals_for_run_4_waves_is_36(self):
+        self.assertEqual(model.crystals_for_run(4, toy_data()["skill_web"]), 36)
+
+
+class KeystoneTests(unittest.TestCase):
+    OWNERS = {"ti_": "hero", "in_": "common"}
+
+    def web(self):
+        web = toy_data()["skill_web"]
+        web["nodes"] = [
+            {"id": "start", "size": "start", "start_for": "hero", "links": ["x", "in_k"], "effects": []},
+            {"id": "x", "size": "notable", "start_for": "", "links": ["start", "ti_k"], "effects": []},
+            {"id": "ti_k", "size": "keystone", "start_for": "", "links": ["x"], "effects": []},
+            {"id": "in_k", "size": "keystone", "start_for": "", "links": ["start", "other"], "effects": []},
+            {"id": "other", "size": "start", "start_for": "other", "links": ["in_k"], "effects": []},
+        ]
+        return web
+
+    def test_own_keystone_is_chosen_over_a_cheaper_common_one(self):
+        choice = model.keystone_choice(self.web(), "hero", self.OWNERS)
+        self.assertEqual(choice, {"path": ["x", "ti_k"], "keystone": "ti_k", "owner": "own"})
+
+    def test_hero_without_own_keystone_falls_back_to_common(self):
+        choice = model.keystone_choice(self.web(), "other", self.OWNERS)
+        self.assertEqual(choice, {"path": ["in_k"], "keystone": "in_k", "owner": "common"})
+
+    def test_hop_counts(self):
+        hops = model.keystone_hops(self.web(), self.OWNERS)
+        self.assertEqual(hops["own"], {"hero": {"ti_k": 2}, "other": {}})
+        self.assertEqual(hops["common"], {"in_k": 1})
 
 
 class FurthestWaveTests(unittest.TestCase):

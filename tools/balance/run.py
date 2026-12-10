@@ -40,14 +40,22 @@ def profile_table(data, targets, name, progression, held):
             cells += [_fmt(dmg), "oui" if dmg >= hp * margin and reached else ("oui*" if dmg >= hp * margin else "non")]
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
-    lines.append("Vague atteinte : " + ", ".join("%s **%d**" % (h, held[name][h]) for h in heroes)
+    lines.append("Vague atteinte : " + ", ".join("%s **%s**" % (h, _held_text(held[name][h], targets)) for h in heroes)
                  + ". (oui* : vague tenable seule, mais une vague précédente a déjà été perdue.)")
     return lines
 
 
+def _held_text(value, targets):
+    """Waves held; "≥ max_wave (saturé)" when the profile holds every modelled wave."""
+    max_wave = int(targets["max_wave"])
+    return "≥ %d (saturé)" % max_wave if value >= max_wave else str(value)
+
+
 def progression_table(hero, result):
+    owner = {"own": "sa propre clé", "common": "clé commune, en attendant B3/B4"}.get(result["keystone_owner"], "aucune clé")
     lines = ["#### %s" % hero, "",
-             "Chemin vers la case clé : %s (%d cases)." % (" → ".join(result["path"]) or "aucun", len(result["path"])),
+             "Case clé visée : %s (%s). Chemin : %s (%d cases)." % (
+                 result["keystone"] or "aucune", owner, " → ".join(result["path"]) or "aucun", len(result["path"])),
              "", "| Partie | Vague atteinte | Cristaux gagnés | Total gagné | Niveau | Plafond | Cases posées | Case clé |",
              "|---|---|---|---|---|---|---|---|"]
     for r in result["rows"]:
@@ -74,18 +82,38 @@ def build_report(data, targets, results, failed):
              "| Objectif | Mesuré | Attendu | Tenu |", "|---|---|---|---|"]
     for t in targets["targets"]:
         value = model.measure(t, results)
-        lo, hi = t.get("min"), t.get("max")
-        ok = value is not None and (lo is None or value >= lo) and (hi is None or value <= hi)
-        lines.append("| %s | %s | %s | %s |" % (t["label"], "jamais" if value is None else value,
-                                                 model._range_text(lo, hi), "oui" if ok else "**non**"))
+        shown = "jamais" if value is None else value
+        if t["kind"] in ("beginner_wave", "build_wave", "profile_wave") and value is not None:
+            shown = _held_text(value, targets)
+        lines.append("| %s | %s | %s | %s |" % (t["label"], shown, model.range_text(t),
+                                                 "oui" if model.is_met(value, t) else "**non**"))
     lines += ["", "**%d objectif(s) non tenu(s).**" % len(failed) if failed else "**Tous les objectifs sont tenus.**", ""]
+    saturated = [(n, h) for n in model.profile_names(targets) for h, w in results["held"][n].items()
+                 if w >= int(targets["max_wave"])]
+    if saturated:
+        lines += ["**Attention, saturation** : %s tiennent toutes les vagues modélisées (max_wave = %s) ; "
+                  "leur vraie limite n'est pas mesurée." % (", ".join("%s/%s" % s for s in saturated), targets["max_wave"]), ""]
+    hops = results["hops"]
+    lines += ["## Distance des cases clés", "",
+              "Nombre de cases depuis le départ (départ exclu), sans traverser un autre départ ni une autre clé. "
+              "Cible : clé d'un héros ~6 depuis son départ, clé commune ~8 depuis le départ le plus proche.", "",
+              "| Case clé | Propriétaire | Cases |", "|---|---|---|"]
+    for hero, keys in hops["own"].items():
+        for key, h in sorted(keys.items()):
+            lines.append("| %s | %s | %s |" % (key, hero, "inaccessible" if h is None else h))
+    for key, h in sorted(hops["common"].items()):
+        lines.append("| %s | commune | %s |" % (key, "inaccessible" if h is None else h))
+    lines += ["", "Héros sans case clé propre (ils visent la clé commune la plus proche, en attendant B3/B4) : %s." % (
+        ", ".join(h for h, k in hops["own"].items() if not k) or "aucun"), ""]
     lines += ["## Profils", ""]
     for name in model.profile_names(targets):
         lines += ["### %s" % name, ""]
         lines += profile_table(data, targets, name, prog, results["held"]) + [""]
     lines += ["## Progression", "",
-              "Déblocages (parties du héros de départ, %s) : " % prog["unlock_hero"]
-              + ", ".join("%s partie **%s**" % (s, r or "jamais") for s, r in prog["unlocks"].items()) + ".", ""]
+              "Déblocages : %s. Ils suivent uniquement les parties du héros de départ (%s), "
+              "comme si le joueur ne jouait que lui jusque-là." % (
+                  ", ".join("%s partie **%s**" % (s, r or "jamais") for s, r in prog["unlocks"].items()),
+                  prog["unlock_hero"]), ""]
     for hero, result in prog["heroes"].items():
         lines += progression_table(hero, result)
     return "\n".join(lines) + "\n"
@@ -100,18 +128,19 @@ def main(argv=None):
     data = model.load_data(args.data)
     with open(args.targets, encoding="utf-8") as handle:
         targets = json.load(handle)
-    data["assumptions"] = targets.get("assumptions", {})
     results = model.evaluate(data, targets)
+    data = results["data"]  # with targets' assumptions
     failed = model.check_targets(data, targets, results)
     with open(args.report, "w", encoding="utf-8") as handle:
         handle.write(build_report(data, targets, results, failed))
     held = results["held"]
     for name in model.profile_names(targets):
-        print("%-9s " % name + "  ".join("%s=%d" % (h, w) for h, w in held[name].items()))
+        print("%-9s " % name + "  ".join("%s=%s" % (h, _held_text(w, targets)) for h, w in held[name].items()))
     prog = results["progression"]
     for hero, result in prog["heroes"].items():
-        print("%-11s 1re clé partie %s, monde 1 partie %s, chemin %d cases" % (
-            hero, result["first_keystone_run"], result["world1_run"], len(result["path"])))
+        print("%-11s 1re clé partie %s (%s, %s), monde 1 partie %s, chemin %d cases" % (
+            hero, result["first_keystone_run"], result["keystone"], result["keystone_owner"],
+            result["world1_run"], len(result["path"])))
     print("déblocages : " + ", ".join("%s partie %s" % (s, r) for s, r in prog["unlocks"].items()))
     print("rapport : %s" % os.path.relpath(args.report, ROOT))
     if failed:

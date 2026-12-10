@@ -3,6 +3,8 @@
 	"margin": 1.25,
 	"_margin_doc": "Marge de sécurité : il faut pouvoir infliger 25 % de plus que la vie totale (les ennemis arrivent par vagues, une partie des tirs est perdue sur les ennemis déjà morts, le chariot ne s'arrête pas).",
 	"max_wave": 60,
+	"keystone_owners": { "ti_": "archer", "mi_": "archer", "ch_": "archer", "in_": "common", "ga_": "common", "ma_": "common" },
+	"_keystone_owners_doc": "Propriétaire d'une case clé selon le préfixe de son id : un héros (spec id) ou « common ». Un id sans préfixe connu compte comme commun. Chaque héros vise sa propre case clé la moins chère ; s'il n'en a pas (feu et eau avant B3/B4), la clé commune la plus proche. Ajouter ici les préfixes des futures clés du feu et de l'eau.",
 	"assumptions": {
 		"_doc": "Facteurs communs à tous les profils.",
 		"pierce_share": 0.3,
@@ -20,6 +22,8 @@
 		"upgrade_dps_mult": [1.0, 1.5, 2.0],
 		"_upgrade_dps_mult_doc": "Dégâts d'une tour aux niveaux 1, 2 et 3 (les branches ont des effets variés : moyenne supposée).",
 		"tower_multi_hit": { "shooter": 1.0, "chain_lightning": 2.0, "flame_cone": 1.5, "mortar": 2.0 },
+		"tree_crit_default_mult": 2.0,
+		"_tree_crit_default_mult_doc": "Multiplicateur critique supposé quand l'arbre donne des critiques à une arme qui n'en a pas.",
 		"_tower_multi_hit_doc": "Ennemis touchés en moyenne par un tir, selon le comportement de la tour (chaîne, cône, zone). Les tours de glace et l'amplificateur ne sont pas comptées comme dégâts."
 	},
 	"profiles": {
@@ -52,6 +56,15 @@
 				{ "name": "cartes rares du héros", "applies": "hero", "from_wave": 10, "mult": 1.4 }
 			],
 			"_doc": "Build assemblé (~20 parties) : case clé et arbre de la progression, évolutions de tours, combo, rares du héros. Pièces multiplicatives (§3.2)."
+		},
+		"arbre_20": {
+			"hero_efficiency": 0.65,
+			"tower_efficiency": 0.5,
+			"card_bonus_per_wave": 0.06,
+			"gold_spent": 0.95,
+			"tree_after_runs": 20,
+			"extra_tower_kinds": ["tesla", "mortar"],
+			"_doc": "Contraste du build : le même joueur et le même arbre de ~20 parties que « build », SANS les pièces assemblées (évolutions, combo, rares). Le build doit tenir nettement plus de vagues (objectifs contraste_*)."
 		}
 	},
 	"progression": {
@@ -60,6 +73,7 @@
 		"habitue_from_run": 4,
 		"_doc": "hp_fraction : PV du cristal en fin de vague (bonus « intact »). Chaque héros part d'une sauvegarde vide et achète, après chaque partie, le chemin le moins cher vers la case clé la plus proche de son départ, dans la limite du plafond et de ses cristaux, puis les cases voisines les moins chères. Les déblocages de héros suivent les parties du héros de départ."
 	},
+	"_targets_doc": "kind : beginner_wave, world1_run, first_keystone_run, unlock_run, build_wave, profile_wave (profile), profile_gap (profile_a − profile_b), own_keystone_hops, common_keystone_hops. min / max inclus ; une borne absente est ouverte. Une vague atteinte égale à max_wave est saturée (signalée dans le rapport) : la borne max du build sert à le détecter.",
 	"targets": [
 		{ "id": "debutant_archer", "label": "1re partie de l'archer sans arbre : vague atteinte", "kind": "beginner_wave", "spec": "archer", "min": 4, "max": 5 },
 		{ "id": "debutant_feu", "label": "1re partie du Maître du feu sans arbre : vague atteinte", "kind": "beginner_wave", "spec": "maitre_feu", "min": 4, "max": 5 },
@@ -72,8 +86,13 @@
 		{ "id": "cle_eau", "label": "Maître de l'eau : partie de la 1re case clé", "kind": "first_keystone_run", "spec": "maitre_eau", "min": 5, "max": 6 },
 		{ "id": "deblocage_feu", "label": "Partie où le Maître du feu se débloque", "kind": "unlock_run", "spec": "maitre_feu", "min": 2, "max": 3 },
 		{ "id": "deblocage_eau", "label": "Partie où le Maître de l'eau se débloque", "kind": "unlock_run", "spec": "maitre_eau", "min": 5, "max": 6 },
-		{ "id": "build_archer", "label": "Archer, build assemblé : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "archer", "min": 20 },
-		{ "id": "build_feu", "label": "Maître du feu, build assemblé : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "maitre_feu", "min": 20 },
-		{ "id": "build_eau", "label": "Maître de l'eau, build assemblé : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "maitre_eau", "min": 20 }
+		{ "id": "build_archer", "label": "Archer, build assemblé (~20 parties) : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "archer", "min": 16, "max": 24 },
+		{ "id": "build_feu", "label": "Maître du feu, build assemblé (~20 parties) : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "maitre_feu", "min": 16, "max": 24 },
+		{ "id": "build_eau", "label": "Maître de l'eau, build assemblé (~20 parties) : vague atteinte (mondes 2–3)", "kind": "build_wave", "spec": "maitre_eau", "min": 16, "max": 24 },
+		{ "id": "contraste_archer", "label": "Archer : vagues du build − vagues du même arbre sans pièces", "kind": "profile_gap", "spec": "archer", "profile_a": "build", "profile_b": "arbre_20", "min": 6 },
+		{ "id": "contraste_feu", "label": "Maître du feu : vagues du build − vagues du même arbre sans pièces", "kind": "profile_gap", "spec": "maitre_feu", "profile_a": "build", "profile_b": "arbre_20", "min": 6 },
+		{ "id": "contraste_eau", "label": "Maître de l'eau : vagues du build − vagues du même arbre sans pièces", "kind": "profile_gap", "spec": "maitre_eau", "profile_a": "build", "profile_b": "arbre_20", "min": 6 },
+		{ "id": "distance_cles_archer", "label": "Cases entre le départ de l'archer et sa clé la plus lointaine (~6)", "kind": "own_keystone_hops", "spec": "archer", "max": 7 },
+		{ "id": "distance_cles_communes", "label": "Cases entre une clé commune et le départ le plus proche, au pire (~8)", "kind": "common_keystone_hops", "max": 9 }
 	]
 }
