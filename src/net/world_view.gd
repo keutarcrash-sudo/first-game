@@ -1,0 +1,288 @@
+class_name WorldView
+extends Node2D
+## Monde affiché chez l'invité : crée, déplace et retire des vues (ennemis, héros des
+## autres joueurs, pièces, tours, zones annoncées) d'après les instantanés et les
+## événements de l'hôte. Affichage seul : ni jeu, ni collision, ni dégâts.
+## L'affichage a [constant DELAY_MS] de retard et interpole entre les deux instantanés
+## qui encadrent cet instant. Le temps vient toujours des arguments (testable).
+
+## Émis quand l'hôte annonce un nouveau chemin des ennemis.
+signal path_changed(points: PackedVector2Array)
+
+## Retard d'affichage en millisecondes.
+const DELAY_MS := 100
+## Nombre d'instantanés de suite sans un ennemi avant de le retirer.
+const MISSES_TO_REMOVE := 3
+## Instantanés gardés pour l'interpolation.
+const MAX_SNAPSHOTS := 8
+## Hauteur d'affichage par défaut (pixels) quand elle n'est pas donnée avec la feuille.
+const DEFAULT_HEIGHT := 64.0
+
+var _visuals: VisualStats
+var _enemy_sheets: Dictionary = {}
+var _hero_sheets: Dictionary = {}
+var _tower_sheets: Dictionary = {}
+var _local_peer_id: int = 0
+
+## Instantanés reçus : [received_ms, WorldSnapshot, enemy_rows (id -> row), hero_rows (peer -> row)].
+var _snaps: Array = []
+var _last_t: int = -1
+var _now_ms: int = 0
+var _enemies: Dictionary = {}  # id -> EnemyView
+var _enemy_misses: Dictionary = {}  # id -> instantanés de suite sans lui
+var _heroes: Dictionary = {}  # peer_id -> HeroView
+var _hero_misses: Dictionary = {}
+var _coins: Dictionary = {}  # id -> CoinView
+var _towers: Dictionary = {}  # id -> TowerView
+var _zones: Dictionary = {}  # id -> ZoneView
+
+
+## Donne les dépendances d'affichage. Les feuilles sont des dictionnaires :
+## [param enemy_sheets] type_id (int) -> SpriteSheet, [param hero_sheets] peer_id (int)
+## ou "default" -> SpriteSheet, [param tower_sheets] id de tour -> SpriteSheet. Une valeur
+## peut aussi être un Dictionary {"sheet": SpriteSheet, "height": float} pour fixer la
+## hauteur. Une feuille absente donne une forme de remplacement. [param local_peer_id] :
+## le héros de ce pair n'a pas de vue (il est simulé localement).
+func setup(visuals: VisualStats, enemy_sheets: Dictionary, hero_sheets: Dictionary, tower_sheets: Dictionary, local_peer_id: int) -> void:
+	_visuals = visuals
+	_enemy_sheets = enemy_sheets
+	_hero_sheets = hero_sheets
+	_tower_sheets = tower_sheets
+	_local_peer_id = local_peer_id
+
+
+## Reçoit un instantané de l'hôte, arrivé à [param received_ms]. Un instantané plus
+## ancien (ou égal) au dernier reçu est ignoré.
+func push_snapshot(snapshot: WorldSnapshot, received_ms: int) -> void:
+	if snapshot == null or snapshot.t <= _last_t:
+		return
+	_last_t = snapshot.t
+	var enemy_rows: Dictionary = {}
+	for row: Array in snapshot.enemies:
+		enemy_rows[int(row[0])] = row
+	var hero_rows: Dictionary = {}
+	for row: Array in snapshot.heroes:
+		hero_rows[int(row[0])] = row
+	_snaps.append([received_ms, snapshot, enemy_rows, hero_rows])
+	while _snaps.size() > MAX_SNAPSHOTS:
+		_snaps.pop_front()
+	_sync_enemies(enemy_rows)
+	_sync_heroes(hero_rows)
+	render_at(maxi(_now_ms, received_ms))
+
+
+## Dessine le monde tel qu'il était à [param now_ms] moins le retard d'affichage.
+func render_at(now_ms: int) -> void:
+	_now_ms = now_ms
+	if _snaps.is_empty():
+		return
+	var target: int = now_ms - DELAY_MS
+	var older: Array = _snaps[0]
+	var newer: Array = _snaps[_snaps.size() - 1]
+	for i: int in range(_snaps.size() - 1):
+		var a: Array = _snaps[i]
+		var b: Array = _snaps[i + 1]
+		if target >= int(a[0]) and target <= int(b[0]):
+			older = a
+			newer = b
+			break
+	var span: int = int(newer[0]) - int(older[0])
+	var w: float = 0.0
+	if older != newer and span > 0:
+		w = clampf(float(target - int(older[0])) / float(span), 0.0, 1.0)
+	elif target >= int(newer[0]):
+		older = newer
+	for id: int in _enemies:
+		var view: EnemyView = _enemies[id]
+		var row_a: Array = _row_for(older, newer, 2, id, true)
+		var row_b: Array = _row_for(older, newer, 2, id, false)
+		if row_a.is_empty() or row_b.is_empty():
+			continue
+		var pa := Vector2(float(row_a[2]), float(row_a[3]))
+		var pb := Vector2(float(row_b[2]), float(row_b[3]))
+		var latest: Array = row_b if w >= 0.5 else row_a
+		view.show_state(pa.lerp(pb, w), float(latest[4]), int(latest[5]))
+	for peer: int in _heroes:
+		var hview: HeroView = _heroes[peer]
+		var ha: Array = _row_for(older, newer, 3, peer, true)
+		var hb: Array = _row_for(older, newer, 3, peer, false)
+		if ha.is_empty() or hb.is_empty():
+			continue
+		var hpa := Vector2(float(ha[1]), float(ha[2]))
+		var hpb := Vector2(float(hb[1]), float(hb[2]))
+		var pos: Vector2 = hpa.lerp(hpb, w)
+		var aim := Vector2(float(hb[3]), float(hb[4]))
+		hview.show_state(pos, aim - pos, int(hb[7]), float(hb[5]), float(hb[6]))
+	for id: int in _zones:
+		var zone: ZoneView = _zones[id]
+		if zone.follow_id != 0 and _enemies.has(zone.follow_id):
+			zone.position = (_enemies[zone.follow_id] as EnemyView).position
+		zone.tick(now_ms)
+
+
+## Applique un événement fiable de l'hôte. Arguments attendus par nom :
+## coin_dropped(id, x, y, amount), coin_gone(id), tower_placed(id, def_id, x, y, level),
+## tower_changed(id, level, hp_ratio, wrecked), tower_removed(id),
+## zone_started(id, x, y, radius, duration, follow_enemy_id), zone_ended(id),
+## path_set(points: PackedVector2Array). Les autres noms (shot, run_ended...) sont ignorés ici.
+func on_event(event_name: StringName, args: Array) -> void:
+	match event_name:
+		&"coin_dropped":
+			if args.size() >= 4:
+				_add_coin(int(args[0]), Vector2(float(args[1]), float(args[2])), int(args[3]))
+		&"coin_gone":
+			if args.size() >= 1:
+				_remove_from(_coins, int(args[0]))
+		&"tower_placed":
+			if args.size() >= 5:
+				_add_tower(int(args[0]), str(args[1]), Vector2(float(args[2]), float(args[3])), int(args[4]))
+		&"tower_changed":
+			if args.size() >= 4 and _towers.has(int(args[0])):
+				(_towers[int(args[0])] as TowerView).show_state(int(args[1]), float(args[2]), bool(args[3]))
+		&"tower_removed":
+			if args.size() >= 1:
+				_remove_from(_towers, int(args[0]))
+		&"zone_started":
+			if args.size() >= 6:
+				_add_zone(int(args[0]), Vector2(float(args[1]), float(args[2])), float(args[3]), float(args[4]), int(args[5]))
+		&"zone_ended":
+			if args.size() >= 1:
+				_remove_from(_zones, int(args[0]))
+		&"path_set":
+			if args.size() >= 1 and args[0] is PackedVector2Array:
+				path_changed.emit(args[0])
+
+
+## Nombre de vues : heroes (autres joueurs), enemies, coins, towers, zones.
+func counts() -> Dictionary:
+	return {
+		"heroes": _heroes.size(),
+		"enemies": _enemies.size(),
+		"coins": _coins.size(),
+		"towers": _towers.size(),
+		"zones": _zones.size(),
+	}
+
+
+## Position affichée de l'ennemi [param id] (Vector2.ZERO s'il n'a pas de vue).
+func enemy_position(id: int) -> Vector2:
+	if not _enemies.has(id):
+		return Vector2.ZERO
+	return (_enemies[id] as EnemyView).position
+
+
+## Dernier instantané reçu, ou null (cristal et état de la partie pour le HUD).
+func latest() -> WorldSnapshot:
+	if _snaps.is_empty():
+		return null
+	return _snaps[_snaps.size() - 1][1]
+
+
+func _process(_delta: float) -> void:
+	render_at(Time.get_ticks_msec())
+
+
+## Ligne de [param id] (colonne [param slot] des instantanés : 2 ennemis, 3 héros) dans
+## l'instantané voulu ; retombe sur l'autre borne, puis sur la dernière ligne connue.
+func _row_for(older: Array, newer: Array, slot: int, id: int, want_old: bool) -> Array:
+	var first: Dictionary = (older if want_old else newer)[slot]
+	var second: Dictionary = (newer if want_old else older)[slot]
+	if first.has(id):
+		return first[id]
+	if second.has(id):
+		return second[id]
+	for i: int in range(_snaps.size() - 1, -1, -1):
+		var rows: Dictionary = _snaps[i][slot]
+		if rows.has(id):
+			return rows[id]
+	return []
+
+
+func _sync_enemies(rows: Dictionary) -> void:
+	for id: int in rows:
+		_enemy_misses[id] = 0
+		if not _enemies.has(id):
+			var row: Array = rows[id]
+			var view := EnemyView.new()
+			var entry: Array = _sheet_and_height(_enemy_sheets.get(int(row[1])))
+			view.setup(entry[0], entry[1])
+			view.show_state(Vector2(float(row[2]), float(row[3])), float(row[4]), int(row[5]))
+			add_child(view)
+			_enemies[id] = view
+	for id: int in _enemies.keys():
+		if rows.has(id):
+			continue
+		_enemy_misses[id] = int(_enemy_misses.get(id, 0)) + 1
+		if _enemy_misses[id] >= MISSES_TO_REMOVE:
+			_remove_from(_enemies, id)
+			_enemy_misses.erase(id)
+
+
+func _sync_heroes(rows: Dictionary) -> void:
+	for peer: int in rows:
+		if peer == _local_peer_id:
+			continue
+		_hero_misses[peer] = 0
+		if not _heroes.has(peer):
+			var view := HeroView.new()
+			var raw: Variant = _hero_sheets.get(peer, _hero_sheets.get("default"))
+			var entry: Array = _sheet_and_height(raw, _visuals.height("hero") if _visuals != null else DEFAULT_HEIGHT)
+			view.setup(entry[0], entry[1])
+			add_child(view)
+			_heroes[peer] = view
+	for peer: int in _heroes.keys():
+		if rows.has(peer):
+			continue
+		_hero_misses[peer] = int(_hero_misses.get(peer, 0)) + 1
+		if _hero_misses[peer] >= MISSES_TO_REMOVE:
+			_remove_from(_heroes, peer)
+			_hero_misses.erase(peer)
+
+
+func _add_coin(id: int, at: Vector2, amount: int) -> void:
+	_remove_from(_coins, id)
+	var view := CoinView.new()
+	view.amount = amount
+	view.position = at
+	add_child(view)
+	_coins[id] = view
+
+
+func _add_tower(id: int, def_id: String, at: Vector2, level: int) -> void:
+	_remove_from(_towers, id)
+	var view := TowerView.new()
+	view.def_id = def_id
+	var raw: Variant = _tower_sheets.get(def_id, _tower_sheets.get(StringName(def_id)))
+	var entry: Array = _sheet_and_height(raw)
+	view.setup(entry[0], entry[1])
+	view.position = at
+	view.show_state(level, 1.0, false)
+	add_child(view)
+	_towers[id] = view
+
+
+func _add_zone(id: int, at: Vector2, radius: float, duration: float, follow_id: int) -> void:
+	_remove_from(_zones, id)
+	var view := ZoneView.new()
+	view.setup(radius, duration)
+	view.follow_id = follow_id
+	view.position = at
+	add_child(view)
+	_zones[id] = view
+
+
+func _remove_from(views: Dictionary, id: int) -> void:
+	if views.has(id):
+		(views[id] as Node).queue_free()
+		views.erase(id)
+
+
+## [feuille ou null, hauteur] d'une valeur de dictionnaire de feuilles.
+func _sheet_and_height(raw: Variant, default_height: float = DEFAULT_HEIGHT) -> Array:
+	if raw is SpriteSheet:
+		return [raw, default_height]
+	if raw is Dictionary:
+		var dict: Dictionary = raw
+		var sheet: Variant = dict.get("sheet")
+		return [sheet if sheet is SpriteSheet else null, float(dict.get("height", default_height))]
+	return [null, default_height]
