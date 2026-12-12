@@ -56,6 +56,7 @@ var _flash_color := HIT_FLASH_COLOR  # Tint of the current flash (visual only).
 var _blink_time := 0.0  # Clock of the invulnerability blink (visual only).
 var _shot_index := 0  # Archer shots fired so far (Rafale counts every n-th one).
 var _still_time := 0.0  # Seconds the hero has stood still since its last charged shot (Tir chargé).
+var _visual_only_shots := false  # Coop guest: the hero's shots are drawn but never hurt.
 
 
 ## Gives the hero its tuning values (movement, size, projectile speed and size),
@@ -171,6 +172,12 @@ func move_speed() -> float:
 ## True while the shoot clip is playing (visual state, read by the coop snapshot).
 func is_shooting() -> bool:
 	return _shooting
+
+
+## Makes every shot of this hero visual only (coop guest: the host computes the damage of the
+## guest's hero). Off by default, so solo is unchanged.
+func set_visual_only_shots(enabled: bool) -> void:
+	_visual_only_shots = enabled
 
 
 ## The Archer's weapon, or [code]null[/code] for another specialization (or before [method equip]).
@@ -370,6 +377,7 @@ func _fire() -> void:
 		bullet.set_burn(_elemental.burn_duration(), _elemental.burn_damage_per_second())
 		bullet.set_wet(_elemental.wet_duration())
 		bullet.set_color(_bullet_color)
+		bullet.set_visual_only(_visual_only_shots)
 		_bullet_parent.add_child(bullet)
 		bullet.global_position = global_position
 		return
@@ -444,6 +452,7 @@ func _new_arrow(direction: Vector2, hit_damage: float) -> HeroBullet:
 	bullet.set_proc_source(&"hero", _rules)
 	bullet.set_archer(_archer)
 	bullet.set_modifiers(_modifiers)
+	bullet.set_visual_only(_visual_only_shots)
 	return bullet
 
 

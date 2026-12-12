@@ -37,6 +37,13 @@ var _modifiers: PlayerModifiers  # Archer arrows only (Point faible, critique su
 var _ricochet_left := 0  # Ricochets this arrow still has (arbre B2, Ricochet).
 var _ricochet_range := 0.0
 var _on_ricochet: Callable  # Called deferred with (from, direction, hit ids, ricochets left); invalid = none.
+var _visual_only := false  # Coop guest: drawn and moved only, never tests a hit.
+
+
+## Makes the projectile visual only (coop guest): it flies and stops at its range but touches
+## nothing, so it never hurts. Off by default (solo unchanged). Call before adding it to the tree.
+func set_visual_only(enabled: bool) -> void:
+	_visual_only = enabled
 
 
 ## Velocity in pixels per second (coop host: sent to the guests as a visual shot).
@@ -160,6 +167,10 @@ func configure(hit_damage: float, speed: float, max_range: float, radius: float,
 
 func _ready() -> void:
 	collision_layer = 0
+	if _visual_only:
+		collision_mask = 0
+		monitoring = false
+		return
 	collision_mask = ENEMY_LAYER
 	var shape := CircleShape2D.new()
 	shape.radius = _radius

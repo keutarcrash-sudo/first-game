@@ -1,0 +1,184 @@
+## Check of CoopGuest and GuestBanner without a network: the reception methods are called
+## directly with fabricated snapshots and events.
+## Run with: godot --headless -s res://tests/unit/net/coop_guest_check.gd
+## Prints "COOP GUEST OK" or "COOP GUEST FAIL: <case>" then quits (exit 1 on failure).
+extends SceneTree
+
+const STATS_PATH := "res://assets/data/hero_stats.json"
+const DEFENCE_PATH := "res://assets/data/defence_stats.json"
+const PROCS_PATH := "res://assets/data/procs.json"
+const LOCAL_PEER := 2
+const OTHER_PEER := 3
+
+
+## A target on the enemies layer that records any damage it receives.
+class Dummy:
+	extends StaticBody2D
+	var hits: int = 0
+
+	func take_damage(_amount: float) -> void:
+		hits += 1
+
+
+func _init() -> void:
+	_main()
+
+
+func _main() -> void:
+	var failed: String = await _run()
+	if failed.is_empty():
+		print("COOP GUEST OK")
+	else:
+		print("COOP GUEST FAIL: %s" % failed)
+	quit(0 if failed.is_empty() else 1)
+
+
+func _snap(t: int, phase: int, wave: int, gold: int, crystal_hp: float, hero_hp: float) -> WorldSnapshot:
+	var s := WorldSnapshot.new()
+	s.t = t
+	s.heroes = [[LOCAL_PEER, 10.0, 10.0, 50.0, 10.0, hero_hp, 100.0, 0]]
+	s.enemies = []
+	s.crystal = [300.0, 400.0, crystal_hp, 500.0]
+	s.state = [phase, wave, gold]
+	return s
+
+
+func _run() -> String:
+	await process_frame
+	var stats: HeroStats = HeroStats.load_from_file(STATS_PATH)
+	var defence: DefenceStats = DefenceStats.load_from_file(DEFENCE_PATH)
+	var rules: ProcRules = ProcRules.load_from_file(PROCS_PATH)
+	if stats == null or defence == null or rules == null:
+		return "load data"
+	var field := Rect2(Vector2.ZERO, stats.arena_size)
+	var bullets := Node2D.new()
+	root.add_child(bullets)
+	var hero := Hero.new()
+	root.add_child(hero)
+	hero.setup(stats, field, bullets, rules)
+	var crystal := Crystal.new()
+	root.add_child(crystal)
+	crystal.setup(defence, 0.0)
+	var state := GameState.new(0)
+	var view := WorldView.new()
+	root.add_child(view)
+	view.setup(null, {}, {}, {}, LOCAL_PEER)
+	var guest := CoopGuest.new()
+	root.add_child(guest)
+	guest.setup(view, hero, state, crystal, LOCAL_PEER)
+	guest.set_shots(bullets, field, stats.bullet_radius)
+	if guest.name != CoopNetBase.NODE_NAME:
+		return "node name"
+
+	# A snapshot updates the state, the crystal and the local hero's hit points.
+	guest._on_snapshot(_snap(1000, GameState.Phase.BUILD, 3, 120, 350.0, 40.0).to_wire())
+	if state.phase != GameState.Phase.BUILD:
+		return "phase copied"
+	if state.wave_number != 3:
+		return "wave copied"
+	if state.gold != 120:
+		return "gold copied"
+	if not is_equal_approx(crystal.current_hp, 350.0) or not is_equal_approx(crystal.max_hp, 500.0):
+		return "crystal hp copied"
+	if crystal.global_position.distance_to(Vector2(300.0, 400.0)) > 0.01:
+		return "crystal position copied"
+	if not is_equal_approx(hero.health().current, 40.0) or not is_equal_approx(hero.health().max_hp, 100.0):
+		return "hero hp copied"
+	guest._on_snapshot(_snap(1100, GameState.Phase.COMBAT, 3, 90, 350.0, 40.0).to_wire())
+	if state.gold != 90:
+		return "gold decreases"
+	if state.phase != GameState.Phase.COMBAT:
+		return "phase to combat"
+	guest._on_snapshot([1, 2, 3])  # Malformed: ignored.
+	if state.wave_number != 3:
+		return "malformed ignored"
+
+	# The banner: visible on the map, hidden in combat and build.
+	var banner := GuestBanner.new()
+	root.add_child(banner)
+	banner.setup(state)
+	if banner.visible:
+		return "banner hidden in combat"
+	state.begin_map()
+	if not banner.visible:
+		return "banner visible on map"
+	state.begin_build()
+	if banner.visible:
+		return "banner hidden in build"
+	state.begin_card_choice()
+	if not banner.visible:
+		return "banner visible in card choice"
+
+	# A shot of another player: a visual bullet that never hurts an enemy on its way.
+	var dummy := Dummy.new()
+	dummy.collision_layer = HeroBullet.ENEMY_LAYER
+	dummy.collision_mask = 0
+	var shape := CollisionShape2D.new()
+	var circle := CircleShape2D.new()
+	circle.radius = 20.0
+	shape.shape = circle
+	dummy.add_child(shape)
+	root.add_child(dummy)
+	dummy.global_position = Vector2(400.0, 300.0)
+	guest._on_event(&"shot", [OTHER_PEER, "bullet", 300.0, 300.0, 1.0, 0.0, 600.0, 400.0, Color.RED])
+	if bullets.get_child_count() != 1:
+		return "visual bullet created"
+	var bullet: HeroBullet = bullets.get_child(0) as HeroBullet
+	if bullet == null:
+		return "bullet type"
+	for i: int in 30:
+		await physics_frame
+	if dummy.hits != 0:
+		return "visual bullet hurt an enemy"
+	if bullet.global_position.x <= 310.0:
+		return "visual bullet moves"
+	# Its own shot is not drawn twice (the local hero draws it).
+	var before: int = bullets.get_child_count()
+	guest._on_event(&"shot", [LOCAL_PEER, "bullet", 300.0, 300.0, 1.0, 0.0, 600.0, 400.0, Color.RED])
+	if bullets.get_child_count() != before:
+		return "own shot ignored"
+	# A normal bullet in the same place does hurt (the dummy is a valid target).
+	var real := HeroBullet.new()
+	real.configure(1.0, 600.0, 400.0, 5.0, Vector2.RIGHT, field)
+	bullets.add_child(real)
+	real.global_position = Vector2(300.0, 300.0)
+	for i: int in 30:
+		await physics_frame
+	if dummy.hits == 0:
+		return "control: a real bullet hurts"
+
+	# The local hero's own shots are visual only after set_visual_only_shots.
+	hero.set_visual_only_shots(true)
+	for child: Node in bullets.get_children():
+		child.queue_free()
+	await process_frame
+	var spec_catalog: SpecializationCatalog = SpecializationCatalog.load_from_file("res://assets/data/specializations.json", rules)
+	if spec_catalog == null or spec_catalog.specs.is_empty():
+		return "load specs"
+	hero.equip(spec_catalog.specs[0], PlayerModifiers.new(rules), RandomNumberGenerator.new())
+	hero.global_position = Vector2(300.0, 300.0)
+	dummy.hits = 0
+	for i: int in 60:
+		await physics_frame
+	if bullets.get_child_count() == 0:
+		return "hero fired visual shots"
+	if dummy.hits != 0:
+		return "own visual shots never hurt"
+
+	# hero_respawned for the local peer moves the local hero; for another peer, nothing.
+	guest._on_event(&"hero_respawned", [OTHER_PEER, 700.0, 700.0])
+	var other_before: Vector2 = hero.global_position
+	guest._on_event(&"hero_respawned", [OTHER_PEER, 900.0, 900.0])
+	if hero.global_position != other_before:
+		return "respawn of another ignored"
+	guest._on_event(&"hero_respawned", [LOCAL_PEER, 800.0, 600.0])
+	if hero.global_position.distance_to(Vector2(800.0, 600.0)) > 1.0:
+		return "own respawn teleports"
+
+	# run_ended is relayed.
+	var result: Array = []
+	guest.run_ended.connect(func(victory: bool, wave: int) -> void: result.assign([victory, wave]))
+	guest._on_event(&"run_ended", [false, 5])
+	if result != [false, 5]:
+		return "run_ended relayed"
+	return ""

@@ -113,6 +113,8 @@ var _coop_host: CoopHost  # Co-op host (étape 2a); null in solo and for a guest
 var _hero_stats: HeroStats  # Kept to build the guests' heroes (coop only).
 var _hazards: Node2D  # The announced attacks layer, handed to the coop host.
 var _gold_field: GoldField  # The coins on the ground, handed to the coop host.
+var _tower_stats: TowerStats  # Kept to give the guest's view the tower looks (coop only).
+var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
 
 @onready var _towers: Node2D = $Towers
 @onready var _placer: TowerPlacer = $TowerPlacer
@@ -163,6 +165,7 @@ func _ready() -> void:
 		return
 	_field_rect = Rect2(Vector2.ZERO, stats.arena_size)
 	_hero_stats = stats
+	_tower_stats = towers
 	_enemy_types = enemy_types
 	_progress = SaveProgress.load_web(SAVE_PATH, _web)
 	if _progress.converted:
@@ -899,6 +902,108 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"hero_factory": _make_guest_hero,
 	}, players)
 	return _coop_host
+
+
+## Starts the co-op guest mode (étape 2a) for the local peer [param local_peer_id], playing the hero
+## [param spec_id]; [param players] ([method LobbyState.players] entries) gives the other heroes' looks.
+## The game here does not simulate: no wave, no card, map or shop screen; the state, the crystal and
+## the heroes' hit points are copied from the host's snapshots and a [WorldView] shows the enemies,
+## the other heroes, the coins, the towers and the announced attacks. Needs the multiplayer
+## connection to the host to be up and the host's [CoopHost] node to exist. Never called in solo.
+## Returns the [CoopGuest] node (named "CoopNet"), or [code]null[/code] when it cannot start.
+func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = []) -> CoopGuest:
+	if _coop_guest != null or _coop_host != null or _hero_stats == null:
+		return _coop_guest
+	var spec: SpecializationDef = null
+	for candidate: SpecializationDef in _specs.specs:
+		if candidate.id == spec_id:
+			spec = candidate
+	if spec == null:
+		push_error("Main: unknown hero '%s' for the guest." % spec_id)
+		return null
+	_start_menu.visible = false
+	_lobby.visible = false
+	# No local simulation: the wave cycle, the card and map screens and the tower placement must
+	# never react to the copied state, and the debug shortcuts are off.
+	for connection: Dictionary in _state.phase_changed.get_connections():
+		var target: Object = (connection["callable"] as Callable).get_object()
+		if target == self or target == _cycle or target == _placer:
+			_state.phase_changed.disconnect(connection["callable"])
+	_placer.visible = false
+	_placer.set_process(false)
+	_placer.set_process_unhandled_input(false)
+	if _cheats != null:
+		_cheats.queue_free()
+		_cheats = null
+	_hud.set_guest_mode(true)
+	# The local hero: its weapon, shots visual only (set by the guest node), abilities not equipped.
+	var spec_sheet: SpriteSheet = _sheet_for(_visuals.hero_sheet(spec.id))
+	if spec_sheet != null:
+		_hero.set_visual(spec_sheet, _visuals.height("hero"))
+	_hero.equip(spec, _modifiers, _rng)
+	_hud.show_specialization(spec)
+	var view := WorldView.new()
+	view.name = "WorldView"
+	add_child(view)
+	move_child(view, _enemies.get_index())  # Under the bullets, the hero, the HUD.
+	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id)
+	view.path_changed.connect(_on_guest_path_changed)
+	var banner := GuestBanner.new()
+	add_child(banner)
+	banner.setup(_state)
+	var guest := CoopGuest.new()
+	add_child(guest)
+	guest.setup(view, _hero, _state, _crystal, local_peer_id)
+	guest.set_shots(_bullets, _field_rect, _hero_stats.bullet_radius)
+	guest.run_ended.connect(_on_guest_run_ended)
+	_coop_guest = guest
+	guest.announce_ready()
+	return guest
+
+
+## Enemy sheets of the guest's view: the index in [method EnemyTypes.all] -> sheet and height.
+func _guest_enemy_sheets() -> Dictionary:
+	var sheets: Dictionary = {}
+	var index := 0
+	for type: Dictionary in _enemy_types.all():
+		sheets[index] = {"sheet": _sheet_for(type["sheet"]), "height": float(type["height_px"])}
+		index += 1
+	return sheets
+
+
+## Hero sheets of the guest's view: "default", then each player's hero by peer id.
+func _guest_hero_sheets(players: Array[Dictionary]) -> Dictionary:
+	var height: float = _visuals.height("hero")
+	var sheets: Dictionary = {"default": {"sheet": _sheet_for(_visuals.hero_sheet("default")), "height": height}}
+	for player: Dictionary in players:
+		sheets[int(player["peer_id"])] = {"sheet": _sheet_for(_visuals.hero_sheet(str(player["spec_id"]))), "height": height}
+	return sheets
+
+
+## Tower sheets of the guest's view: tower id -> sheet and height.
+func _guest_tower_sheets() -> Dictionary:
+	var sheets: Dictionary = {}
+	for def: TowerDef in _tower_stats.defs() + _tower_stats.legendary_defs():
+		sheets[String(def.id)] = {"sheet": _sheet_for(def.sheet_path), "height": def.height_px}
+	return sheets
+
+
+## The host announced the crystal's path: shown like in solo.
+func _on_guest_path_changed(points: PackedVector2Array) -> void:
+	if points.size() < 2:
+		return
+	var path := CrystalPath.new()
+	path.points = points
+	_path_view.show_path(path)
+
+
+## The crystal fell (or the run ended) on the host: the end screen with the wave reached, no crystals.
+func _on_guest_run_ended(_victory: bool, wave_number: int) -> void:
+	if _lost:
+		return
+	_lost = true
+	get_tree().paused = true
+	_death_screen.open(wave_number, 0)
 
 
 ## Builds the hero of a guest with the weapon of [param spec_id] (coop only). It has its own

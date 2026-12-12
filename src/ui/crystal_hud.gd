@@ -87,6 +87,7 @@ var _reserve: TowerReserve
 var _placer: TowerPlacer
 var _reserve_bar: TowerReserveBar
 var _upgrade_panel: TowerUpgradePanel
+var _guest_mode := false  # Coop guest: no build bar, no reserve, no abilities, no stats panel.
 
 
 func _ready() -> void:
@@ -360,6 +361,14 @@ func _stats_visible() -> bool:
 	return _state != null and (_state.phase == GameState.Phase.BUILD or _state.phase == GameState.Phase.COMBAT)
 
 
+## Coop guest (étape 2a): hides the build bar, the tower reserve, the ability bar, the stats panel and
+## the build prompt for good; the crystal, hero, wave and gold lines stay. Off by default (solo unchanged).
+func set_guest_mode(enabled: bool) -> void:
+	_guest_mode = enabled
+	if _state != null:
+		_refresh_info()
+
+
 ## Shows the crystal's hit points and keeps them up to date. Call after the crystal's setup.
 func bind(crystal: Crystal) -> void:
 	_on_health_changed(crystal.current_hp, crystal.max_hp)
@@ -491,21 +500,22 @@ func _refresh_info() -> void:
 		phase_name = "Carte du monde"
 	elif _state.phase == GameState.Phase.PLACE:
 		phase_name = "Lieu"
-	_build_box.visible = building
+	var show_build: bool = building and not _guest_mode
+	_build_box.visible = show_build
 	if _reserve_bar != null:
-		_reserve_bar.visible = building
+		_reserve_bar.visible = show_build
 	if _upgrade_panel != null and not building:
 		_upgrade_panel.close()  # Wave launch, card choice, map...: the panel is BUILD only.
 	_refresh_tower_prices()
 	if _ability_bar != null:
-		_ability_bar.visible = _state.phase == GameState.Phase.COMBAT
+		_ability_bar.visible = _state.phase == GameState.Phase.COMBAT and not _guest_mode
 	if _stats_panel != null:
-		_stats_panel.visible = _stats_visible()
+		_stats_panel.visible = _stats_visible() and not _guest_mode
 	_info_label.text = "%s · Or %d · %s" % [_wave_text(), _state.gold, phase_name]
 	var prompt: String = "Construction — Espace : lancer la vague %d" % (_state.waves_completed + 1)
 	if _wave_preview != "":
 		prompt = _wave_preview
-	_prompt_label.text = prompt if building else ""
+	_prompt_label.text = prompt if show_build else ""
 
 
 ## "Monde X — Vague Y/8" for the wave being played, or the coming one on the map, in a
