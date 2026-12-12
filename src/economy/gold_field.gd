@@ -7,6 +7,10 @@ extends Node2D
 
 ## Emitted when the hero picks up a coin; [param world_position] is the coin's global position.
 signal coin_collected(world_position: Vector2, amount: int)
+## Emitted when a coin is dropped; [param id] is unique within this field (coop host, étape 2a).
+signal coin_added(id: int, at: Vector2, amount: int)
+## Emitted when a coin leaves the field: picked up, expired or cleared (coop host, étape 2a).
+signal coin_removed(id: int)
 
 const COIN_RADIUS := 7.0
 const COIN_COLOR := Color(1.0, 0.85, 0.25)
@@ -17,7 +21,8 @@ var _state: GameState
 var _roster: HeroRoster
 var _economy: EconomyStats
 var _modifiers: PlayerModifiers
-var _coins: Array[Dictionary] = []  # { position: Vector2, amount: int, age: float }
+var _coins: Array[Dictionary] = []  # { id: int, position: Vector2, amount: int, age: float }
+var _next_id := 1
 
 
 ## Gives the field its dependencies; [param modifiers] adds the pickup radius and lifetime cards. Call once.
@@ -45,10 +50,12 @@ func _physics_process(delta: float) -> void:
 		var age: float = coin["age"]
 		if age >= lifetime:
 			changed = true
+			coin_removed.emit(coin["id"])
 			continue
 		if _any_within(coin["position"], hero_positions, radius_squared):  # First hero in range picks it: gold added once.
 			_state.add_gold(coin["amount"])
 			coin_collected.emit(coin["position"], coin["amount"])  # Global position: the field stays at the origin.
+			coin_removed.emit(coin["id"])
 			changed = true
 			continue
 		if age >= blink_start:
@@ -86,15 +93,21 @@ func _lifetime() -> float:
 
 ## Adds a coin worth [param amount] gold at [param at] (global position; this node stays at the origin).
 func drop(at: Vector2, amount: int) -> void:
-	_coins.append({"position": at, "amount": amount, "age": 0.0})
+	var id: int = _next_id
+	_next_id += 1
+	_coins.append({"id": id, "position": at, "amount": amount, "age": 0.0})
 	queue_redraw()
+	coin_added.emit(id, at, amount)
 
 
 ## Removes every coin without giving gold.
 func clear() -> void:
 	if _coins.is_empty():
 		return
-	_coins.clear()
+	var gone: Array[Dictionary] = _coins
+	_coins = []
+	for coin: Dictionary in gone:
+		coin_removed.emit(coin["id"])
 	queue_redraw()
 
 

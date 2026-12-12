@@ -39,6 +39,21 @@ var _ricochet_range := 0.0
 var _on_ricochet: Callable  # Called deferred with (from, direction, hit ids, ricochets left); invalid = none.
 
 
+## Velocity in pixels per second (coop host: sent to the guests as a visual shot).
+func velocity() -> Vector2:
+	return _velocity
+
+
+## Maximum range in pixels (coop host).
+func max_range() -> float:
+	return _max_range
+
+
+## Colour of the projectile (coop host).
+func color() -> Color:
+	return _color
+
+
 ## Sets the damage source tag (for example [code]&"cannon"[/code]) and the combo
 ## rules applied at impact. Call before adding the bullet to the tree.
 func set_proc_source(source: StringName, rules: ProcRules) -> void:

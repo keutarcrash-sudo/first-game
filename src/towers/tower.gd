@@ -174,6 +174,16 @@ func set_boost_outline(color: Color) -> void:
 	queue_redraw()
 
 
+## The record this tower was built from (null before [method setup]).
+func record() -> TowerRecord:
+	return _record
+
+
+## Hit points as a fraction of the maximum, 1 without life (coop snapshot).
+func life_fraction() -> float:
+	return 1.0 if _health == null else _health.fraction()
+
+
 ## What this tower does, or [code]null[/code] for an unknown behaviour.
 func behaviour() -> TowerBehaviour:
 	return _behaviour

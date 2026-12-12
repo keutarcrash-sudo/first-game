@@ -52,6 +52,26 @@ func setup(radius: float, duration: float, state: GameState, follow: Node2D = nu
 	_color = color
 
 
+## Radius of the announced disc in pixels (coop host).
+func radius() -> float:
+	return _radius
+
+
+## Announcement duration in seconds (coop host).
+func duration() -> float:
+	return _duration
+
+
+## The node the zone follows, or null (coop host).
+func follow_target() -> Node2D:
+	return _follow
+
+
+## Outline colour of the zone (coop host: only the default red enemy attacks are sent).
+func color() -> Color:
+	return _color
+
+
 ## Frees the zone without emitting [signal impacted].
 func cancel() -> void:
 	_done = true

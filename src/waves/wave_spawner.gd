@@ -180,6 +180,7 @@ func _spawn_type(type: Dictionary) -> void:
 	var enemy := Enemy.new()
 	enemy.setup(_stats, _stats.enemy_base_hp * _hp_multiplier, _random_spawn_point(), _crystal)
 	enemy.setup_type(type, _roster, _impact, _hazards_parent, _game_state, _field_rect, _rng)
+	enemy.set_meta(&"type_id", type["id"])  # Read by the coop host to tell the guests what to draw.
 	enemy.set_modifiers(_modifiers)
 	enemy.set_frozen_vulnerability(_frozen_vulnerability)
 	enemy.set_damage_numbers(_damage_numbers)

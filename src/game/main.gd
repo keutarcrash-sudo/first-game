@@ -109,6 +109,10 @@ var _shop_screen: ShopScreen
 var _treasure_screen: TreasureScreen
 var _rest_screen: RestScreen
 var _cheats: DebugCheats  # Mode test shortcuts, debug builds only (null otherwise).
+var _coop_host: CoopHost  # Co-op host (étape 2a); null in solo and for a guest.
+var _hero_stats: HeroStats  # Kept to build the guests' heroes (coop only).
+var _hazards: Node2D  # The announced attacks layer, handed to the coop host.
+var _gold_field: GoldField  # The coins on the ground, handed to the coop host.
 
 @onready var _towers: Node2D = $Towers
 @onready var _placer: TowerPlacer = $TowerPlacer
@@ -158,6 +162,7 @@ func _ready() -> void:
 		_placer.queue_free()
 		return
 	_field_rect = Rect2(Vector2.ZERO, stats.arena_size)
+	_hero_stats = stats
 	_enemy_types = enemy_types
 	_progress = SaveProgress.load_web(SAVE_PATH, _web)
 	if _progress.converted:
@@ -207,6 +212,7 @@ func _ready() -> void:
 	hazards.name = "Hazards"
 	add_child(hazards)
 	move_child(hazards, 0)
+	_hazards = hazards
 	_spawner.set_modifiers(modifiers)
 	_spawner.set_frozen_vulnerability(towers.frozen_vulnerability)
 	var card_effects := CardEffects.new()
@@ -217,6 +223,7 @@ func _ready() -> void:
 	add_child(gold_field)
 	move_child(gold_field, _enemies.get_index())
 	gold_field.setup(_state, _roster, economy, modifiers)
+	_gold_field = gold_field
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: gold_field.clear())
 	var gold_fx := GoldPickupFx.new()
 	add_child(gold_fx)
@@ -271,6 +278,9 @@ func _ready() -> void:
 	_impact.watch_crystal(_crystal)
 	_hero.set_impact(_impact)
 	_cycle.wave_prepared.connect(_on_wave_prepared)
+	_cycle.wave_prepared.connect(func(_wave: int, _composition: Dictionary, path: CrystalPath) -> void:
+		if _coop_host != null:
+			_coop_host.announce_path(path))
 	_cycle.wave_won.connect(_on_wave_won)
 	_spawner.wave_finished.connect(_on_wave_finished)
 	_hud.bind_enemy_types(enemy_types)
@@ -809,8 +819,8 @@ func _resolve_evolutions(towers: TowerStats) -> bool:
 ## towers, bullets, abilities), except the hero, which keeps playing its death clip
 ## ([constant Node.PROCESS_MODE_ALWAYS], set by the hero itself). Then the usual defeat.
 func _on_hero_died() -> void:
-	if _lost:
-		return
+	if _lost or _coop_host != null:
+		return  # Co-op: a hero's death is not a defeat (the host respawns it); only the crystal ends the game.
 	get_tree().paused = true
 	# Always processed, real time: a running hit-stop must not stretch the delay.
 	await get_tree().create_timer(HERO_DEATH_SECONDS, true, false, true).timeout
@@ -863,6 +873,50 @@ func _on_crystals_given() -> void:
 		_web_screen.open(_progress, _web.unlocked_spec_ids(_progress, _specs), _web_screen.selected_spec())
 	elif _spec_screen.visible:
 		_show_spec_choice()
+
+
+## Starts the co-op host (étape 2a): adds a hero per guest of [param players]
+## ([method LobbyState.players] entries, with their [code]spec_id[/code]) and begins sending the
+## world to them. Never called in solo. The host's own hero must already be chosen (the game running).
+## The [CoopHost] node is added under this node, named "CoopNet" like the guest's.
+func start_coop_host(players: Array[Dictionary]) -> CoopHost:
+	if _coop_host != null or _hero_stats == null:
+		return _coop_host
+	_coop_host = CoopHost.new()
+	add_child(_coop_host)
+	_coop_host.setup({
+		"roster": _roster,
+		"spawner": _spawner,
+		"crystal": _crystal,
+		"state": _state,
+		"gold_field": _gold_field,
+		"placer": _placer,
+		"hazards": _hazards,
+		"enemies_parent": _enemies,
+		"towers_parent": _towers,
+		"bullets_parent": _bullets,
+		"enemy_types": _enemy_types,
+		"hero_factory": _make_guest_hero,
+	}, players)
+	return _coop_host
+
+
+## Builds the hero of a guest with the weapon of [param spec_id] (coop only). It has its own
+## card modifiers, so the host's cards do not apply to it.
+func _make_guest_hero(spec_id: String) -> Hero:
+	var spec: SpecializationDef = null
+	for candidate: SpecializationDef in _specs.specs:
+		if candidate.id == spec_id:
+			spec = candidate
+	if spec == null:
+		return null
+	var hero: Hero = (load("res://src/hero/hero.tscn") as PackedScene).instantiate()
+	add_child(hero)
+	hero.setup(_hero_stats, _field_rect, _bullets, _rules)
+	var sheet: SpriteSheet = _sheet_for(_visuals.hero_sheet(spec.id))
+	hero.set_visual(sheet if sheet != null else _sheet_for(_visuals.hero_sheet("default")), _visuals.height("hero"))
+	hero.equip(spec, PlayerModifiers.new(_rules), _rng)
+	return hero
 
 
 ## Shows the hero choice with the unlocked heroes and each one's level progress

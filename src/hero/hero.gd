@@ -149,6 +149,30 @@ func hurt(amount: float) -> bool:
 	return true
 
 
+## Brings a dead hero back with [param fraction] of its maximum hit points and lets it move and
+## fire again (coop respawn, étape 2a). Does nothing when the hero is alive.
+func revive(fraction: float) -> void:
+	if _health == null or _health.current > 0.0:
+		return
+	_health.revive(fraction)
+	process_mode = Node.PROCESS_MODE_INHERIT
+	set_physics_process(_archer != null or _elemental != null)
+	if _sprite != null:
+		_sprite.play(&"idle")
+
+
+## Movement speed in pixels per second, card bonuses included (0 before [method setup]).
+func move_speed() -> float:
+	if _stats == null:
+		return 0.0
+	return _stats.hero_speed * (_modifiers.move_speed_factor() if _modifiers != null else 1.0)
+
+
+## True while the shoot clip is playing (visual state, read by the coop snapshot).
+func is_shooting() -> bool:
+	return _shooting
+
+
 ## The Archer's weapon, or [code]null[/code] for another specialization (or before [method equip]).
 func archer_weapon() -> ArcherWeapon:
 	return _archer

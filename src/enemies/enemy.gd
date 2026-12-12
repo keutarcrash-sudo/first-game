@@ -391,6 +391,13 @@ func hit_radius() -> float:
 	return maxf(_radius, _visual_height * _hit_radius_ratio)
 
 
+## Hit points as a fraction of the maximum, 0 to 1 (coop snapshot).
+func hp_ratio() -> float:
+	if _max_hp <= 0.0:
+		return 0.0
+	return clampf(_hp / _max_hp, 0.0, 1.0)
+
+
 ## Body radius in pixels.
 func radius() -> float:
 	return _radius
