@@ -65,6 +65,7 @@ func _run() -> String:
 	view.setup(null, {}, {}, {}, LOCAL_PEER)
 	var guest := CoopGuest.new()
 	root.add_child(guest)
+	view.set_crystal(crystal)  # The view moves the crystal (interpolated); the guest only copies its HP.
 	guest.setup(view, hero, state, crystal, LOCAL_PEER)
 	guest.set_shots(bullets, field, stats.bullet_radius)
 	if guest.name != CoopNetBase.NODE_NAME:
@@ -181,4 +182,103 @@ func _run() -> String:
 	guest._on_event(&"run_ended", [false, 5])
 	if result != [false, 5]:
 		return "run_ended relayed"
+	return await _check_link()
+
+
+## The link watch with an injected clock: banner, resync after a gap, rate limit, host silence.
+func _check_link() -> String:
+	var stats: HeroStats = HeroStats.load_from_file(STATS_PATH)
+	var rules: ProcRules = ProcRules.load_from_file(PROCS_PATH)
+	var field := Rect2(Vector2.ZERO, stats.arena_size)
+	var bullets := Node2D.new()
+	root.add_child(bullets)
+	var hero := Hero.new()
+	root.add_child(hero)
+	hero.setup(stats, field, bullets, rules)
+	var crystal := Crystal.new()
+	root.add_child(crystal)
+	crystal.setup(DefenceStats.load_from_file(DEFENCE_PATH), 0.0)
+	var state := GameState.new(0)
+	state.begin_build()
+	var view := WorldView.new()
+	root.add_child(view)
+	view.setup(null, {}, {}, {}, LOCAL_PEER)
+	var banner := GuestBanner.new()
+	root.add_child(banner)
+	banner.setup(state)
+	var clock: Array[int] = [1000]
+	var guest := CoopGuest.new()
+	guest.set_clock(func() -> int: return clock[0])
+	root.add_child(guest)
+	guest.setup(view, hero, state, crystal, LOCAL_PEER)
+	guest.set_banner(banner)
+	guest.set_shots(bullets, field, stats.bullet_radius)
+	var silent: Array[int] = [0]
+	guest.host_silent.connect(func() -> void: silent[0] += 1)
+
+	# No snapshot yet: the banner shows after 1.5 s of silence, and not before.
+	clock[0] = 2400
+	guest.check_link(clock[0])
+	if banner.is_connecting() or banner.visible:
+		return "no banner before 1.5 s"
+	clock[0] = 2600
+	guest.check_link(clock[0])
+	if not banner.is_connecting() or not banner.visible or banner.shown_text() != GuestBanner.CONNECTING_TEXT:
+		return "banner after 1.5 s without snapshot"
+	# The first snapshot hides it, with no resync (nothing was lost yet).
+	guest._on_snapshot(_snap(100, GameState.Phase.BUILD, 1, 0, 100.0, 100.0).to_wire())
+	if banner.is_connecting() or banner.visible:
+		return "banner hidden by a snapshot"
+	if guest.resync_count() != 0:
+		return "no resync on the first snapshot"
+	# A normal pace never resyncs; a coin is shown.
+	clock[0] = 3000
+	guest._on_snapshot(_snap(150, GameState.Phase.BUILD, 1, 0, 100.0, 100.0).to_wire())
+	view.on_event(&"coin_dropped", [1, 5.0, 5.0, 1])
+	view.on_event(&"tower_placed", [2, "arrow", 5.0, 5.0, 1])
+	if guest.resync_count() != 0:
+		return "no resync at a normal pace"
+	# A 2 s gap clears what the events built, drops the visual shots and asks for the world again.
+	guest._on_event(&"shot", [OTHER_PEER, "bullet", 300.0, 300.0, 1.0, 0.0, 600.0, 400.0, Color.RED])
+	var shots_before: int = bullets.get_child_count()
+	clock[0] = 5000
+	guest._on_snapshot(_snap(200, GameState.Phase.BUILD, 1, 0, 100.0, 100.0).to_wire())
+	if guest.resync_count() != 1:
+		return "resync after a 2 s gap (got %d)" % guest.resync_count()
+	if view.counts()["coins"] != 0 or view.counts()["towers"] != 0:
+		return "views cleared by the resync"
+	await process_frame
+	if bullets.get_child_count() >= shots_before:
+		return "visual bullets cleared by the resync"
+	# Rate limit: no second request within a second.
+	guest._resync(5500)
+	if guest.resync_count() != 1:
+		return "resync rate limited"
+	guest._resync(6100)
+	if guest.resync_count() != 2:
+		return "resync allowed again after a second"
+	# A frozen frame (hidden tab) is a gap too.
+	clock[0] = 8000
+	guest._on_snapshot(_snap(250, GameState.Phase.BUILD, 1, 0, 100.0, 100.0).to_wire())  # gap 3 s: 3rd resync
+	if guest.resync_count() != 3:
+		return "third resync"
+	clock[0] = 8100
+	guest._process(0.016)
+	clock[0] = 9400  # 1.3 s without a frame
+	guest._process(0.016)
+	if guest.resync_count() != 4:
+		return "frame gap resync (got %d)" % guest.resync_count()
+	# The host's own silence only counts from the guest's running time: no host_silent yet.
+	if silent[0] != 0:
+		return "host_silent not emitted after a frame gap"
+	# Long silence ends with host_silent, once.
+	guest._on_snapshot(_snap(300, GameState.Phase.BUILD, 1, 0, 100.0, 100.0).to_wire())
+	var last: int = clock[0]
+	guest.check_link(last + 14000)
+	if silent[0] != 0:
+		return "host_silent not before 15 s"
+	guest.check_link(last + 16000)
+	guest.check_link(last + 17000)
+	if silent[0] != 1:
+		return "host_silent once after 15 s (got %d)" % silent[0]
 	return ""

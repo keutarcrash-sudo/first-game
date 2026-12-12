@@ -119,6 +119,10 @@ debug_crystals={
 2d_physics/layer_1="hero"
 2d_physics/layer_2="enemies"
 
+[network]
+
+limits/webrtc/max_channel_in_buffer_kb=1024
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

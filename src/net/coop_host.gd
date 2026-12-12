@@ -2,7 +2,8 @@
 ## CoopGuest, see [CoopNetBase]). The host runs the real game; this node
 ##  - adds one [Hero] per guest, driven by the position the guest reports (validated here),
 ##  - sends a [WorldSnapshot] 20 times a second (unreliable) and the events the guests need
-##    (reliable): coins, towers, announced zones, shots, path, end of the run,
+##    (reliable): coins, towers, announced zones, path, end of the run; shots go on their own
+##    unreliable RPC; a guest that lost the stream can ask for a resync,
 ##  - applies the provisional coop death rule: a hero at 0 HP comes back at the crystal with
 ##    half its HP; only the crystal falling ends the game.
 ## Nothing here runs in solo: main.gd only creates this node for a co-op game.
@@ -22,6 +23,13 @@ const SNAPSHOT_INTERVAL := 0.05
 const SPEED_TOLERANCE := 1.5
 ## The elapsed time used to validate a step is never smaller than this (network jitter).
 const MIN_ELAPSED := 0.1
+## ... and never larger than this: after a long silence a guest would otherwise be allowed a huge
+## jump.
+const MAX_ELAPSED := 1.0
+## Minimum milliseconds between two resyncs of the same guest.
+const RESYNC_MIN_MS := 1000
+## Minimum milliseconds between two position corrections sent to the same guest.
+const CORRECTION_MIN_MS := 250
 ## Share of its HP a hero gets back when it respawns.
 const RESPAWN_FRACTION := 0.5
 ## A new projectile this close to a hero (pixels) is attributed to it, else to a tower.
@@ -49,12 +57,15 @@ var _hero_peers: Dictionary = {}  # Hero -> peer_id (the host's own hero include
 var _coins: Dictionary = {}  # coin id -> [x, y, amount]
 var _towers: Dictionary = {}  # net id -> Tower
 var _tower_sent: Dictionary = {}  # net id -> [level, hp_step, wrecked]
-var _zones: Dictionary = {}  # net id -> true while announced
+var _zones: Dictionary = {}  # net id -> [x, y, radius, duration, follow_id, started_ms] while announced
 var _type_index: Dictionary = {}  # type id (String) -> int
 var _last_path: PackedVector2Array = PackedVector2Array()
-var _elapsed := 0.0
+var _last_snapshot_ms: int = -1
 var _log_elapsed := 0.0
 var _ended := false
+var _result_victory := false
+var _result_wave := 0
+var _clock: Callable = Callable()
 
 
 ## Wires the host to the running game. [param world] keys: [code]roster[/code] ([HeroRoster]),
@@ -94,12 +105,13 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		if hero == null:
 			continue
 		var input := RemoteHeroInput.new()
+		input.walks = false  # Placed by the guest's reports; `move` only tells where it goes.
 		hero.set_input(input)
 		_roster.add(hero)
 		slot += 1
 		hero.global_position = _respawn_position(hero, slot)
 		input.aim = hero.global_position
-		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": Time.get_ticks_msec(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false}
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
 		_watch_hero(hero, peer_id)
 	_crystal.destroyed.connect(_on_crystal_destroyed)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -110,6 +122,12 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_watch(_towers_parent, _on_tower_entered, _on_tower_exiting)
 	_watch(_hazards_parent, _on_zone_entered, _on_zone_exiting)
 	_watch(_bullets_parent, _on_bullet_entered, Callable())
+
+
+## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used for the snapshot
+## cadence, the speed check and the rate limits. For tests.
+func set_clock(clock: Callable) -> void:
+	_clock = clock
 
 
 ## Peers (other than the host) that have a hero, in join order.
@@ -139,13 +157,15 @@ func announce_run_end(victory: bool) -> void:
 	if _ended:
 		return
 	_ended = true
-	_send_event(&"run_ended", [victory, _state.wave_number])
+	_result_victory = victory
+	_result_wave = _state.wave_number
+	_send_event(&"run_ended", [victory, _result_wave])
 
 
 ## Builds the snapshot of the world as it is now.
 func build_snapshot() -> WorldSnapshot:
 	var snap := WorldSnapshot.new()
-	snap.t = Time.get_ticks_msec()
+	snap.t = _now_ms()
 	for hero: Hero in _roster.all():
 		if _hero_peers.has(hero):
 			snap.heroes.append(_hero_row(hero, int(_hero_peers[hero])))
@@ -176,10 +196,19 @@ func _process(delta: float) -> void:
 	if _log_elapsed >= LOG_INTERVAL:
 		_log_elapsed = 0.0
 		_log_tick()
-	_elapsed += delta
-	if _elapsed >= SNAPSHOT_INTERVAL:
-		_elapsed = fposmod(_elapsed, SNAPSHOT_INTERVAL)
+	# Real time, not the scaled delta: a hit-stop (time scale near 0) must not skip snapshots.
+	var now: int = _now_ms()
+	if _last_snapshot_ms < 0:
+		_last_snapshot_ms = now
+	var interval_ms: int = roundi(SNAPSHOT_INTERVAL * 1000.0)
+	if now - _last_snapshot_ms >= interval_ms:
+		# Keep the cadence, but never try to catch up on a long pause.
+		_last_snapshot_ms = now if now - _last_snapshot_ms >= 2 * interval_ms else _last_snapshot_ms + interval_ms
 		send_snapshot()
+
+
+func _now_ms() -> int:
+	return int(_clock.call()) if _clock.is_valid() else Time.get_ticks_msec()
 
 
 # --- Guest input ---------------------------------------------------------------------------------
@@ -194,20 +223,36 @@ func _on_guest_input(peer_id: int, pos: Vector2, aim: Vector2, moving: bool) -> 
 	var input: RemoteHeroInput = guest["input"]
 	input.aim = aim
 	guest["moving"] = moving
-	var now: int = Time.get_ticks_msec()
+	var now: int = _now_ms()
 	var before: Vector2 = hero.global_position
 	hero.set_remote_position(pos)  # Clamped into the hero's playfield.
 	var after: Vector2 = hero.global_position
 	if not guest["fresh"]:
-		var elapsed: float = maxf(float(now - int(guest["last_ms"])) / 1000.0, MIN_ELAPSED)
+		var elapsed: float = clampf(float(now - int(guest["last_ms"])) / 1000.0, MIN_ELAPSED, MAX_ELAPSED)
 		var allowed: float = hero.move_speed() * SPEED_TOLERANCE * elapsed
 		var from: Vector2 = guest["last_pos"]
 		if from.distance_to(after) > allowed:
 			hero.global_position = before  # Too fast: ignored, the reference stays where it was.
+			input.move = Vector2.ZERO
+			_correct(peer_id, guest, before, now)
 			return
+	var step: Vector2 = after - (guest["last_pos"] as Vector2)
+	if not moving:
+		input.move = Vector2.ZERO
+	elif step.length_squared() > 0.01:
+		input.move = step.normalized()
 	guest["fresh"] = false
 	guest["last_ms"] = now
 	guest["last_pos"] = after
+
+
+## Tells guest [param peer_id] where its hero really is (it sent a jump the host refused), at most
+## every [constant CORRECTION_MIN_MS]: its hero snaps back instead of drifting away for good.
+func _correct(peer_id: int, guest: Dictionary, at: Vector2, now: int) -> void:
+	if now - int(guest["correct_ms"]) < CORRECTION_MIN_MS or not _ready_peers().has(peer_id):
+		return
+	guest["correct_ms"] = now
+	_event.rpc_id(peer_id, &"hero_respawned", [peer_id, at.x, at.y])
 
 
 static func _is_sane(v: Vector2) -> bool:
@@ -217,7 +262,41 @@ static func _is_sane(v: Vector2) -> bool:
 func _on_guest_ready(peer_id: int) -> void:
 	if not _guests.has(peer_id) or _guests[peer_id]["ready"]:
 		return  # Unknown, or already served: the guest repeats its call until a snapshot arrives.
-	_guests[peer_id]["ready"] = true
+	var guest: Dictionary = _guests[peer_id]
+	guest["ready"] = true
+	# Its hero starts at its own slot, not on top of the host's.
+	var hero: Hero = guest["hero"]
+	if is_instance_valid(hero):
+		guest["last_pos"] = hero.global_position
+		guest["last_ms"] = _now_ms()
+		_event.rpc_id(peer_id, &"hero_respawned", [peer_id, hero.global_position.x, hero.global_position.y])
+	_send_world_to(peer_id)
+	if _ended:
+		_event.rpc_id(peer_id, &"run_ended", [_result_victory, _result_wave])
+
+
+## A ready guest lost part of the stream: it gets the world again, after a [code]world_reset[/code]
+## event that makes it forget the coins, towers and zones it still shows. At most once per
+## [constant RESYNC_MIN_MS] per guest; ignored for an unknown or not yet ready peer.
+func _on_guest_resync(peer_id: int) -> void:
+	if not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+		return
+	var guest: Dictionary = _guests[peer_id]
+	var now: int = _now_ms()
+	if now - int(guest["resync_ms"]) < RESYNC_MIN_MS:
+		return
+	guest["resync_ms"] = now
+	if not _ready_peers().has(peer_id):
+		return
+	_event.rpc_id(peer_id, &"world_reset", [])
+	_send_world_to(peer_id)
+	if _ended:
+		_event.rpc_id(peer_id, &"run_ended", [_result_victory, _result_wave])
+	print("[coop] resync peer=%d" % peer_id)
+
+
+## Sends one guest the path, the towers, the coins and the announced zones as they are now.
+func _send_world_to(peer_id: int) -> void:
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -226,8 +305,10 @@ func _on_guest_ready(peer_id: int) -> void:
 	for id: int in _coins:
 		var coin: Array = _coins[id]
 		_event.rpc_id(peer_id, &"coin_dropped", [id, coin[0], coin[1], coin[2]])
-	if _ended:
-		_event.rpc_id(peer_id, &"run_ended", [false, _state.wave_number])
+	var now: int = _now_ms()
+	for id: int in _zones:
+		var zone: Array = _zones[id]
+		_event.rpc_id(peer_id, &"zone_started", [id, zone[0], zone[1], zone[2], zone[3], zone[4], float(now - int(zone[5])) / 1000.0])
 
 
 ## A guest left: its hero leaves the roster and the world; the game goes on for the others.
@@ -280,7 +361,7 @@ func _respawn(hero: Hero, peer_id: int) -> void:
 	if _guests.has(peer_id):
 		var guest: Dictionary = _guests[peer_id]
 		guest["last_pos"] = at
-		guest["last_ms"] = Time.get_ticks_msec()
+		guest["last_ms"] = _now_ms()
 	_send_event(&"hero_respawned", [peer_id, at.x, at.y])
 
 
@@ -393,9 +474,9 @@ func _announce_zone(zone: TelegraphZone) -> void:
 	if not is_instance_valid(zone) or not zone.is_inside_tree() or zone.color() != TelegraphZone.OUTLINE_COLOR:
 		return  # Friendly (cyan) zones are not shown to the guests.
 	var id: int = _ids.id_of(zone)
-	_zones[id] = true
 	var follow: Node2D = zone.follow_target()
 	var follow_id: int = NetIds.peek(follow) if is_instance_valid(follow) else 0
+	_zones[id] = [zone.global_position.x, zone.global_position.y, zone.radius(), zone.duration(), follow_id, _now_ms()]
 	_send_event(&"zone_started", [id, zone.global_position.x, zone.global_position.y, zone.radius(), zone.duration(), follow_id])
 
 
@@ -428,7 +509,8 @@ func _announce_shot(bullet: HeroBullet) -> void:
 			best = d
 			source = int(_hero_peers[hero])
 	var dir: Vector2 = velocity / speed
-	_send_event(&"shot", [source, "bullet", at.x, at.y, dir.x, dir.y, speed, bullet.max_range(), bullet.color()])
+	for peer_id: int in _ready_peers():
+		_shot.rpc_id(peer_id, [source, "bullet", at.x, at.y, dir.x, dir.y, speed, bullet.max_range(), bullet.color()])
 
 
 # --- Plumbing ---------------------------------------------------------------------------------------

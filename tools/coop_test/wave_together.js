@@ -116,6 +116,18 @@ const shot = (p, name) => p.screenshot({ path: path.join(EVIDENCE, `coop-etape2a
 
   // Combat: wait for enemies on the guest, compare with the host.
   check(await waitUntil(() => last(guest).enemies > 0 && last(host).enemies > 0, 40000), 'both sides see enemies in combat');
+  // Background tab: a hidden tab stops its game loop while the browser keeps queueing the network
+  // messages. Chromium headless does not throttle hidden tabs (and the CDP "frozen" lifecycle state did
+  // nothing visible here), so the same thing is made by blocking the guest page's main thread for 4 s.
+  // The guest must notice the gap and resync with the host.
+  const resyncsBefore = guest.logs.filter((l) => /resync requested/.test(l)).length;
+  await guest.evaluate(() => { const t0 = Date.now(); while (Date.now() - t0 < 4000) { /* busy */ } });
+  const resynced = await waitUntil(() => guest.logs.filter((l) => /resync requested/.test(l)).length > resyncsBefore, 15000);
+  check(resynced, 'guest requests a resync after being frozen for 4 s');
+  check(await waitLog(host, /resync peer=\d+/, 5000), 'host answers the resync');
+  const tAfter = Date.now();
+  check(await waitUntil(() => guest.ticks.length && last(guest).t > tAfter, 8000), 'guest keeps ticking after the resync');
+  console.log('guest logs around the freeze:', guest.logs.filter((l) => /resync|silent|session lost/.test(l)));
   await sleep(1500);
   await shot(host, 'hote-combat');
   await shot(guest, 'invite-combat');

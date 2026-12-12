@@ -57,6 +57,15 @@ func _run() -> String:
 		await physics_frame
 	if hero.global_position.x <= start.x + 1.0:
 		return "moves right"
+	# A remote hero placed by reports (walks = false) only reports its direction.
+	remote.walks = false
+	remote.move = Vector2.RIGHT
+	var stay: Vector2 = hero.global_position
+	for i in FRAMES:
+		await physics_frame
+	if hero.global_position.distance_to(stay) > 0.01 or hero.move_direction() != Vector2.RIGHT:
+		return "walks=false: no self movement, direction kept"
+	remote.walks = true
 	remote.move = Vector2.ZERO
 	remote.aim = hero.global_position + Vector2(0.0, AIM_OFFSET)
 	await physics_frame

@@ -1,11 +1,11 @@
-## Base of [CoopHost] and CoopGuest (coop 2a): declares the three RPCs of a co-op game once, so
+## Base of [CoopHost] and CoopGuest (coop 2a): declares the RPCs of a co-op game once, so
 ## the names, signatures and transfer modes cannot differ between the two sides.
 ## The host node and the guest node MUST both be named "CoopNet" and sit at the same path
 ## under their multiplayer root, or Godot cannot route the calls.
 ##
 ## RPC handlers are final here: they forward to overridable hooks.
-## [CoopHost] overrides [method _on_guest_input] and [method _on_guest_ready]; the guest
-## overrides [method _on_snapshot] and [method _on_event].
+## [CoopHost] overrides [method _on_guest_input], [method _on_guest_ready] and
+## [method _on_guest_resync]; the guest overrides [method _on_snapshot] and [method _on_event].
 class_name CoopNetBase
 extends Node
 
@@ -26,6 +26,14 @@ func _event(event_name: StringName, args: Array) -> void:
 	_on_event(event_name, args)
 
 
+## Host to guests, unreliable: a hero or tower shot (arguments of the [code]shot[/code] event, see
+## [method WorldView.on_event]). Shots are cosmetic and numerous: they must never fill the reliable
+## buffer, so a lost one is simply not drawn. Handled like a [code]shot[/code] [method _event].
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _shot(args: Array) -> void:
+	_on_event(&"shot", args)
+
+
 ## Guest to host: the guest's own hero position, the point aimed at (world) and whether it moves.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _guest_input(pos: Vector2, aim: Vector2, moving: bool) -> void:
@@ -36,6 +44,14 @@ func _guest_input(pos: Vector2, aim: Vector2, moving: bool) -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _guest_ready() -> void:
 	_on_guest_ready(multiplayer.get_remote_sender_id())
+
+
+## Guest to host, reliable: the guest lost part of the stream (its tab slept) and wants the full
+## state again (path, towers, coins, announced zones). Honoured only for a ready guest, at most once
+## a second.
+@rpc("any_peer", "call_remote", "reliable")
+func _guest_resync() -> void:
+	_on_guest_resync(multiplayer.get_remote_sender_id())
 
 
 ## Guest side: sends the local hero state to the host.
@@ -53,6 +69,11 @@ func _on_snapshot(_data: Array) -> void:
 	pass
 
 
+## Guest side: asks the host for the full state again.
+func send_resync() -> void:
+	_guest_resync.rpc_id(1)
+
+
 ## Hook: an event arrived (guest). Default: ignored.
 func _on_event(_event_name: StringName, _args: Array) -> void:
 	pass
@@ -65,4 +86,9 @@ func _on_guest_input(_peer_id: int, _pos: Vector2, _aim: Vector2, _moving: bool)
 
 ## Hook: a guest is ready (host). Default: ignored.
 func _on_guest_ready(_peer_id: int) -> void:
+	pass
+
+
+## Hook: a guest asks for a resync (host). Default: ignored.
+func _on_guest_resync(_peer_id: int) -> void:
 	pass

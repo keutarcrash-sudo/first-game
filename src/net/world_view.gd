@@ -23,6 +23,7 @@ var _enemy_sheets: Dictionary = {}
 var _hero_sheets: Dictionary = {}
 var _tower_sheets: Dictionary = {}
 var _local_peer_id: int = 0
+var _crystal: Node2D
 
 ## Instantanés reçus : [received_ms, WorldSnapshot, enemy_rows (id -> row), hero_rows (peer -> row)].
 var _snaps: Array = []
@@ -49,6 +50,26 @@ func setup(visuals: VisualStats, enemy_sheets: Dictionary, hero_sheets: Dictiona
 	_hero_sheets = hero_sheets
 	_tower_sheets = tower_sheets
 	_local_peer_id = local_peer_id
+
+
+## Donne le nœud du cristal : sa position est interpolée comme celle des ennemis (ses PV ne
+## sont pas gérés ici). Sans lui, le cristal n'est pas déplacé.
+func set_crystal(crystal: Node2D) -> void:
+	_crystal = crystal
+
+
+## Oublie les pièces, les tours et les zones affichées (l'invité va les redemander à l'hôte après
+## une coupure).
+func clear_world() -> void:
+	for views: Dictionary in [_coins, _towers, _zones]:
+		for id: int in views.keys():
+			_remove_from(views, id)
+
+
+## Oublie les instantanés reçus : l'interpolation repart du prochain (après une longue coupure,
+## les anciens ne représentent plus rien).
+func reset_timeline() -> void:
+	_snaps.clear()
 
 
 ## Reçoit un instantané de l'hôte, arrivé à [param received_ms]. Un instantané plus
@@ -113,7 +134,12 @@ func render_at(now_ms: int) -> void:
 		var pos: Vector2 = hpa.lerp(hpb, w)
 		var aim := Vector2(float(hb[3]), float(hb[4]))
 		hview.show_state(pos, aim - pos, int(hb[7]), float(hb[5]), float(hb[6]))
-	for id: int in _zones:
+	if is_instance_valid(_crystal):
+		var ca: Array = (older[1] as WorldSnapshot).crystal
+		var cb: Array = (newer[1] as WorldSnapshot).crystal
+		if ca.size() >= 2 and cb.size() >= 2:
+			_crystal.global_position = Vector2(float(ca[0]), float(ca[1])).lerp(Vector2(float(cb[0]), float(cb[1])), w)
+	for id: int in _zones.keys():
 		var zone: ZoneView = _zones[id]
 		if zone.follow_id != 0 and _enemies.has(zone.follow_id):
 			zone.position = (_enemies[zone.follow_id] as EnemyView).position
@@ -123,7 +149,8 @@ func render_at(now_ms: int) -> void:
 ## Applique un événement fiable de l'hôte. Arguments attendus par nom :
 ## coin_dropped(id, x, y, amount), coin_gone(id), tower_placed(id, def_id, x, y, level),
 ## tower_changed(id, level, hp_ratio, wrecked), tower_removed(id),
-## zone_started(id, x, y, radius, duration, follow_enemy_id), zone_ended(id),
+## zone_started(id, x, y, radius, duration, follow_enemy_id[, elapsed_seconds]), zone_ended(id),
+## world_reset() (efface pièces, tours et zones avant que l'hôte les renvoie),
 ## path_set(points: PackedVector2Array). Les autres noms (shot, run_ended...) sont ignorés ici.
 func on_event(event_name: StringName, args: Array) -> void:
 	match event_name:
@@ -144,7 +171,9 @@ func on_event(event_name: StringName, args: Array) -> void:
 				_remove_from(_towers, int(args[0]))
 		&"zone_started":
 			if args.size() >= 6:
-				_add_zone(int(args[0]), Vector2(float(args[1]), float(args[2])), float(args[3]), float(args[4]), int(args[5]))
+				_add_zone(int(args[0]), Vector2(float(args[1]), float(args[2])), float(args[3]), float(args[4]), int(args[5]), float(args[6]) if args.size() >= 7 else 0.0)
+		&"world_reset":
+			clear_world()
 		&"zone_ended":
 			if args.size() >= 1:
 				_remove_from(_zones, int(args[0]))
@@ -261,10 +290,11 @@ func _add_tower(id: int, def_id: String, at: Vector2, level: int) -> void:
 	_towers[id] = view
 
 
-func _add_zone(id: int, at: Vector2, radius: float, duration: float, follow_id: int) -> void:
+func _add_zone(id: int, at: Vector2, radius: float, duration: float, follow_id: int, elapsed: float = 0.0) -> void:
 	_remove_from(_zones, id)
 	var view := ZoneView.new()
-	view.setup(radius, duration)
+	view.setup(radius, duration, elapsed)
+	view.expired.connect(func() -> void: _zones.erase(id))
 	view.follow_id = follow_id
 	view.position = at
 	add_child(view)

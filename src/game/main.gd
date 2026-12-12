@@ -115,6 +115,7 @@ var _hazards: Node2D  # The announced attacks layer, handed to the coop host.
 var _gold_field: GoldField  # The coins on the ground, handed to the coop host.
 var _tower_stats: TowerStats  # Kept to give the guest's view the tower looks (coop only).
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
+var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
 @onready var _towers: Node2D = $Towers
 @onready var _placer: TowerPlacer = $TowerPlacer
@@ -428,9 +429,22 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 				_on_spec_chosen(spec)
 				start_coop_host(players)
 				return
-		push_error("Main: unknown hero '%s' for the co-op host." % my_spec_id)
-	else:
-		start_coop_guest(my_peer_id, my_spec_id, players)
+		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: unknown hero '%s' for the co-op host." % my_spec_id)
+	elif start_coop_guest(my_peer_id, my_spec_id, players) == null:
+		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: the co-op guest could not start (hero '%s')." % my_spec_id)
+
+
+## The co-op game cannot start (unknown hero...): an error screen with « Retour au menu » instead
+## of a blank game. [param log_message] goes to the error log.
+func _abort_coop(message: String, log_message: String) -> void:
+	push_error(log_message)
+	print("[coop] launch failed: %s" % message)
+	_coop_failed = true
+	_lost = true
+	_start_menu.visible = false
+	_lobby.visible = false
+	get_tree().paused = true
+	_death_screen.open_guest(message, -1)
 
 
 ## The co-op link ended during the game (the host left, or the connection dropped): a guest sees the
@@ -981,6 +995,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(view)
 	move_child(view, _enemies.get_index())  # Under the bullets, the hero, the HUD.
 	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id)
+	view.set_crystal(_crystal)
 	view.path_changed.connect(_on_guest_path_changed)
 	var banner := GuestBanner.new()
 	add_child(banner)
@@ -988,6 +1003,8 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	var guest := CoopGuest.new()
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
+	guest.set_banner(banner)
+	guest.host_silent.connect(func() -> void: _on_coop_session_lost(CoopSession.MSG_HOST_LEFT))
 	guest.set_shots(_bullets, _field_rect, _hero_stats.bullet_radius)
 	guest.run_ended.connect(_on_guest_run_ended)
 	_coop_guest = guest
@@ -1103,7 +1120,7 @@ func _show_wave_crystals(crystals: int, earned_before: int, earned_after: int) -
 ## A fresh game: reloading the scene rebuilds the crystal (full, with the new
 ## max), the gold, the wave and the card pool from the data and the saved progression.
 func _on_replay_pressed() -> void:
-	if _coop_host != null or _coop_guest != null:
+	if _coop_host != null or _coop_guest != null or _coop_failed:
 		_lobby.close_session()  # Leaves the room and drops the multiplayer peer so a new game starts cleanly.
 	get_tree().paused = false
 	get_tree().reload_current_scene()

@@ -103,9 +103,11 @@ func open(wave_reached: int, crystals_earned: int, progress_before: Dictionary =
 
 ## Shows the end screen of a co-op guest: [param title] (e.g. « Défaite — vague 4 »), the wave reached
 ## and only « Retour au menu » (no crystals, no skill web, no replay: the host decides).
+## A negative [param wave_reached] hides the wave line (an error message, no game played).
 func open_guest(title: String, wave_reached: int) -> void:
 	_title_label.text = title
 	_wave_label.text = "Vague atteinte : %d" % wave_reached
+	_wave_label.visible = wave_reached >= 0
 	_crystals_label.visible = false
 	_level_bar.visible = false
 	_tree_button.visible = false

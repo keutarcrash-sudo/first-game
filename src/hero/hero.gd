@@ -266,7 +266,10 @@ func _physics_process(delta: float) -> void:
 	else:
 		var wanted: Vector2 = move_direction()
 		moving = wanted != Vector2.ZERO
-		velocity = wanted * _stats.hero_speed * (_modifiers.move_speed_factor() if _modifiers != null else 1.0)
+		if input().moves_hero():
+			velocity = wanted * _stats.hero_speed * (_modifiers.move_speed_factor() if _modifiers != null else 1.0)
+		else:
+			velocity = Vector2.ZERO  # A remote hero is placed by its player's reports.
 		move_and_slide()
 		global_position = global_position.clamp(_min_position, _max_position)
 	# Tir chargé: only standing still (no key held, no jump) charges; any movement starts over.

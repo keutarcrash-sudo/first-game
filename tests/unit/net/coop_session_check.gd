@@ -249,6 +249,19 @@ func _run() -> String:
 		return "launched host keeps its peer"
 	_cleanup(pair)
 
+	# After launch the host ignores peer_left from signaling (the WebRTC link tells who left).
+	pair = _make()
+	session = pair[0]
+	signaling = pair[1]
+	session.host()
+	signaling.room_created.emit("KX7Q", 1)
+	signaling.peer_joined.emit(2)
+	session.mark_launched()
+	signaling.peer_left.emit(2)
+	if _events != ["hosting:KX7Q"]:
+		return "launched host ignores peer_left (got %s)" % [_events]
+	_cleanup(pair)
+
 	# A guest keeps going when only its signaling socket drops.
 	pair = _make()
 	session = pair[0]

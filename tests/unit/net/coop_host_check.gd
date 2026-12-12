@@ -60,6 +60,10 @@ func _wait(seconds: float) -> void:
 	await create_timer(seconds).timeout
 
 
+func _wait_real(seconds: float) -> void:
+	await create_timer(seconds, true, false, true).timeout
+
+
 func _make_hero(_spec_id: String = "") -> Hero:
 	var hero := Hero.new()
 	_bullets.get_parent().add_child(hero)
@@ -156,6 +160,11 @@ func _run() -> String:
 	var path := CrystalPath.new()
 	path.points = PackedVector2Array([Vector2(0.0, 0.0), Vector2(100.0, 100.0)])
 	host.announce_path(path)
+	# A resync asked before being ready is ignored.
+	guest.send_resync()
+	await _wait(0.2)
+	if guest.count(&"world_reset") != 0 or guest.count(&"path_set") != 0:
+		return "resync ignored before ready"
 	guest.send_ready()
 	guest.send_ready()
 	await _wait(0.1)
@@ -163,6 +172,14 @@ func _run() -> String:
 	await _wait(0.2)
 	if guest.count(&"path_set") != 1:
 		return "ready honoured once: path_set x%d" % guest.count(&"path_set")
+	# Becoming ready places the guest's hero at its slot (not on top of the host's).
+	var placement: Array = guest.last(&"hero_respawned")
+	if guest.count(&"hero_respawned") != 1 or placement.size() != 3 or int(placement[0]) != guest_id:
+		return "initial placement sent once: %s" % str(placement)
+	if Vector2(float(placement[1]), float(placement[2])).distance_to(guest_hero.global_position) > 0.5:
+		return "initial placement is the guest hero's position"
+	if guest_hero.global_position.distance_to(host_hero.global_position) < 20.0:
+		return "guest hero does not start on the host's"
 
 	# Snapshots with 2 heroes arrive.
 	await _wait(0.4)
@@ -184,6 +201,15 @@ func _run() -> String:
 	var row: Array = guest.snapshots[guest.snapshots.size() - 1].heroes[1]
 	if absf(row[3] - (step.x + 100.0)) > 0.5 or row[7] != 1:
 		return "aim and moving in the snapshot: %s" % str(row)
+	# The hero's move direction follows the guest's movement, without making it walk by itself.
+	if guest_hero.move_direction().distance_to(Vector2.RIGHT) > 0.01:
+		return "guest hero move_direction: %s" % str(guest_hero.move_direction())
+	guest.send_input(step, step + Vector2(100.0, 0.0), false)
+	await _wait(0.3)
+	if guest_hero.move_direction() != Vector2.ZERO:
+		return "move_direction back to zero"
+	if guest_hero.global_position.distance_to(step) > 0.5:
+		return "remote hero does not walk by itself: %s" % str(guest_hero.global_position)
 
 	# A position outside the playfield is clamped.
 	await _wait(1.0)
@@ -193,11 +219,25 @@ func _run() -> String:
 	if clamped.x < 0.0 or clamped.x > _stats.hero_radius + 0.5:
 		return "pos clamped into the field: %s" % str(clamped)
 
-	# A 2000 px jump is ignored.
+	# A 2000 px jump is ignored, and the guest is told where its hero really is (once, rate limited).
+	var respawns_before: int = guest.count(&"hero_respawned")
 	guest.send_input(clamped + Vector2(2000.0, 0.0), Vector2.ZERO, false)
+	guest.send_input(clamped + Vector2(2100.0, 0.0), Vector2.ZERO, false)
 	await _wait(0.3)
 	if guest_hero.global_position.distance_to(clamped) > 0.5:
 		return "2000 px jump ignored: %s" % str(guest_hero.global_position)
+	if guest.count(&"hero_respawned") != respawns_before + 1:
+		return "one correction after a rejected jump: %d -> %d" % [respawns_before, guest.count(&"hero_respawned")]
+	var correction: Array = guest.last(&"hero_respawned")
+	if int(correction[0]) != guest_id or Vector2(float(correction[1]), float(correction[2])).distance_to(clamped) > 0.5:
+		return "correction carries the host position: %s" % str(correction)
+	# The elapsed time of the speed check is capped: after 1.7 s of silence a 2.5 s run is refused.
+	await _wait(1.7)
+	var far: Vector2 = clamped + Vector2(guest_hero.move_speed() * 2.5, 0.0)
+	guest.send_input(far, Vector2.ZERO, true)
+	await _wait(0.3)
+	if guest_hero.global_position.distance_to(clamped) > 0.5:
+		return "elapsed capped at 1 s: %s" % str(guest_hero.global_position)
 	guest.send_input(Vector2(NAN, 0.0), Vector2.ZERO, false)
 	await _wait(0.2)
 	if guest_hero.global_position.distance_to(clamped) > 0.5:
@@ -230,6 +270,39 @@ func _run() -> String:
 	var zone_event: Array = guest.last(&"zone_started")
 	if zone_event.size() != 6 or zone_event[3] != 70.0 or zone_event[5] != 0:
 		return "zone_started: %s" % str(zone_event)
+	if guest.count(&"shot") < 1:
+		return "shot arrives on its own unreliable RPC"
+	# A ready guest can resync: reset, path, coins, towers and the zone with its elapsed time.
+	gold_field.drop(Vector2(70.0, 80.0), 2)
+	await _wait(0.3)
+	var coins_sent: int = guest.count(&"coin_dropped")
+	var paths_sent: int = guest.count(&"path_set")
+	guest.send_resync()
+	await _wait(0.3)
+	if guest.count(&"world_reset") != 1 or guest.count(&"path_set") != paths_sent + 1 or guest.count(&"coin_dropped") != coins_sent + 1:
+		return "resync answers with the world: reset=%d" % guest.count(&"world_reset")
+	var resent: Array = guest.last(&"zone_started")
+	if resent.size() != 7 or resent[0] != zone_event[0] or float(resent[6]) < 0.2 or float(resent[6]) > 3.0:
+		return "resync resends the zone with elapsed: %s" % str(resent)
+	# A second request within a second is ignored; after a second it is honoured again.
+	guest.send_resync()
+	await _wait(0.2)
+	if guest.count(&"world_reset") != 1:
+		return "resync rate limited"
+	await _wait(1.0)
+	guest.send_resync()
+	await _wait(0.3)
+	if guest.count(&"world_reset") != 2:
+		return "resync honoured again after 1 s"
+	gold_field.clear()
+	await _wait(0.2)
+	# Snapshots keep their real-time pace while the game time is almost stopped (hit-stop).
+	var snaps_before: int = guest.snapshots.size()
+	Engine.time_scale = 0.05
+	await _wait_real(0.5)
+	Engine.time_scale = 1.0
+	if guest.snapshots.size() - snaps_before < 6:
+		return "snapshots in real time under hit-stop: %d" % (guest.snapshots.size() - snaps_before)
 	zone.cancel()
 	await _wait(0.3)
 	if guest.count(&"zone_ended") != 1:
@@ -243,17 +316,25 @@ func _run() -> String:
 		return "respawn with 50%% HP: %f/%f" % [health.current, health.max_hp]
 	if guest_hero.global_position.distance_to(CRYSTAL_AT) > 120.0:
 		return "respawn at the crystal: %s" % str(guest_hero.global_position)
-	if deaths != [guest_id] or guest.count(&"hero_respawned") != 1:
-		return "guest_hero_died / hero_respawned: %s" % str(deaths)
+	if deaths != [guest_id] or guest.count(&"hero_respawned") != respawns_before + 3:  # + 2 corrections (jump, capped run) + the death
+		return "guest_hero_died / hero_respawned: %s %d" % [str(deaths), guest.count(&"hero_respawned")]
 	if guest.count(&"run_ended") != 0:
 		return "a hero death does not end the run"
 
 	# The crystal falling ends the run.
+	state.wave_number = 4
 	crystal.take_damage(1000000.0)
 	await _wait(0.3)
 	var ended: Array = guest.last(&"run_ended")
-	if ended != [false, state.wave_number]:
+	if ended != [false, 4]:
 		return "run_ended: %s" % str(ended)
+	# A guest that becomes ready later gets the stored result, not the current wave.
+	state.wave_number = 9
+	host._guests[guest_id]["ready"] = false
+	guest.send_ready()
+	await _wait(0.3)
+	if guest.count(&"run_ended") != 2 or guest.last(&"run_ended") != [false, 4]:
+		return "late-ready guest gets the stored result: %s" % str(guest.last(&"run_ended"))
 	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
 
 

@@ -26,6 +26,12 @@ func _snap(t: int, enemies: Array, heroes: Array = []) -> WorldSnapshot:
 	return s
 
 
+func _snap_crystal(t: int, x: float, y: float) -> WorldSnapshot:
+	var s: WorldSnapshot = _snap(t, [])
+	s.crystal = [x, y, 100.0, 100.0]
+	return s
+
+
 func _make() -> WorldView:
 	var view := WorldView.new()
 	root.add_child(view)
@@ -113,5 +119,61 @@ func _run() -> String:
 	# Un événement inconnu ou mal formé ne plante pas.
 	view.on_event(&"coin_dropped", [1])
 	view.on_event(&"nope", [])
+
+	# Une zone se libère toute seule après sa durée + 0,5 s, même sans zone_ended.
+	view.render_at(20000)
+	view.on_event(&"zone_started", [11, 0.0, 0.0, 80.0, 2.0, 0])
+	view.render_at(20000)  # Le premier tick fixe le départ.
+	view.render_at(22400)
+	if view.counts()["zones"] != 1:
+		return "zone kept before duration + margin"
+	view.render_at(22600)
+	if view.counts()["zones"] != 0:
+		return "zone expires by itself"
+	# Une zone renvoyée après une coupure part avec le temps déjà écoulé.
+	view.on_event(&"zone_started", [12, 0.0, 0.0, 80.0, 2.0, 0, 1.8])
+	view.render_at(30000)
+	view.render_at(30400)
+	if view.counts()["zones"] != 1:
+		return "resent zone still alive at 2.2 s"
+	view.render_at(30800)
+	if view.counts()["zones"] != 0:
+		return "resent zone expires with its elapsed time"
+
+	# world_reset et clear_world effacent pièces, tours et zones.
+	view.clear_world()  # (la pièce 2 de plus haut traîne encore)
+	view.on_event(&"coin_dropped", [21, 1.0, 1.0, 1])
+	view.on_event(&"tower_placed", [22, "arrow", 5.0, 5.0, 1])
+	view.on_event(&"zone_started", [23, 0.0, 0.0, 80.0, 2.0, 0])
+	if view.counts()["coins"] != 1 or view.counts()["towers"] != 1 or view.counts()["zones"] != 1:
+		return "views before the reset"
+	view.on_event(&"world_reset", [])
+	if view.counts()["coins"] != 0 or view.counts()["towers"] != 0 or view.counts()["zones"] != 0:
+		return "world_reset clears coins, towers and zones"
+	view.on_event(&"coin_dropped", [24, 1.0, 1.0, 1])
+	view.clear_world()
+	if view.counts()["coins"] != 0:
+		return "clear_world clears coins"
+	view.reset_timeline()
+	if view.latest() != null:
+		return "reset_timeline forgets the snapshots"
 	view.free()
+
+	# Le cristal est interpolé comme les ennemis.
+	var view2: WorldView = _make()
+	var crystal := Node2D.new()
+	root.add_child(crystal)
+	view2.set_crystal(crystal)
+	view2.push_snapshot(_snap_crystal(1000, 0.0, 0.0), 5000)
+	if not crystal.global_position.is_equal_approx(Vector2.ZERO):
+		return "crystal at the first snapshot (%s)" % crystal.global_position
+	view2.push_snapshot(_snap_crystal(1050, 100.0, 40.0), 5050)
+	view2.render_at(5125)  # cible = 5025 : à mi-chemin
+	if not crystal.global_position.is_equal_approx(Vector2(50.0, 20.0)):
+		return "crystal interpolated (%s)" % crystal.global_position
+	view2.render_at(5300)
+	if not crystal.global_position.is_equal_approx(Vector2(100.0, 40.0)):
+		return "crystal reaches the last snapshot (%s)" % crystal.global_position
+	view2.free()
+	crystal.free()
 	return ""

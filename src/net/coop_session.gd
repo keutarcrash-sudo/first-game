@@ -171,6 +171,8 @@ func _on_signal_received(from_id: int, data: Dictionary) -> void:
 
 
 func _on_peer_left(id: int) -> void:
+	if _launched:
+		return  # The game runs on the WebRTC links: their own peer_disconnected tells who left.
 	_drop(id)
 
 
