@@ -28,7 +28,7 @@ Héros ZQSD + tir vers la souris, cristal fixe dans une arène, vagues, tours ca
 7. **Suite** : fins et fragments, mondes 2 à 4, monde caché, mode sans fin, nouvelles spécialisations, habillage visuel.
 
 ## Out of scope — not building this
-- Pas de multijoueur.
+- Coop en ligne de 2 à 3 joueurs : voir `docs/superpowers/specs/2026-12-12-coop-design.md`. Pas de 4e joueur ni de héros d'équipe pour l'instant.
 - Pas de compte ni de sauvegarde en ligne : la progression est sauvegardée seulement dans le navigateur.
 - Pas de contrôles tactiles (clavier + souris uniquement).
 - Pas de vue à la 1re ni à la 3e personne : vue de dessus uniquement.

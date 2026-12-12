@@ -1,0 +1,9 @@
+# Deploiement du serveur pour se trouver sur Render (offre gratuite).
+services:
+  - type: web
+    name: serveur-coop
+    runtime: node
+    plan: free
+    rootDir: tools/signaling
+    buildCommand: npm ci
+    startCommand: npm start

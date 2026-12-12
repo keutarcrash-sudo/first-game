@@ -1,0 +1,12 @@
+{
+	"signaling_url": "wss://serveur-coop.onrender.com",
+	"ice_servers": [{"urls": ["stun:stun.l.google.com:19302"]}],
+	"max_players": 3,
+	"code_length": 4,
+	"code_alphabet": "ABCDEFGHJKMNPQRSTUVWXYZ23456789",
+	"connect_timeout": 60,
+	"modes": [
+		{"id": "dictat", "name": "Dictat pur"},
+		{"id": "democrachie", "name": "Démocrachie"}
+	]
+}

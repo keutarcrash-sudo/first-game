@@ -6,6 +6,10 @@
 
 ## Priorité actuelle : la coop
 
+**Où on en est (2026-12-12)** : design validé (`docs/superpowers/specs/2026-12-12-coop-design.md`). **Étape 1 (salon et connexion) construite et testée** : plan `docs/superpowers/plans/2026-12-12-coop-etape-1-salon.md`, tâches 1–7 faites (serveur `tools/signaling/`, `src/net/`, menu Solo/Coop, salon ; test réel à 3 navigateurs `tools/coop_test/run.sh` → THREE_BROWSERS OK ; captures `production/qa/evidence/coop-etape1-*.png` ; relecture finale faite et corrigée). **Reste la tâche 8 avec l'utilisateur** : compte Render gratuit, déploiement par `render.yaml`, mettre l'adresse `wss://…` dans `assets/data/net.json` (aujourd'hui `ws://localhost:8787`), export itch.io, test avec un ami ; relais TURN seulement si « Connexion directe impossible ». Ensuite : plan de l'étape 2 (plusieurs héros pendant une vague ; passer à `OfflineMultiplayerPeer` au lieu de `multiplayer_peer = null`).
+- Godot tourne dans le cloud : télécharger `Godot_v4.7.2-stable_linux.x86_64.zip` depuis les releases GitHub dans le scratchpad, `--import`, puis `-s res://tests/unit/.../x_check.gd`. Ne jamais commiter les `.uid` générés ni `.godot/`.
+- 3 contrôles des tours cassés AVANT la coop (fusion_rules, ult_boost, tower_reserve : « Invalid cast bool → Array ») : tâche séparée proposée.
+
 L'utilisateur veut jouer avec des potes : « ce qui me fait vibrer, c'est de jouer avec des potes », « j'ai pensé ce jeu pour jouer à plusieurs », un ami a testé et veut jouer ensemble ; « le projet va se décider beaucoup autour de ça ».
 - Lancer `superpowers:brainstorming` sur la coop : locale (même écran) ou en ligne, nombre de joueurs, ce qui est partagé (cristal, or, cartes, tours, arbre), web (itch.io) ou PC, faisabilité dans Godot 4.7.2 sur le code solo existant.
 - `design/game-brief.md` dit « Pas de multijoueur » : c'est à revoir avec l'utilisateur (il a demandé la coop en priorité).
