@@ -65,7 +65,7 @@ Serveur vers client :
 - `{"type":"peer_joined","id":<n>}` et `{"type":"peer_left","id":<n>}` (à l'hôte)
 - `{"type":"signal","from":<id>,"data":{…}}`
 - `{"type":"host_left"}` (aux invités ; la partie disparaît)
-- `{"type":"error","reason":"not_found"|"full"|"started"|"bad_request"}`
+- `{"type":"error","reason":"not_found"|"full"|"started"|"bad_request"|"busy"}`
 
 Règles : 3 joueurs au maximum (hôte compris) ; ids : hôte 1, invités 2, 3, 4…
 (jamais réutilisés dans une partie) ; le code utilise l'alphabet

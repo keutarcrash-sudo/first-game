@@ -7,7 +7,8 @@ GODOT=/chemin/vers/godot OUT=/dossier/temporaire tools/coop_test/run.sh
 ```
 
 `run.sh` copie `export_presets.cfg` (préréglage Web, threads décochés) à la racine le temps
-de l'export, puis le retire. L'export va dans `$OUT` (jamais dans le dépôt). Il lance ensuite
+de l'export, puis le retire. S'il existe déjà un `export_presets.cfg` à la racine (le tien),
+le test s'arrête sans y toucher. L'export va dans `$OUT` (jamais dans le dépôt). Il lance ensuite
 le serveur de signalisation (port 8787, `assets/data/net.json` doit pointer dessus) et un
 serveur HTTP (port 8080), puis `three_browsers.js`.
 
