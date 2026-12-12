@@ -111,7 +111,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		slot += 1
 		hero.global_position = _respawn_position(hero, slot)
 		input.aim = hero.global_position
-		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
 		_watch_hero(hero, peer_id)
 	_crystal.destroyed.connect(_on_crystal_destroyed)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -217,6 +217,8 @@ func _on_guest_input(peer_id: int, pos: Vector2, aim: Vector2, moving: bool) -> 
 	if not _guests.has(peer_id) or not _is_sane(pos) or not _is_sane(aim):
 		return
 	var guest: Dictionary = _guests[peer_id]
+	if not guest["ready"]:
+		return  # Inputs sent before the ready handshake start from the wrong spot.
 	var hero: Hero = guest["hero"]
 	if not is_instance_valid(hero) or hero.health().current <= 0.0:
 		return
@@ -267,6 +269,8 @@ func _on_guest_ready(peer_id: int) -> void:
 	# Its hero starts at its own slot, not on top of the host's.
 	var hero: Hero = guest["hero"]
 	if is_instance_valid(hero):
+		hero.global_position = _respawn_position(hero, int(guest["slot"]))
+		guest["fresh"] = false  # Inputs still in flight from the old spot are refused, then corrected.
 		guest["last_pos"] = hero.global_position
 		guest["last_ms"] = _now_ms()
 		_event.rpc_id(peer_id, &"hero_respawned", [peer_id, hero.global_position.x, hero.global_position.y])
@@ -302,6 +306,9 @@ func _send_world_to(peer_id: int) -> void:
 	for id: int in _towers:
 		var tower: Tower = _towers[id]
 		_event.rpc_id(peer_id, &"tower_placed", _tower_placed_args(id, tower))
+		if is_instance_valid(tower) and tower.record() != null:
+			var key: Array = _tower_key(tower)
+			_event.rpc_id(peer_id, &"tower_changed", [id, key[0], tower.life_fraction(), key[2]])
 	for id: int in _coins:
 		var coin: Array = _coins[id]
 		_event.rpc_id(peer_id, &"coin_dropped", [id, coin[0], coin[1], coin[2]])

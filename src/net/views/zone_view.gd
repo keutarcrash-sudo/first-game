@@ -9,7 +9,7 @@ extends Node2D
 signal expired
 
 ## Secondes gardées après la durée annoncée avant l'auto-libération.
-const EXPIRY_MARGIN := 0.5
+const EXPIRY_MARGIN := 1.5
 
 ## Id de l'ennemi suivi par la zone (0 = zone fixe).
 var follow_id: int = 0

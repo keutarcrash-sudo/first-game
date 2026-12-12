@@ -124,19 +124,19 @@ func _run() -> String:
 	view.render_at(20000)
 	view.on_event(&"zone_started", [11, 0.0, 0.0, 80.0, 2.0, 0])
 	view.render_at(20000)  # Le premier tick fixe le départ.
-	view.render_at(22400)
+	view.render_at(23400)
 	if view.counts()["zones"] != 1:
 		return "zone kept before duration + margin"
-	view.render_at(22600)
+	view.render_at(23600)
 	if view.counts()["zones"] != 0:
 		return "zone expires by itself"
 	# Une zone renvoyée après une coupure part avec le temps déjà écoulé.
 	view.on_event(&"zone_started", [12, 0.0, 0.0, 80.0, 2.0, 0, 1.8])
 	view.render_at(30000)
-	view.render_at(30400)
+	view.render_at(31400)
 	if view.counts()["zones"] != 1:
-		return "resent zone still alive at 2.2 s"
-	view.render_at(30800)
+		return "resent zone still alive before its margin"
+	view.render_at(31800)
 	if view.counts()["zones"] != 0:
 		return "resent zone expires with its elapsed time"
 

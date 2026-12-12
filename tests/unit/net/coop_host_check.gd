@@ -165,6 +165,9 @@ func _run() -> String:
 	await _wait(0.2)
 	if guest.count(&"world_reset") != 0 or guest.count(&"path_set") != 0:
 		return "resync ignored before ready"
+	# An input sent before ready (from the guest's solo start, on the host's hero) is ignored.
+	guest.send_input(host_hero.global_position, host_hero.global_position, false)
+	await _wait(0.1)
 	guest.send_ready()
 	guest.send_ready()
 	await _wait(0.1)
