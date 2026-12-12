@@ -1,7 +1,7 @@
 # Coop en ligne : Design
 
 > **Date** : 2026-12-12
-> **Statut** : en relecture par l'utilisateur
+> **Statut** : en relecture par l'utilisateur (questions du relecteur tranchées le 2026-12-12)
 > **Remplace** la règle « Pas de multijoueur » de `design/game-brief.md`.
 > **Met en pause** : volet C3 (équilibrage), voir `production/reprise.md`.
 
@@ -78,18 +78,20 @@
 
 **Commun aux deux modes**
 - **Quadrillage façon bataille navale** sur la carte pendant la préparation : colonnes A, B, C…, lignes 1, 2, 3…, assez gros pour viser une zone (taille de case réglable en données). Il sert à s'annoncer les positions à la voix.
-- **Compte à rebours** de préparation (ex. 45 s, réglable en données ; l'hôte peut le couper dans le salon). À zéro, ce qui est décidé est appliqué et la vague part.
-- **Cartes** : chacun choisit **sa** carte parmi 3, sur son écran, en même temps. Les cartes vont dans **son** build (§4.6).
-- **Repos** : profite à tout le monde. **Trésor** : chacun reçoit son objet.
+- **Entre les vagues, la partie est figée pour tout le monde**, comme en solo (pas de déplacement, pas d'or à ramasser). Le ralenti des gros impacts devient un effet visuel local, il ne fige plus la partie.
+- **Un compte à rebours par écran de décision** : carte du monde, magasin, préparation des tours (ex. 45 s chacun, réglables en données). À zéro, ce qui est décidé est appliqué et on passe à la suite. **Sans compte à rebours** (coupé par l'hôte dans le salon) : chaque joueur clique « Prêt » ; quand tous sont prêts on passe à la suite, et l'hôte peut forcer la suite à tout moment. *(Choix de Claude, validé.)*
+- **Cartes** : chacun choisit **sa** carte parmi 3, sur son écran, en même temps. Les cartes vont dans **son** build (§4.6). **Relancer ses cartes** est payé par la cagnotte, et tout joueur peut le faire dans les deux modes. *(Choix de Claude, validé.)*
+- **Repos** : soigne **tous les héros**. Le choix « soigner les héros ou réparer le cristal » suit le mode (le dictateur décide, ou vote). **Trésor** : chacun reçoit son objet ; une carte qui donne des tours (« Plans ») les met dans la réserve commune. *(Choix de Claude, validé.)*
 
 **Dictat pur**
-- **Le créateur de la partie décide de tout pour l'équipe** : achats et placement des tours, suite sur la carte du monde, achats au magasin. Les autres le conseillent à la voix.
+- **Le créateur de la partie décide de tout pour l'équipe** : achats, améliorations et placement des tours, suite sur la carte du monde, achats au magasin. Au magasin, il choisit **à qui va chaque objet** acheté. Les autres le conseillent à la voix.
 - Les autres voient en direct ce qu'il fait (tours posées, lieu survolé).
 
 **Démocrachie**
-- **Achats** : chacun prépare sa liste d'achats (tours, améliorations) dans la limite de la cagnotte. Le jeu **compte les votes article par article** et achète, dans l'ordre du plus voté au moins voté, tant que la cagnotte suffit. Exemple : toi 2 canons + 1 glace, ton pote 1 canon + 1 glace, le 3ᵉ 1 mortier → canon 3 votes, glace 2, mortier 1.
-- **Placement** : chacun place **toutes** les tours achetées où il veut. Chaque tour est posée à la **position moyenne** de ses placements. Les tours d'un même type sont repérées par un numéro (« canon 1 », « canon 2 », « glace 1 ») pour que tout le monde parle de la même. Si la position moyenne n'est pas valable (hors terrain, sur le chemin, sur une autre tour), la tour est posée à l'emplacement valable le plus proche.
-- **Carte du monde et magasin** : chacun vote pour un choix ; la **majorité** l'emporte.
+- **Achats** : chacun prépare sa liste d'achats (tours, améliorations, évolutions, fusions) dans la limite de la cagnotte. **Règle de majorité par exemplaire** : le k-ième exemplaire d'un article est acheté si une **majorité** de joueurs (plus de la moitié de ceux qui ont voté) en a demandé au moins k. Exemple : toi 2 canons + 1 glace, ton pote 1 canon + 1 glace, le 3ᵉ 1 mortier → **1 canon et 1 glace** (le 2ᵉ canon et le mortier n'ont qu'1 voix sur 3). Si la cagnotte ne suffit pas pour tout, on achète d'abord les exemplaires les plus votés ; égalité → tirage au sort. Les choix de branche d'une amélioration se votent de la même façon (ce sont des articles distincts).
+- **Placement** : à **chaque** vague, **toutes** les tours de la réserve (anciennes comprises, puisqu'elles reviennent dans la réserve à la fin de chaque vague) sont replacées à la moyenne. Chacun place toutes les tours où il veut. Chaque tour est posée à la **position moyenne** de ses placements. Les tours d'un même type sont repérées par un numéro (« canon 1 », « canon 2 », « glace 1 ») pour que tout le monde parle de la même. Si la position moyenne n'est pas valable (hors terrain, sur le chemin, sur une autre tour), la tour est posée à l'emplacement valable le plus proche.
+- **Carte du monde** : chacun vote pour un lieu ; la **majorité** l'emporte.
+- **Magasin** : chacun propose des achats de la forme « tel objet pour tel joueur » (ou la réparation du cristal) ; la même règle de majorité par exemplaire s'applique, dans la limite de la cagnotte.
 - **Égalité** (aucune majorité, par ex. 3 votes pour 3 choix, ou 1 contre 1 à deux) : **tirage au sort immédiat** entre les choix à égalité. Pas de second vote.
 - Un joueur qui n'a rien voté ou rien placé à la fin du compte à rebours ne compte pas pour ce choix. Si personne n'a voté, tirage au sort parmi toutes les options.
 
