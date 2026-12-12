@@ -23,15 +23,15 @@ func _run() -> String:
 	var stats: TowerStats = TowerStats.load_from_file(PATH)
 	if stats == null:
 		return "real file loads"
-	if stats.price_step != 25 or stats.upgrade_costs != [80, 150] as Array[int]:
+	if stats.price_step != 25 or stats.upgrade_costs != ([80, 150] as Array[int]):
 		return "reserve block read"
 	if stats.chain_max_per_frame != 12 or not is_equal_approx(stats.frozen_vulnerability, 0.25):
 		return "chain / freeze blocks read"
-	if stats.branch_ids(CANNON) != [&"incendiaire", &"perforant"] as Array[StringName]:
+	if stats.branch_ids(CANNON) != ([&"incendiaire", &"perforant"] as Array[StringName]):
 		return "cannon branch ids"
 	if stats.branch_value(FROST, &"eclats", "label") != "Éclats":
 		return "branch_value label"
-	if stats.starting_unlocked != [CANNON, FROST] as Array[StringName]:
+	if stats.starting_unlocked != ([CANNON, FROST] as Array[StringName]):
 		return "starting_unlocked is cannon and frost"
 	var cannon_def: TowerDef = stats.def_of(CANNON)
 	if cannon_def == null or cannon_def.behaviour != &"shooter" or stats.def_of(FROST).behaviour != &"frost_aura":

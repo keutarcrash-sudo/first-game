@@ -48,9 +48,9 @@ func _run() -> String:
 func _run_options(stats: TowerStats, legendaries: Array[TowerDef]) -> String:
 	var volcan: TowerRecord = _record(1, &"cannon", &"incendiaire", true)
 	var winter: TowerRecord = _record(2, &"frost", &"blizzard", true)
-	if _legendary_ids(FusionRules.options(volcan, _list([winter]), legendaries)) != [&"choc_thermique"] as Array[StringName]:
+	if _legendary_ids(FusionRules.options(volcan, _list([winter]), legendaries)) != ([&"choc_thermique"] as Array[StringName]):
 		return "Volcan + Cœur de l'hiver give choc_thermique"
-	if _legendary_ids(FusionRules.options(winter, _list([volcan]), legendaries)) != [&"choc_thermique"] as Array[StringName]:
+	if _legendary_ids(FusionRules.options(winter, _list([volcan]), legendaries)) != ([&"choc_thermique"] as Array[StringName]):
 		return "the pair works in either order"
 	var plain_cannon: TowerRecord = _record(3, &"cannon", &"incendiaire", false)
 	var plain_frost: TowerRecord = _record(4, &"frost", &"blizzard", false)
@@ -63,7 +63,7 @@ func _run_options(stats: TowerStats, legendaries: Array[TowerDef]) -> String:
 		return "the wrong branch gives nothing"
 	var surregime: TowerRecord = _record(6, &"amplifier", &"cadence", true)
 	var orage: TowerRecord = _record(7, &"tesla", &"surtension", true)
-	if _legendary_ids(FusionRules.options(surregime, _list([orage]), legendaries)) != [&"coeur_du_reseau"] as Array[StringName]:
+	if _legendary_ids(FusionRules.options(surregime, _list([orage]), legendaries)) != ([&"coeur_du_reseau"] as Array[StringName]):
 		return "evolved amplifier + evolved Tesla give coeur_du_reseau"
 	var nexus: TowerRecord = _record(8, &"amplifier", &"catalyseur", true)
 	if not FusionRules.options(surregime, _list([nexus]), legendaries).is_empty():
@@ -79,7 +79,7 @@ func _run_options(stats: TowerStats, legendaries: Array[TowerDef]) -> String:
 		return "a legendary has no option"
 	if not FusionRules.options(surregime, _list([legend]), legendaries).is_empty():
 		return "a legendary is never a partner"
-	if FusionRules.link_kinds(volcan, stats.def_of(&"cannon")) != [&"cannon"] as Array[StringName]:
+	if FusionRules.link_kinds(volcan, stats.def_of(&"cannon")) != ([&"cannon"] as Array[StringName]):
 		return "a normal tower links as its kind"
 	return ""
 
@@ -111,7 +111,7 @@ func _run_fuse(stats: TowerStats) -> String:
 		return "the new record is a legendary in the reserve"
 	if StringName((legend.fused_from["b"] as Dictionary)["branch"]) != &"blizzard":
 		return "fused_from keeps the sources"
-	if FusionRules.link_kinds(legend, stats.def_of(&"choc_thermique")) != [&"cannon", &"frost"] as Array[StringName]:
+	if FusionRules.link_kinds(legend, stats.def_of(&"choc_thermique")) != ([&"cannon", &"frost"] as Array[StringName]):
 		return "the legendary links as its two source kinds"
 	if reserve.price_of_next(&"cannon", 1.0) != cannon_price or reserve.price_of_next(&"frost", 1.0) != frost_price:
 		return "fuse does not touch the prices"

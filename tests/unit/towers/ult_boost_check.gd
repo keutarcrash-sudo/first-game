@@ -29,7 +29,7 @@ func _run() -> String:
 	var hero := Vector2(100.0, 100.0)
 	var positions: Dictionary = {1: hero + Vector2(NEAR, 0.0), 2: hero + Vector2(0.0, FAR)}
 	var reached: Array[int] = UltBoostRules.boosted(positions, hero, stats.ult_boost_radius)
-	if reached != [1] as Array[int]:
+	if reached != ([1] as Array[int]):
 		return "only the tower at 250 px is boosted (got %s)" % [reached]
 	if not UltBoostRules.boosted({}, hero, stats.ult_boost_radius).is_empty():
 		return "no tower, no boost"
