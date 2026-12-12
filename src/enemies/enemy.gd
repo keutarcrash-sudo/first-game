@@ -127,15 +127,15 @@ func setup(stats: DefenceStats, hp: float, start_position: Vector2, crystal: Cry
 ## ("contact" = the plain goblin rules, no component). [param hazards_parent] receives the
 ## announced attacks and [param state] makes them vanish when the phase leaves COMBAT; [param field_rect] and [param rng] are used by the artillery only.
 ## Call after [method setup] and before adding the enemy to the tree.
-func setup_type(type: Dictionary, hero: Hero, impact: ImpactFeedback, hazards_parent: Node, state: GameState, field_rect: Rect2 = Rect2(), rng: RandomNumberGenerator = null) -> void:
+func setup_type(type: Dictionary, roster: HeroRoster, impact: ImpactFeedback, hazards_parent: Node, state: GameState, field_rect: Rect2 = Rect2(), rng: RandomNumberGenerator = null) -> void:
 	_hp *= float(type["hp_mult"])
 	_max_hp = _hp
 	_speed *= float(type["speed_mult"])
 	match type["behaviour"]:
 		"kamikaze":
-			_kamikaze = KamikazeBehaviour.new(type, _crystal, hero, impact, hazards_parent, state)
+			_kamikaze = KamikazeBehaviour.new(type, _crystal, roster, impact, hazards_parent, state)
 		"artillery":
-			_artillery = ArtilleryBehaviour.new(type, _crystal, hero, impact, hazards_parent, state, field_rect, rng)
+			_artillery = ArtilleryBehaviour.new(type, _crystal, roster, impact, hazards_parent, state, field_rect, rng)
 		"saboteur":
 			_saboteur = SaboteurBehaviour.new(type)
 

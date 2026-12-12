@@ -85,7 +85,7 @@ var _boost_color := Color(0.0, 0.0, 0.0, 0.0)  # Outline of the ultimate boost; 
 var _stats: TowerStats  # Max HP per record and hit flash (towers T3); from the ctx of setup.
 var _health: TowerHealth  # Null without stats: the tower then never takes damage.
 var _modifiers: PlayerModifiers  # From the ctx of setup: tower_hp_factor (arbre B1); null = factor 1.
-var _hero: Hero  # Revives the wreck (set_revive); null = no revive.
+var _roster: HeroRoster  # Revives the wreck (set_revive); null = no revive.
 var _revive_radius: float = 0.0
 var _revive_time: float = 0.0
 var _revive_fraction: float = 0.0
@@ -128,13 +128,13 @@ func set_visual(sheet: SpriteSheet, height_px: float) -> void:
 	_apply_tint()
 
 
-## Gives the tower the [param hero] who revives it once wrecked (towers T3): the hero must stay
+## Gives the tower the [param roster] whose heroes revive it once wrecked (towers T3): one hero must stay
 ## within [param revive_radius] pixels of its centre for [param revive_time] seconds without a
 ## break; it then stands again with [param revive_fraction] of its maximum HP (the
 ## [member TowerStats.revive_radius], [member TowerStats.revive_time] and
 ## [member TowerStats.revive_fraction] values). Called by the [TowerPlacer] at the placement.
-func set_revive(hero: Hero, revive_radius: float, revive_time: float, revive_fraction: float) -> void:
-	_hero = hero
+func set_revive(roster: HeroRoster, revive_radius: float, revive_time: float, revive_fraction: float) -> void:
+	_roster = roster
 	_revive_radius = revive_radius
 	_revive_time = revive_time
 	_revive_fraction = revive_fraction
@@ -225,7 +225,12 @@ func _tick_health(delta: float) -> void:
 		queue_redraw()
 	if not _health.is_wrecked():
 		return
-	var hero_near: bool = is_instance_valid(_hero) and _hero.global_position.distance_to(global_position) <= _revive_radius
+	var hero_near := false
+	if _roster != null:
+		for hero: Hero in _roster.all():
+			if hero.global_position.distance_to(global_position) <= _revive_radius:
+				hero_near = true
+				break
 	if _health.tick_revive(hero_near, delta, _revive_time, _revive_fraction):
 		_drawn_progress = 0.0
 		_apply_tint()

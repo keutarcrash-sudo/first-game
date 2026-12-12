@@ -19,7 +19,7 @@ var _aim_spread: float
 var _crystal_damage: float
 var _hero_damage: float
 var _crystal: Crystal
-var _hero: Hero
+var _roster: HeroRoster
 var _impact: ImpactFeedback
 var _hazards_parent: Node
 var _state: GameState
@@ -30,7 +30,7 @@ var _cooldown: float
 
 ## [param type] is a validated artillery entry of [EnemyTypes]. [param field_rect] bounds the
 ## movement (no area = unbounded); [param rng] draws the aim offset.
-func _init(type: Dictionary, crystal: Crystal, hero: Hero, impact: ImpactFeedback, hazards_parent: Node, state: GameState, field_rect: Rect2, rng: RandomNumberGenerator) -> void:
+func _init(type: Dictionary, crystal: Crystal, roster: HeroRoster, impact: ImpactFeedback, hazards_parent: Node, state: GameState, field_rect: Rect2, rng: RandomNumberGenerator) -> void:
 	_stand_off = type["stand_off"]
 	_fire_interval = type["fire_interval"]
 	_telegraph = type["telegraph"]
@@ -39,7 +39,7 @@ func _init(type: Dictionary, crystal: Crystal, hero: Hero, impact: ImpactFeedbac
 	_crystal_damage = type["crystal_damage"]
 	_hero_damage = type["hero_damage"]
 	_crystal = crystal
-	_hero = hero
+	_roster = roster
 	_impact = impact
 	_hazards_parent = hazards_parent
 	_state = state
@@ -84,21 +84,21 @@ func _fire() -> void:
 	var offset: Vector2 = Vector2.from_angle(_rng.randf() * TAU) * _aim_spread * sqrt(_rng.randf())
 	var zone := TelegraphZone.new()
 	zone.setup(_radius, _telegraph, _state)
-	zone.impacted.connect(Callable(ArtilleryBehaviour, &"_resolve_impact").bind(_crystal, _hero, _impact, _hazards_parent, _radius, _crystal_damage, _hero_damage))
+	zone.impacted.connect(Callable(ArtilleryBehaviour, &"_resolve_impact").bind(_crystal, _roster, _impact, _hazards_parent, _radius, _crystal_damage, _hero_damage))
 	_hazards_parent.add_child(zone)
 	zone.global_position = _crystal.predicted_position(_telegraph) + offset
 
 
-static func _resolve_impact(center: Vector2, crystal_node: Object, hero_node: Object, impact_node: Object, hazards_node: Object, radius: float, crystal_damage: float, hero_damage: float) -> void:
+static func _resolve_impact(center: Vector2, crystal_node: Object, roster: HeroRoster, impact_node: Object, hazards_node: Object, radius: float, crystal_damage: float, hero_damage: float) -> void:
 	# Loosely typed: a node freed since the shot was fired must not break the call.
 	if is_instance_valid(crystal_node):
 		var crystal := crystal_node as Crystal
 		if TelegraphZone.hits_point(center, radius, crystal.global_position):
 			crystal.take_damage(crystal_damage)
-	if is_instance_valid(hero_node):
-		var hero := hero_node as Hero
-		if TelegraphZone.hits_body(center, radius, hero.global_position, hero.body_radius()):
-			hero.hurt(hero_damage)
+	if roster != null:
+		for hero: Hero in roster.all():
+			if TelegraphZone.hits_body(center, radius, hero.global_position, hero.body_radius()):
+				hero.hurt(hero_damage)
 	if is_instance_valid(hazards_node):
 		var hazards_parent := hazards_node as Node
 		if hazards_parent.get_parent() != null:

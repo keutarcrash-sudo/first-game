@@ -15,7 +15,7 @@ var _radius: float
 var _crystal_damage: float
 var _hero_damage: float
 var _crystal: Crystal
-var _hero: Hero
+var _roster: HeroRoster
 var _impact: ImpactFeedback
 var _hazards_parent: Node
 var _state: GameState
@@ -25,13 +25,13 @@ var _fusing := false
 
 
 ## [param type] is a validated kamikaze entry of [EnemyTypes]; zones are added to [param hazards_parent].
-func _init(type: Dictionary, crystal: Crystal, hero: Hero, impact: ImpactFeedback, hazards_parent: Node, state: GameState) -> void:
+func _init(type: Dictionary, crystal: Crystal, roster: HeroRoster, impact: ImpactFeedback, hazards_parent: Node, state: GameState) -> void:
 	_fuse = type["fuse"]
 	_radius = type["radius"]
 	_crystal_damage = type["crystal_damage"]
 	_hero_damage = type["hero_damage"]
 	_crystal = crystal
-	_hero = hero
+	_roster = roster
 	_impact = impact
 	_hazards_parent = hazards_parent
 	_state = state
@@ -71,12 +71,13 @@ func cancel() -> void:
 func _on_impacted(center: Vector2) -> void:
 	_fusing = false
 	_zone = null
-	var hero_hit: bool = is_instance_valid(_hero) and TelegraphZone.hits_body(center, _radius, _hero.global_position, _hero.body_radius())
 	if is_instance_valid(_crystal):
 		_crystal.take_damage(_crystal_damage)
 	var hero_hurt := false
-	if hero_hit:
-		hero_hurt = _hero.hurt(_hero_damage)
+	for hero: Hero in _roster.all():  # One explosion hurts every hero in the circle.
+		if TelegraphZone.hits_body(center, _radius, hero.global_position, hero.body_radius()):
+			if hero.hurt(_hero_damage):
+				hero_hurt = true
 	if is_instance_valid(_hazards_parent) and _hazards_parent.get_parent() != null:
 		PopBurst.spawn(_hazards_parent.get_parent(), center, BOOM_WORD, BOOM_COLOR, _radius)
 	if is_instance_valid(_impact):

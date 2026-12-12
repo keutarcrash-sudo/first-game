@@ -27,7 +27,7 @@ var _enemies_parent: Node
 var _spawn_rect: Rect2
 var _types: EnemyTypes
 var _sheets: Dictionary = {}  # Type id -> SpriteSheet.
-var _hero: Hero
+var _roster: HeroRoster
 var _impact: ImpactFeedback
 var _hazards_parent: Node
 var _game_state: GameState
@@ -64,12 +64,12 @@ func setup(curve: WaveCurve, stats: DefenceStats, field_rect: Rect2, crystal: Cr
 
 ## Gives the spawner the enemy types of the waves ([param sheets]: type id -> SpriteSheet, each
 ## loaded once by the caller, also used for the death animation), what the types need
-## ([param hero], [param impact], [param rng] for the artillery's aim) and the node that
+## ([param roster], [param impact], [param rng] for the artillery's aim) and the node that
 ## holds the announced attacks ([param hazards_parent], which vanish when [param game_state] leaves COMBAT). Call once, after [method setup].
-func set_enemy_types(types: EnemyTypes, sheets: Dictionary, hero: Hero, impact: ImpactFeedback, hazards_parent: Node, game_state: GameState, rng: RandomNumberGenerator) -> void:
+func set_enemy_types(types: EnemyTypes, sheets: Dictionary, roster: HeroRoster, impact: ImpactFeedback, hazards_parent: Node, game_state: GameState, rng: RandomNumberGenerator) -> void:
 	_types = types
 	_sheets = sheets
-	_hero = hero
+	_roster = roster
 	_impact = impact
 	_hazards_parent = hazards_parent
 	_game_state = game_state
@@ -179,7 +179,7 @@ func _spawn_enemy() -> void:
 func _spawn_type(type: Dictionary) -> void:
 	var enemy := Enemy.new()
 	enemy.setup(_stats, _stats.enemy_base_hp * _hp_multiplier, _random_spawn_point(), _crystal)
-	enemy.setup_type(type, _hero, _impact, _hazards_parent, _game_state, _field_rect, _rng)
+	enemy.setup_type(type, _roster, _impact, _hazards_parent, _game_state, _field_rect, _rng)
 	enemy.set_modifiers(_modifiers)
 	enemy.set_frozen_vulnerability(_frozen_vulnerability)
 	enemy.set_damage_numbers(_damage_numbers)

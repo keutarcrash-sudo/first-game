@@ -113,6 +113,7 @@ var _cheats: DebugCheats  # Mode test shortcuts, debug builds only (null otherwi
 @onready var _towers: Node2D = $Towers
 @onready var _placer: TowerPlacer = $TowerPlacer
 @onready var _hero: Hero = $Hero
+var _roster := HeroRoster.new()  # Every hero of the game; camera, HUD, cards and abilities stay on _hero (the local one).
 @onready var _bullets: Node2D = $Bullets
 @onready var _enemies: Node2D = $Enemies
 @onready var _crystal: Crystal = $Crystal
@@ -169,6 +170,7 @@ func _ready() -> void:
 	_rng.randomize()
 	_world_run = WorldRun.new(curve.waves_per_world)
 	_world_run.start_world(_map_generator.generate(_rng))
+	_roster.add(_hero)
 	_hero.setup(stats, _field_rect, _bullets, rules)
 	_hero.set_visual(default_sheet, _visuals.height("hero"))
 	_crystal.global_position = _field_rect.get_center()
@@ -214,7 +216,7 @@ func _ready() -> void:
 	var gold_field := GoldField.new()
 	add_child(gold_field)
 	move_child(gold_field, _enemies.get_index())
-	gold_field.setup(_state, _hero, economy, modifiers)
+	gold_field.setup(_state, _roster, economy, modifiers)
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: gold_field.clear())
 	var gold_fx := GoldPickupFx.new()
 	add_child(gold_fx)
@@ -245,7 +247,7 @@ func _ready() -> void:
 	_impact = ImpactFeedback.new()
 	add_child(_impact)
 	_impact.setup(impact_stats, _camera, _state)
-	_spawner.set_enemy_types(enemy_types, enemy_sheets, _hero, _impact, hazards, _state, _rng)
+	_spawner.set_enemy_types(enemy_types, enemy_sheets, _roster, _impact, hazards, _state, _rng)
 	_spawner.set_tower_targets(_towers)  # Saboteurs attack the placed towers (towers T3).
 	# Floating damage numbers are optional: a missing or invalid damage_numbers.json
 	# (error already logged) only leaves the hits without numbers.
@@ -295,7 +297,7 @@ func _ready() -> void:
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: designator.clear())
 	_reserve = TowerReserve.new(towers)  # Empty at the start of a run.
 	_placer.setup(towers, _state, _field_rect, _crystal, _towers, _enemies, _bullets, rules, modifiers, designator, _reserve)
-	_placer.set_hero(_hero)  # The hero revives the wrecked towers (towers T3).
+	_placer.set_heroes(_roster)  # The hero revives the wrecked towers (towers T3).
 	var tower_sheets: Dictionary = {}  # Tower id -> SpriteSheet; a tower whose sheet fails is shown without an image.
 	for def: TowerDef in towers.defs() + towers.legendary_defs():  # Legendaries reuse a sheet (towers T2d).
 		var tower_sheet: SpriteSheet = _sheet_for(def.sheet_path)

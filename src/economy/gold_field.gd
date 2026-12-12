@@ -1,5 +1,5 @@
 ## Gold on the ground (étape 2). Dead enemies drop coins here; a coin is picked
-## up (gold added to the [GameState]) when the hero comes within the pickup
+## up (gold added to the [GameState]) when a hero comes within the pickup
 ## radius, and disappears after its lifetime, blinking during the last seconds.
 ## Coins are plain data, drawn by this single node.
 class_name GoldField
@@ -14,25 +14,26 @@ const COIN_OUTLINE_COLOR := Color(1.0, 0.97, 0.7)
 const BLINK_PERIOD := 0.25
 
 var _state: GameState
-var _hero: Node2D
+var _roster: HeroRoster
 var _economy: EconomyStats
 var _modifiers: PlayerModifiers
 var _coins: Array[Dictionary] = []  # { position: Vector2, amount: int, age: float }
 
 
 ## Gives the field its dependencies; [param modifiers] adds the pickup radius and lifetime cards. Call once.
-func setup(state: GameState, hero: Node2D, economy: EconomyStats, modifiers: PlayerModifiers) -> void:
+func setup(state: GameState, roster: HeroRoster, economy: EconomyStats, modifiers: PlayerModifiers) -> void:
 	_modifiers = modifiers
 	_state = state
-	_hero = hero
+	_roster = roster
 	_economy = economy
 
 
 func _physics_process(delta: float) -> void:
 	if _economy == null or _coins.is_empty():
 		return
-	var hero_valid: bool = is_instance_valid(_hero)
-	var hero_position: Vector2 = _hero.global_position if hero_valid else Vector2.ZERO
+	var hero_positions: Array[Vector2] = []
+	for hero: Hero in _roster.all():
+		hero_positions.append(hero.global_position)
 	var radius: float = _economy.pickup_radius * _modifiers.pickup_radius_factor()
 	var radius_squared: float = radius * radius
 	var kept: Array[Dictionary] = []
@@ -45,7 +46,7 @@ func _physics_process(delta: float) -> void:
 		if age >= lifetime:
 			changed = true
 			continue
-		if hero_valid and (coin["position"] as Vector2).distance_squared_to(hero_position) <= radius_squared:
+		if _any_within(coin["position"], hero_positions, radius_squared):  # First hero in range picks it: gold added once.
 			_state.add_gold(coin["amount"])
 			coin_collected.emit(coin["position"], coin["amount"])  # Global position: the field stays at the origin.
 			changed = true
@@ -56,6 +57,13 @@ func _physics_process(delta: float) -> void:
 	_coins = kept
 	if changed:
 		queue_redraw()
+
+
+func _any_within(at: Vector2, positions: Array[Vector2], radius_squared: float) -> bool:
+	for position: Vector2 in positions:
+		if at.distance_squared_to(position) <= radius_squared:
+			return true
+	return false
 
 
 func _draw() -> void:
