@@ -6,6 +6,8 @@
 
 ## Priorité actuelle : la coop
 
+**Où on en est (2026-12-12)** : brainstorming fait, design écrit : `docs/superpowers/specs/2026-12-12-coop-design.md` (en relecture par l'utilisateur). Décidé : en ligne, chacun chez soi, 2 à 3 joueurs (3 héros existants, doublons permis) ; modes « Dictat pur » (le créateur décide tout) et « Démocrachie » (moyenne des positions, votes à la majorité, hasard en cas d'égalité) dès le début ; quadrillage bataille navale ; cagnotte d'or d'équipe ; mort = retour instantané payé par la cagnotte puis par les PV du cristal ; progression personnelle solo + coop ; liaison directe WebRTC (hôte = créateur). Prochaine étape : relecture du design, puis `superpowers:writing-plans` pour l'étape 1 (salon et connexion). `game-brief.md` mis à jour.
+
 L'utilisateur veut jouer avec des potes : « ce qui me fait vibrer, c'est de jouer avec des potes », « j'ai pensé ce jeu pour jouer à plusieurs », un ami a testé et veut jouer ensemble ; « le projet va se décider beaucoup autour de ça ».
 - Lancer `superpowers:brainstorming` sur la coop : locale (même écran) ou en ligne, nombre de joueurs, ce qui est partagé (cristal, or, cartes, tours, arbre), web (itch.io) ou PC, faisabilité dans Godot 4.7.2 sur le code solo existant.
 - `design/game-brief.md` dit « Pas de multijoueur » : c'est à revoir avec l'utilisateur (il a demandé la coop en priorité).
