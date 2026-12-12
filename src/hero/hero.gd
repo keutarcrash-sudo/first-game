@@ -44,6 +44,7 @@ var _bullet_color := HeroBullet.COLOR
 var _min_position: Vector2
 var _max_position: Vector2
 var _aim_direction := Vector2.RIGHT
+var _input: HeroInput
 var _fire_cooldown := 0.0
 var _dash_direction := Vector2.ZERO
 var _dash_speed := 0.0
@@ -166,8 +167,25 @@ func body_radius() -> float:
 ## Current movement direction from the move_* actions (length up to 1),
 ## [code]Vector2.ZERO[/code] when no key is held.
 func move_direction() -> Vector2:
-	# get_vector caps the length at 1, so diagonals are as fast as straight lines.
-	return Input.get_vector(&"move_left", &"move_right", &"move_up", &"move_down")
+	return input().move_vector()
+
+
+## What the hero reads its movement and aim from (a [LocalHeroInput] on itself by default).
+func input() -> HeroInput:
+	if _input == null:
+		_input = LocalHeroInput.new(self)
+	return _input
+
+
+## Replaces the hero's input (for example with a [RemoteHeroInput] for a remote player).
+func set_input(new_input: HeroInput) -> void:
+	_input = new_input
+
+
+## Places the hero at [param new_position], kept inside the arena, with no movement step.
+## Used for heroes driven by a remote player's reported position.
+func set_remote_position(new_position: Vector2) -> void:
+	global_position = new_position.clamp(_min_position, _max_position)
 
 
 ## Jumps [param distance] pixels along [param direction] (normalised here) at constant
@@ -226,7 +244,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_still_time += delta
 
-	var to_mouse: Vector2 = get_global_mouse_position() - global_position
+	var to_mouse: Vector2 = input().aim_point() - global_position
 	if to_mouse != Vector2.ZERO:
 		_aim_direction = to_mouse.normalized()
 
