@@ -235,6 +235,20 @@ func _run() -> String:
 		return "host signaling lost message (got %s)" % [_events]
 	_cleanup(pair)
 
+	# After launch the host ignores a signaling loss: no end, peer still installed.
+	pair = _make()
+	session = pair[0]
+	signaling = pair[1]
+	session.host()
+	signaling.room_created.emit("KX7Q", 1)
+	session.mark_launched()
+	signaling.disconnected.emit()
+	if _events != ["hosting:KX7Q"]:
+		return "launched host ignores signaling loss (got %s)" % [_events]
+	if session.multiplayer.multiplayer_peer == null:
+		return "launched host keeps its peer"
+	_cleanup(pair)
+
 	# A guest keeps going when only its signaling socket drops.
 	pair = _make()
 	session = pair[0]

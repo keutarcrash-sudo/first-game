@@ -246,10 +246,16 @@ func _on_peer_disconnected(peer_id: int) -> void:
 func _log_tick() -> void:
 	if not _has_peers():
 		return
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d" % [
+	# `guests=` (peer:x,y;peer:x,y) lets the browser test see where each guest hero is on the host.
+	var guest_pos: PackedStringArray = []
+	for peer_id: int in _guests:
+		var hero: Hero = _guests[peer_id]["hero"]
+		if is_instance_valid(hero):
+			guest_pos.append("%d:%d,%d" % [peer_id, roundi(hero.global_position.x), roundi(hero.global_position.y)])
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s" % [
 		_roster.all().size(),
 		_enemies_parent.get_child_count() if _enemies_parent != null else 0,
-		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number])
+		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number, ";".join(guest_pos)])
 
 
 # --- Heroes and the provisional death rule -----------------------------------------------------------

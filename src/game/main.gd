@@ -438,6 +438,7 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 func _on_coop_session_lost(message: String) -> void:
 	if _coop_guest == null or _lost:
 		return
+	print("[coop] session lost: %s" % message)
 	_lost = true
 	get_tree().paused = true
 	_death_screen.open_guest(message, _state.wave_number)

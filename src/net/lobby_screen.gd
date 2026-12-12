@@ -386,6 +386,8 @@ func _on_state_changed(state: LobbyState) -> void:
 
 func _on_launched(state: LobbyState) -> void:
 	_show_view(View.LAUNCHED)
+	if _session != null:
+		_session.mark_launched()
 	visible = false
 	coop_started.emit(state, _is_host, multiplayer.get_unique_id())
 

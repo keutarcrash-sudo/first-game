@@ -36,6 +36,8 @@ var _rtc: MultiplayerPeer = null
 var _is_host: bool = false
 var _code: String = ""
 var _active: bool = false
+## The game started: the WebRTC links carry everything, so a signaling loss no longer matters.
+var _launched: bool = false
 ## peer id -> {"conn": WebRTCPeerConnection, "connected": bool}
 var _links: Dictionary = {}
 
@@ -56,7 +58,9 @@ func setup(config: NetConfig, signaling: SignalingClient, peer_factory: Callable
 	_signaling.peer_joined.connect(_on_peer_joined)
 	_signaling.peer_left.connect(_on_peer_left)
 	_signaling.signal_received.connect(_on_signal_received)
-	_signaling.host_left.connect(func() -> void: _end(MSG_HOST_LEFT))
+	_signaling.host_left.connect(func() -> void:
+		if not _launched:
+			_end(MSG_HOST_LEFT))
 	_signaling.disconnected.connect(_on_signaling_disconnected)
 	_signaling.room_error.connect(_on_room_error)
 	_signaling.failed.connect(func() -> void: _end(MSG_UNREACHABLE))
@@ -80,6 +84,13 @@ func join(code: String) -> void:
 	_active = true
 	_signaling.connect_to(_config.signaling_url)
 	_signaling.join_room(code)
+
+
+## Call once the game has launched: from then on a closed signaling socket
+## (or the server saying the host left) is only logged; the multiplayer peer stays up.
+## A real host departure still ends the session through the peer ([signal Multiplayer.server_disconnected]).
+func mark_launched() -> void:
+	_launched = true
 
 
 ## Leaves the room and tears the links down. Emits nothing.
@@ -201,6 +212,9 @@ func _drop(id: int) -> void:
 ## The signaling socket closed after the room existed. The host's room is gone
 ## for newcomers, so the session ends; a guest keeps its direct link to the host.
 func _on_signaling_disconnected() -> void:
+	if _launched:
+		print("[coop] signaling closed after launch")
+		return
 	if _is_host:
 		_end(MSG_SERVER_LOST)
 
