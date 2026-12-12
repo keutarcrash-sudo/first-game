@@ -98,7 +98,8 @@ const shot = (p, name) => p.screenshot({ path: path.join(EVIDENCE, `coop-etape1-
   await sleep(800);
   await click(host, [HOST.mode[0], HOST.mode[1] + 64]); // popup: 2nd item sits 64 px below the dropdown
   await sleep(1500);
-  check(await waitLog(g1, /view=lobby/), 'guest still in lobby after mode change');
+  check(await waitLog(g1, /state players=3 mode=democrachie ready=3/, 10000), 'guest receives mode=democrachie with 3 players, all ready');
+  check(await waitLog(host, /state players=3 mode=democrachie ready=3/, 10000), 'host state shows mode=democrachie, 3 ready');
   await shot(host, 'salon-hote-3-joueurs');
   await shot(g1, 'salon-invite');
 

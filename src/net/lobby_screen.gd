@@ -232,6 +232,11 @@ func _show_error(message: String) -> void:
 
 func _refresh_lobby(state: LobbyState) -> void:
 	_code_label.text = _code
+	var ready_count: int = 0
+	for entry: Dictionary in state.players():
+		if entry["ready"]:
+			ready_count += 1
+	print("[coop] state players=%d mode=%s ready=%d" % [state.players().size(), state.mode_id, ready_count])
 	var me: int = multiplayer.get_unique_id()
 	var my_spec: String = ""
 	var my_ready: bool = false
@@ -302,6 +307,7 @@ func _start_session() -> void:
 	add_child(_session)
 	_session.setup(_config, _signaling, func() -> WebRTCPeerConnection: return WebRTCPeerConnection.new())
 	_session.hosting.connect(_on_hosting)
+	_session.room_joined.connect(_on_room_joined)
 	_session.joined.connect(_on_joined)
 	_session.player_connected.connect(_on_player_connected)
 	_session.player_disconnected.connect(_on_player_disconnected)
@@ -358,10 +364,13 @@ func _on_hosting(code: String) -> void:
 	_refresh_lobby(_sync.state)
 
 
+func _on_room_joined(_code_joined: String) -> void:
+	_waiting_label.text = GUEST_WAITING_TEXT
+
+
 func _on_joined(code: String) -> void:
 	_code = code
 	_awaiting_first_state = true
-	_waiting_label.text = GUEST_WAITING_TEXT
 	_show_view(View.WAITING)
 
 

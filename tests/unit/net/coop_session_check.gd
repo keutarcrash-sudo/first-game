@@ -223,4 +223,34 @@ func _run() -> String:
 	if _events != ["ended:Connexion directe impossible"]:
 		return "guest timeout message (got %s)" % [_events]
 	_cleanup(pair)
+
+	# Host loses only its signaling socket after the room exists -> ends.
+	pair = _make()
+	session = pair[0]
+	signaling = pair[1]
+	session.host()
+	signaling.room_created.emit("KX7Q", 1)
+	signaling.disconnected.emit()
+	if _events != ["hosting:KX7Q", "ended:Connexion au serveur perdue"]:
+		return "host signaling lost message (got %s)" % [_events]
+	_cleanup(pair)
+
+	# A guest keeps going when only its signaling socket drops.
+	pair = _make()
+	session = pair[0]
+	signaling = pair[1]
+	session.join("KX7Q")
+	signaling.room_joined.emit("KX7Q", 2)
+	signaling.disconnected.emit()
+	if not _events.is_empty():
+		return "guest ignores signaling loss (got %s)" % [_events]
+	_cleanup(pair)
+
+	# Server answers busy -> French message.
+	pair = _make()
+	(pair[0] as CoopSession).host()
+	(pair[1] as SignalingClient).room_error.emit("busy")
+	if _events != ["ended:Serveur occupé, réessaie"]:
+		return "busy message (got %s)" % [_events]
+	_cleanup(pair)
 	return ""

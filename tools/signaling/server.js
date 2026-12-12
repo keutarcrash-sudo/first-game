@@ -7,6 +7,8 @@ const { WebSocketServer, WebSocket } = require("ws");
 
 const DEFAULT_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const PING_INTERVAL_MS = 25000;
+const MAX_PAYLOAD_BYTES = 64 * 1024;
+const MAX_CODE_TRIES = 100;
 
 /**
  * Demarre le serveur.
@@ -29,7 +31,7 @@ async function createServer(options = {}) {
 
   /** @type {Map<string, {host: WebSocket, guests: Map<number, WebSocket>, nextId: number, locked: boolean}>} */
   const rooms = new Map();
-  const wss = new WebSocketServer({ port });
+  const wss = new WebSocketServer({ port, maxPayload: MAX_PAYLOAD_BYTES });
   await new Promise((resolve, reject) => {
     wss.once("listening", resolve);
     wss.once("error", reject);
@@ -40,7 +42,7 @@ async function createServer(options = {}) {
   }
 
   function drawCode() {
-    for (;;) {
+    for (let tries = 0; tries < MAX_CODE_TRIES; tries++) {
       let code = "";
       for (let i = 0; i < codeLength; i++) {
         const index = Math.min(codeAlphabet.length - 1, Math.floor(rng() * codeAlphabet.length));
@@ -48,6 +50,7 @@ async function createServer(options = {}) {
       }
       if (!rooms.has(code)) return code;
     }
+    return null;
   }
 
   function normalizeCode(raw) {
@@ -57,6 +60,7 @@ async function createServer(options = {}) {
   function onCreate(ws) {
     if (ws.room) return send(ws, { type: "error", reason: "bad_request" });
     const code = drawCode();
+    if (code === null) return send(ws, { type: "error", reason: "busy" });
     rooms.set(code, { host: ws, guests: new Map(), nextId: 2, locked: false });
     ws.room = code;
     ws.peerId = 1;

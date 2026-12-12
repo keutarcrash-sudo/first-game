@@ -7,6 +7,8 @@ extends Node
 
 ## Host side: the room exists, guests can join with [param code].
 signal hosting(code: String)
+## Guest side: the server accepted us; the direct link to the host is still being built.
+signal room_joined(code: String)
 ## Guest side: the direct link to the host is up.
 signal joined(code: String)
 ## Host side: the guest [param peer_id] is directly connected.
@@ -22,6 +24,8 @@ const MSG_STARTED := "Partie déjà lancée"
 const MSG_UNREACHABLE := "Serveur injoignable"
 const MSG_NO_DIRECT := "Connexion directe impossible"
 const MSG_HOST_LEFT := "L'hôte a quitté la partie"
+const MSG_SERVER_LOST := "Connexion au serveur perdue"
+const MSG_BUSY := "Serveur occupé, réessaie"
 const MSG_SERVER_ERROR := "Erreur du serveur"
 
 var _config: NetConfig = null
@@ -53,6 +57,7 @@ func setup(config: NetConfig, signaling: SignalingClient, peer_factory: Callable
 	_signaling.peer_left.connect(_on_peer_left)
 	_signaling.signal_received.connect(_on_signal_received)
 	_signaling.host_left.connect(func() -> void: _end(MSG_HOST_LEFT))
+	_signaling.disconnected.connect(_on_signaling_disconnected)
 	_signaling.room_error.connect(_on_room_error)
 	_signaling.failed.connect(func() -> void: _end(MSG_UNREACHABLE))
 	multiplayer.peer_connected.connect(_on_peer_connected)
@@ -112,6 +117,7 @@ func _on_room_joined(code: String, my_id: int) -> void:
 	rtc.call("create_client", my_id)
 	_install(rtc)
 	_add_link(1)
+	room_joined.emit(code)
 
 
 func _on_peer_joined(id: int) -> void:
@@ -192,11 +198,19 @@ func _drop(id: int) -> void:
 	player_disconnected.emit(id)
 
 
+## The signaling socket closed after the room existed. The host's room is gone
+## for newcomers, so the session ends; a guest keeps its direct link to the host.
+func _on_signaling_disconnected() -> void:
+	if _is_host:
+		_end(MSG_SERVER_LOST)
+
+
 func _on_room_error(reason: String) -> void:
 	match reason:
 		"not_found": _end(MSG_NOT_FOUND)
 		"full": _end(MSG_FULL)
 		"started": _end(MSG_STARTED)
+		"busy": _end(MSG_BUSY)
 		_: _end(MSG_SERVER_ERROR)
 
 

@@ -211,3 +211,19 @@ test("collision de code : nouveau tirage", () => {
     assert.equal(b.created.code, "BBBB");
   }, { rng });
 });
+
+test("message trop gros -> connexion fermee", () => withServer(async (_s, open) => {
+  const c = await open();
+  const closed = c.closed();
+  c.send("x".repeat(70 * 1024));
+  await closed;
+  assert.equal(c.ws.readyState, WebSocket.CLOSED);
+}));
+
+test("tous les codes pris -> error busy, sans boucler", () => withServer(async (_s, open) => {
+  const a = await makeRoom(open); // rng fige : toujours AAAA
+  assert.equal(a.created.code, "AAAA");
+  const b = await open();
+  b.send({ type: "create" });
+  assert.deepEqual(await b.next(), { type: "error", reason: "busy" });
+}, { rng: () => 0 }));

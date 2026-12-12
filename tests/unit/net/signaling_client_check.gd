@@ -122,6 +122,22 @@ func _run() -> String:
 	if not hl[0]:
 		return "host_left on host close"
 
+	# Host's server dies after the room exists -> disconnected (not failed).
+	var port2: int = _free_port()
+	OS.set_environment("PORT", str(port2))
+	var pid2: int = OS.create_process("node", [server_js])
+	await create_timer(1.0).timeout
+	var lone := _client()
+	lone.connect_to("ws://127.0.0.1:%d" % port2)
+	lone.create_room()
+	var made: Array = await _wait(lone.room_created)
+	var failed_seen: Array = [false]
+	lone.failed.connect(func() -> void: failed_seen[0] = true)
+	OS.kill(pid2)
+	var dc: Array = await _wait(lone.disconnected)
+	if not made[0] or not dc[0] or failed_seen[0]:
+		return "server killed after room -> disconnected only"
+
 	var dead := _client()
 	dead.connect_to("ws://127.0.0.1:%d" % _free_port())
 	dead.create_room()

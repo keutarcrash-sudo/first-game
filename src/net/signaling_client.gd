@@ -17,11 +17,13 @@ signal signal_received(from_id: int, data: Dictionary)
 ## The host closed the room.
 signal host_left()
 ## The server refused a request ([code]not_found[/code], [code]full[/code],
-## [code]started[/code] or [code]bad_request[/code]).
+## [code]started[/code], [code]busy[/code] or [code]bad_request[/code]).
 signal room_error(reason: String)
 ## The server could not be reached, did not answer in time, or the link closed
 ## before a room existed.
 signal failed()
+## The link to the server closed after a room existed (not emitted by [method close]).
+signal disconnected()
 
 ## Seconds to wait for the server to answer before emitting [signal failed].
 var connect_timeout: float = 10.0
@@ -101,7 +103,9 @@ func _process(delta: float) -> void:
 		WebSocketPeer.STATE_CLOSED:
 			var was_in_room: bool = _in_room
 			close()
-			if not was_in_room:
+			if was_in_room:
+				disconnected.emit()
+			else:
 				failed.emit()
 			return
 	if _socket != null and not _in_room:
