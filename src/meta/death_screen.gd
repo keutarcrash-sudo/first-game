@@ -12,6 +12,8 @@ extends CanvasLayer
 signal tree_pressed
 ## Emitted when the player clicks « Rejouer ».
 signal replay_pressed
+## Emitted when the player clicks « Retour au menu » (co-op guest end screen only).
+signal menu_pressed
 
 const SCREEN_LAYER := 20  # Above the HUD (1) and the card choice screen (10).
 const DIM_COLOR := Color(0.0, 0.0, 0.05, 0.9)
@@ -29,6 +31,10 @@ const LEVEL_BAR_WIDTH := 420.0
 var _wave_label: Label
 var _crystals_label: Label
 var _level_bar: HeroLevelBar
+var _title_label: Label
+var _tree_button: Button
+var _replay_button: Button
+var _menu_button: Button
 
 
 func _init() -> void:
@@ -57,7 +63,8 @@ func setup() -> void:
 	column.add_theme_constant_override(&"separation", COLUMN_SEPARATION)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(column)
-	column.add_child(_make_label("Défaite", TITLE_FONT_SIZE, TITLE_COLOR))
+	_title_label = _make_label("Défaite", TITLE_FONT_SIZE, TITLE_COLOR)
+	column.add_child(_title_label)
 	_wave_label = _make_label("", INFO_FONT_SIZE, TEXT_COLOR)
 	column.add_child(_wave_label)
 	_crystals_label = _make_label("", INFO_FONT_SIZE, CRYSTALS_COLOR)
@@ -71,8 +78,13 @@ func setup() -> void:
 	buttons.add_theme_constant_override(&"separation", BUTTON_SEPARATION)
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	column.add_child(buttons)
-	buttons.add_child(_make_button("Arbre", tree_pressed.emit))
-	buttons.add_child(_make_button("Rejouer", replay_pressed.emit))
+	_tree_button = _make_button("Arbre", tree_pressed.emit)
+	buttons.add_child(_tree_button)
+	_replay_button = _make_button("Rejouer", replay_pressed.emit)
+	buttons.add_child(_replay_button)
+	_menu_button = _make_button("Retour au menu", menu_pressed.emit)
+	_menu_button.visible = false
+	buttons.add_child(_menu_button)
 
 
 ## Shows the screen for a game that reached wave [param wave_reached] and
@@ -87,6 +99,19 @@ func open(wave_reached: int, crystals_earned: int, progress_before: Dictionary =
 	_level_bar.visible = not progress_after.is_empty()
 	if _level_bar.visible:
 		_level_bar.animate_to(progress_after if progress_before.is_empty() else progress_before, progress_after)
+
+
+## Shows the end screen of a co-op guest: [param title] (e.g. « Défaite — vague 4 »), the wave reached
+## and only « Retour au menu » (no crystals, no skill web, no replay: the host decides).
+func open_guest(title: String, wave_reached: int) -> void:
+	_title_label.text = title
+	_wave_label.text = "Vague atteinte : %d" % wave_reached
+	_crystals_label.visible = false
+	_level_bar.visible = false
+	_tree_button.visible = false
+	_replay_button.visible = false
+	_menu_button.visible = true
+	visible = true
 
 
 func _make_button(text: String, on_pressed: Callable) -> Button:

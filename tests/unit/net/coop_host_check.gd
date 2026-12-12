@@ -149,8 +149,23 @@ func _run() -> String:
 	if guest_hero == null or roster.all().size() != 2:
 		return "guest hero added to the roster"
 
+	# Nothing is sent before the guest says it is ready; the path announced meanwhile is resent once.
+	await _wait(0.3)
+	if guest.snapshots.size() != 0:
+		return "no snapshot before ready: %d" % guest.snapshots.size()
+	var path := CrystalPath.new()
+	path.points = PackedVector2Array([Vector2(0.0, 0.0), Vector2(100.0, 100.0)])
+	host.announce_path(path)
+	guest.send_ready()
+	guest.send_ready()
+	await _wait(0.1)
+	guest.send_ready()
+	await _wait(0.2)
+	if guest.count(&"path_set") != 1:
+		return "ready honoured once: path_set x%d" % guest.count(&"path_set")
+
 	# Snapshots with 2 heroes arrive.
-	await _wait(0.6)
+	await _wait(0.4)
 	if guest.snapshots.size() < 5:
 		return "snapshots received: %d" % guest.snapshots.size()
 	var snap: WorldSnapshot = guest.snapshots[guest.snapshots.size() - 1]
@@ -239,4 +254,15 @@ func _run() -> String:
 	var ended: Array = guest.last(&"run_ended")
 	if ended != [false, state.wave_number]:
 		return "run_ended: %s" % str(ended)
+	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
+
+
+## The guest's connection drops: its hero leaves the roster and is freed.
+func _check_guest_leaves(host: CoopHost, roster: HeroRoster, guest_hero: Hero, guest_id: int, client: ENetMultiplayerPeer) -> String:
+	client.close()
+	await _wait(0.5)
+	if roster.all().size() != 1 or host.hero_of(guest_id) != null:
+		return "guest hero removed from the roster on disconnect"
+	if is_instance_valid(guest_hero) and not guest_hero.is_queued_for_deletion():
+		return "guest hero freed on disconnect"
 	return ""

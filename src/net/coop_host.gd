@@ -28,6 +28,8 @@ const RESPAWN_FRACTION := 0.5
 const SHOT_SOURCE_RADIUS := 24.0
 ## Gap below the crystal where a hero respawns, added to the two radii.
 const RESPAWN_GAP := 10.0
+## Seconds between two `[coop] tick` log lines (read by the browser test).
+const LOG_INTERVAL := 2.0
 ## Tolerance on a tower's life fraction before a change is announced.
 const TOWER_HP_STEP := 0.01
 
@@ -42,7 +44,7 @@ var _towers_parent: Node
 var _hazards_parent: Node
 var _bullets_parent: Node
 var _ids := NetIds.new()
-var _guests: Dictionary = {}  # peer_id -> {hero, input, last_ms, last_pos, moving, fresh}
+var _guests: Dictionary = {}  # peer_id -> {hero, input, last_ms, last_pos, moving, fresh, ready}
 var _hero_peers: Dictionary = {}  # Hero -> peer_id (the host's own hero included)
 var _coins: Dictionary = {}  # coin id -> [x, y, amount]
 var _towers: Dictionary = {}  # net id -> Tower
@@ -51,6 +53,7 @@ var _zones: Dictionary = {}  # net id -> true while announced
 var _type_index: Dictionary = {}  # type id (String) -> int
 var _last_path: PackedVector2Array = PackedVector2Array()
 var _elapsed := 0.0
+var _log_elapsed := 0.0
 var _ended := false
 
 
@@ -96,9 +99,10 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		slot += 1
 		hero.global_position = _respawn_position(hero, slot)
 		input.aim = hero.global_position
-		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": Time.get_ticks_msec(), "last_pos": hero.global_position, "moving": false, "fresh": true}
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": Time.get_ticks_msec(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false}
 		_watch_hero(hero, peer_id)
 	_crystal.destroyed.connect(_on_crystal_destroyed)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	if _gold_field != null:
 		_gold_field.coin_added.connect(_on_coin_added)
 		_gold_field.coin_removed.connect(_on_coin_removed)
@@ -162,10 +166,16 @@ func send_snapshot() -> void:
 	if _ended or not _has_peers():
 		return
 	_refresh_towers()
-	_snapshot.rpc(build_snapshot().to_wire())
+	var wire: Array = build_snapshot().to_wire()
+	for peer_id: int in _ready_peers():
+		_snapshot.rpc_id(peer_id, wire)
 
 
 func _process(delta: float) -> void:
+	_log_elapsed += delta
+	if _log_elapsed >= LOG_INTERVAL:
+		_log_elapsed = 0.0
+		_log_tick()
 	_elapsed += delta
 	if _elapsed >= SNAPSHOT_INTERVAL:
 		_elapsed = fposmod(_elapsed, SNAPSHOT_INTERVAL)
@@ -205,8 +215,9 @@ static func _is_sane(v: Vector2) -> bool:
 
 
 func _on_guest_ready(peer_id: int) -> void:
-	if not _guests.has(peer_id):
-		return
+	if not _guests.has(peer_id) or _guests[peer_id]["ready"]:
+		return  # Unknown, or already served: the guest repeats its call until a snapshot arrives.
+	_guests[peer_id]["ready"] = true
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -215,6 +226,30 @@ func _on_guest_ready(peer_id: int) -> void:
 	for id: int in _coins:
 		var coin: Array = _coins[id]
 		_event.rpc_id(peer_id, &"coin_dropped", [id, coin[0], coin[1], coin[2]])
+	if _ended:
+		_event.rpc_id(peer_id, &"run_ended", [false, _state.wave_number])
+
+
+## A guest left: its hero leaves the roster and the world; the game goes on for the others.
+func _on_peer_disconnected(peer_id: int) -> void:
+	if not _guests.has(peer_id):
+		return
+	var hero: Hero = _guests[peer_id]["hero"]
+	_guests.erase(peer_id)
+	if is_instance_valid(hero):
+		_hero_peers.erase(hero)
+		_roster.remove(hero)
+		hero.queue_free()
+	print("[coop] guest left peer=%d heroes=%d" % [peer_id, _roster.all().size()])
+
+
+func _log_tick() -> void:
+	if not _has_peers():
+		return
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d" % [
+		_roster.all().size(),
+		_enemies_parent.get_child_count() if _enemies_parent != null else 0,
+		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number])
 
 
 # --- Heroes and the provisional death rule -----------------------------------------------------------
@@ -402,10 +437,23 @@ func _watch(parent: Node, entered: Callable, exiting: Callable) -> void:
 		entered.call(child)
 
 
+## Guests that sent `_guest_ready` and are still connected: the only ones that receive snapshots and
+## events (their CoopNet node exists).
+func _ready_peers() -> Array[int]:
+	var result: Array[int] = []
+	if not is_inside_tree() or multiplayer.multiplayer_peer == null:
+		return result
+	var connected: PackedInt32Array = multiplayer.get_peers()
+	for peer_id: int in _guests:
+		if _guests[peer_id]["ready"] and connected.has(peer_id):
+			result.append(peer_id)
+	return result
+
+
 func _has_peers() -> bool:
-	return is_inside_tree() and multiplayer.multiplayer_peer != null and not multiplayer.get_peers().is_empty()
+	return not _ready_peers().is_empty()
 
 
 func _send_event(event_name: StringName, args: Array) -> void:
-	if _has_peers():
-		_event.rpc(event_name, args)
+	for peer_id: int in _ready_peers():
+		_event.rpc_id(peer_id, event_name, args)

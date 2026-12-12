@@ -12,6 +12,11 @@ signal run_ended(victory: bool, wave_number: int)
 
 ## Seconds between two inputs sent to the host (30 per second).
 const SEND_INTERVAL := 1.0 / 30.0
+## Seconds between two `_guest_ready` calls while no snapshot has arrived (the host's node may
+## not exist yet when the first one is sent).
+const READY_RETRY_INTERVAL := 0.5
+## Seconds between two `[coop] tick` log lines (read by the browser test).
+const LOG_INTERVAL := 2.0
 ## Radius of the visual bullets when none was given to [method set_shots].
 const DEFAULT_BULLET_RADIUS := 5.0
 
@@ -24,6 +29,9 @@ var _bullets_parent: Node
 var _arena_rect: Rect2
 var _bullet_radius: float = DEFAULT_BULLET_RADIUS
 var _since_send: float = 0.0
+var _got_snapshot := false
+var _since_ready := 0.0
+var _since_log := 0.0
 
 
 func _init() -> void:
@@ -49,21 +57,41 @@ func set_shots(bullets_parent: Node, arena_rect: Rect2, bullet_radius: float) ->
 	_bullet_radius = bullet_radius
 
 
-## Tells the host the view is ready: it then resends the path, the towers and the coins.
+## Tells the host the view is ready: it then resends the path, the towers and the coins and starts
+## sending snapshots. The call is repeated every [constant READY_RETRY_INTERVAL] seconds until the
+## first snapshot arrives, so the host's node may be created after the guest's.
 ## Does nothing without a connection to the host.
 func announce_ready() -> void:
+	_since_ready = 0.0
 	if _connected():
 		send_ready()
 
 
 func _process(delta: float) -> void:
-	if _hero == null or not _connected():
+	if not _got_snapshot:
+		_since_ready += delta
+		if _since_ready >= READY_RETRY_INTERVAL:
+			announce_ready()
+	_since_log += delta
+	if _since_log >= LOG_INTERVAL:
+		_since_log = 0.0
+		_log_tick()
+	if not is_instance_valid(_hero) or not _connected():
 		return
 	_since_send += delta
 	if _since_send < SEND_INTERVAL:
 		return
 	_since_send = 0.0
 	send_input(_hero.global_position, _hero.input().aim_point(), _hero.move_direction() != Vector2.ZERO)
+
+
+func _log_tick() -> void:
+	if not is_instance_valid(_view) or _state == null:
+		return
+	var counts: Dictionary = _view.counts()
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d" % [
+		int(counts["heroes"]) + 1, int(counts["enemies"]), int(counts["coins"]),
+		int(counts["towers"]), int(_state.phase), _state.wave_number])
 
 
 func _connected() -> bool:
@@ -81,7 +109,8 @@ func _on_snapshot(data: Array) -> void:
 	var snap: WorldSnapshot = WorldSnapshot.from_wire(data)
 	if snap == null:
 		return
-	if _view != null:
+	_got_snapshot = true
+	if is_instance_valid(_view):
 		_view.push_snapshot(snap, Time.get_ticks_msec())
 	_apply_state(snap.state)
 	_apply_crystal(snap.crystal)
@@ -95,14 +124,14 @@ func _on_event(event_name: StringName, args: Array) -> void:
 		&"shot":
 			_spawn_shot(args)
 		&"hero_respawned":
-			if args.size() >= 3 and int(args[0]) == _peer_id() and _hero != null:
+			if args.size() >= 3 and int(args[0]) == _peer_id() and is_instance_valid(_hero):
 				_hero.cancel_dash()
 				_hero.set_remote_position(Vector2(float(args[1]), float(args[2])))
 		&"run_ended":
 			if args.size() >= 2:
 				run_ended.emit(bool(args[0]), int(args[1]))
 		_:
-			if _view != null:
+			if is_instance_valid(_view):
 				_view.on_event(event_name, args)
 
 
@@ -139,7 +168,7 @@ func _apply_state(row: Array) -> void:
 
 
 func _apply_crystal(row: Array) -> void:
-	if _crystal == null:
+	if not is_instance_valid(_crystal):
 		return
 	_crystal.global_position = Vector2(float(row[0]), float(row[1]))
 	var hp: float = float(row[2])
@@ -151,7 +180,7 @@ func _apply_crystal(row: Array) -> void:
 
 
 func _apply_hero(rows: Array) -> void:
-	if _hero == null or _hero.health() == null:
+	if not is_instance_valid(_hero) or _hero.health() == null:
 		return
 	for row: Array in rows:
 		if int(row[0]) != _peer_id():

@@ -1,5 +1,6 @@
 ## Online co-op lobby screen. Views: choice (create / join) -> waiting (connecting)
-## -> lobby (players, heroes, ready, host options) -> launched. Owns the
+## -> lobby (players, heroes, ready, host options) -> launched (the screen hides and
+## [signal coop_started] hands over to the game). Owns the
 ## [CoopSession] and [SignalingClient] of one attempt, and the [LobbySync] child,
 ## which must sit at the same node path on every peer (RPCs resolve by path):
 ## give this node the same name and parent on every peer.
@@ -8,6 +9,12 @@ extends CanvasLayer
 
 ## The player left the lobby screen: back to the start menu.
 signal closed
+## The host launched the game: the screen hides itself. [param state] is the final lobby,
+## [param is_host] whether this peer hosts, [param my_peer_id] this peer's multiplayer id.
+## The session stays open (the game uses its multiplayer peer); end it with [method close_session].
+signal coop_started(state: LobbyState, is_host: bool, my_peer_id: int)
+## The session ended after the launch (the host left, or the link was lost).
+signal session_lost(message: String)
 
 enum View { CHOICE, WAITING, LOBBY, LAUNCHED }
 
@@ -55,9 +62,6 @@ var _mode_option: OptionButton
 var _mode_label: Label
 var _countdown_check: CheckBox
 var _launch_button: Button
-# Launched view widgets.
-var _launched_box: VBoxContainer
-
 var _choice_box: VBoxContainer
 var _waiting_box: VBoxContainer
 var _lobby_box: VBoxContainer
@@ -95,7 +99,6 @@ func _ready() -> void:
 	_build_choice()
 	_build_waiting()
 	_build_lobby()
-	_build_launched()
 	_content.add_child(_message_label)
 
 
@@ -194,12 +197,6 @@ func _build_lobby() -> void:
 	_lobby_box.add_child(_make_button("Quitter le salon", _on_cancel_pressed))
 
 
-func _build_launched() -> void:
-	_launched_box = VBoxContainer.new()
-	_launched_box.add_theme_constant_override(&"separation", COLUMN_SPACING)
-	_content.add_child(_launched_box)
-
-
 func _rebuild_hero_buttons() -> void:
 	for child: Node in _hero_row.get_children():
 		_hero_row.remove_child(child)
@@ -220,7 +217,6 @@ func _show_view(view: View) -> void:
 	_choice_box.visible = view == View.CHOICE
 	_waiting_box.visible = view == View.WAITING
 	_lobby_box.visible = view == View.LOBBY
-	_launched_box.visible = view == View.LAUNCHED
 	var count: int = _sync.state.players().size() if _sync.state != null and view >= View.LOBBY else 0
 	print("[coop] view=%s code=%s players=%d" % [View.keys()[view].to_lower(), _code, count])
 
@@ -271,17 +267,6 @@ func _refresh_lobby(state: LobbyState) -> void:
 			_mode_option.select(i)
 
 
-func _refresh_launched(state: LobbyState) -> void:
-	for child: Node in _launched_box.get_children():
-		_launched_box.remove_child(child)
-		child.queue_free()
-	_launched_box.add_child(_make_title("Partie lancée ! La suite arrive à l'étape 2"))
-	_launched_box.add_child(_make_label("Mode : %s" % _mode_name(state.mode_id), TEXT_FONT_SIZE, TEXT_COLOR))
-	for entry: Dictionary in state.players():
-		_launched_box.add_child(_make_label("%s — %s" % [entry["name"], _spec_name(entry["spec_id"])], TEXT_FONT_SIZE, TEXT_COLOR))
-	_launched_box.add_child(_make_button("Retour au menu", _on_back_to_menu_pressed))
-
-
 func _spec_name(spec_id: String) -> String:
 	for spec: SpecializationDef in _specs:
 		if spec.id == spec_id:
@@ -295,6 +280,12 @@ func _mode_name(mode_id: String) -> String:
 			if str(mode["id"]) == mode_id:
 				return str(mode["name"])
 	return mode_id
+
+
+## Ends the session (signaling and multiplayer peer). Used when the game started from this lobby
+## is left, so that a new game can start cleanly.
+func close_session() -> void:
+	_stop_session()
 
 
 # --- session -------------------------------------------------------------------------------
@@ -394,11 +385,16 @@ func _on_state_changed(state: LobbyState) -> void:
 
 
 func _on_launched(state: LobbyState) -> void:
-	_refresh_launched(state)
 	_show_view(View.LAUNCHED)
+	visible = false
+	coop_started.emit(state, _is_host, multiplayer.get_unique_id())
 
 
 func _on_ended(message: String) -> void:
+	if _view == View.LAUNCHED:
+		_stop_session()
+		session_lost.emit(message)
+		return
 	_stop_session()
 	_show_view(View.CHOICE)
 	_show_error(message)
@@ -447,11 +443,6 @@ func _on_cancel_pressed() -> void:
 func _on_back_pressed() -> void:
 	visible = false
 	closed.emit()
-
-
-func _on_back_to_menu_pressed() -> void:
-	_stop_session()
-	_on_back_pressed()
 
 
 # --- widgets -------------------------------------------------------------------------------

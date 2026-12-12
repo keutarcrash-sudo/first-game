@@ -359,6 +359,7 @@ func _ready() -> void:
 	_death_screen.setup()
 	_death_screen.tree_pressed.connect(_open_web.bind(&"death"))
 	_death_screen.replay_pressed.connect(_on_replay_pressed)
+	_death_screen.menu_pressed.connect(_on_replay_pressed)
 	_web_screen = SkillWebScreen.new()
 	add_child(_web_screen)
 	_web_screen.setup(_web, _specs)
@@ -389,6 +390,8 @@ func _setup_start_menu() -> void:
 	_start_menu.coop_pressed.connect(func() -> void:
 		_lobby.open(net_config, _specs.specs, _web.unlocked_spec_ids(_progress, _specs), CoopPrefs.load_prefs()))
 	_lobby.closed.connect(_start_menu.open)
+	_lobby.coop_started.connect(_on_coop_started)
+	_lobby.session_lost.connect(_on_coop_session_lost)
 	_start_menu.open()
 
 
@@ -406,8 +409,38 @@ func _sheet_for(dir: String) -> SpriteSheet:
 ## Space launches the next wave during the build phase. This node stops
 ## receiving input once the tree is paused (defeat), so Space then does nothing.
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed(&"start_wave") and _cycle != null:
+	if event.is_action_pressed(&"start_wave") and _cycle != null and _coop_guest == null:
 		_cycle.request_next_wave()
+
+
+## The host launched the lobby's game. The host plays the normal game with its own hero (chosen in
+## the lobby, so no hero screen) and one hero per guest; a guest starts the guest mode.
+func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void:
+	var players: Array[Dictionary] = state.players()
+	var my_spec_id := ""
+	for entry: Dictionary in players:
+		if int(entry["peer_id"]) == my_peer_id:
+			my_spec_id = str(entry["spec_id"])
+	if is_host:
+		for spec: SpecializationDef in _specs.specs:
+			if spec.id == my_spec_id:
+				_start_menu.visible = false
+				_on_spec_chosen(spec)
+				start_coop_host(players)
+				return
+		push_error("Main: unknown hero '%s' for the co-op host." % my_spec_id)
+	else:
+		start_coop_guest(my_peer_id, my_spec_id, players)
+
+
+## The co-op link ended during the game (the host left, or the connection dropped): a guest sees the
+## end screen with the reason. The host keeps playing with whoever is still connected.
+func _on_coop_session_lost(message: String) -> void:
+	if _coop_guest == null or _lost:
+		return
+	_lost = true
+	get_tree().paused = true
+	_death_screen.open_guest(message, _state.wave_number)
 
 
 ## Equips the hero, switches on the specialization's combos, applies the hero's
@@ -998,12 +1031,12 @@ func _on_guest_path_changed(points: PackedVector2Array) -> void:
 
 
 ## The crystal fell (or the run ended) on the host: the end screen with the wave reached, no crystals.
-func _on_guest_run_ended(_victory: bool, wave_number: int) -> void:
+func _on_guest_run_ended(victory: bool, wave_number: int) -> void:
 	if _lost:
 		return
 	_lost = true
 	get_tree().paused = true
-	_death_screen.open(wave_number, 0)
+	_death_screen.open_guest(("Victoire — vague %d" if victory else "Défaite — vague %d") % wave_number, wave_number)
 
 
 ## Builds the hero of a guest with the weapon of [param spec_id] (coop only). It has its own
@@ -1069,6 +1102,8 @@ func _show_wave_crystals(crystals: int, earned_before: int, earned_after: int) -
 ## A fresh game: reloading the scene rebuilds the crystal (full, with the new
 ## max), the gold, the wave and the card pool from the data and the saved progression.
 func _on_replay_pressed() -> void:
+	if _coop_host != null or _coop_guest != null:
+		_lobby.close_session()  # Leaves the room and drops the multiplayer peer so a new game starts cleanly.
 	get_tree().paused = false
 	get_tree().reload_current_scene()
 
