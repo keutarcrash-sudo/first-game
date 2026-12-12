@@ -28,6 +28,7 @@ const PROCS_PATH := "res://assets/data/procs.json"
 const CARDS_PATH := "res://assets/data/cards.json"
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
 const SKILL_WEB_PATH := "res://assets/data/skill_web.json"
+const NET_PATH := "res://assets/data/net.json"
 const SPECS_PATH := "res://assets/data/specializations.json"
 const ABILITIES_PATH := "res://assets/data/abilities.json"
 const VISUALS_PATH := "res://assets/data/visuals.json"
@@ -73,6 +74,8 @@ var _catalog: CardCatalog
 var _rarities: CardRarities
 var _specs: SpecializationCatalog
 var _spec_screen: SpecializationChoiceScreen
+var _start_menu: StartMenuScreen
+var _lobby: LobbyScreen
 var _rules: ProcRules
 var _modifiers: PlayerModifiers
 var _reserve: TowerReserve
@@ -353,7 +356,25 @@ func _ready() -> void:
 	if _cheats != null:
 		_cheats.crystals_given.connect(_on_crystals_given)
 	_state.begin_spec_choice()
-	_show_spec_choice()
+	_setup_start_menu()
+
+
+## Builds the start menu (Solo / Coop) and the co-op lobby screen, then shows the menu.
+## « Solo » goes on with the hero choice exactly as before; « Coop » opens the lobby.
+## The lobby has a fixed name: its RPC path must be the same on every peer.
+func _setup_start_menu() -> void:
+	var net_config: NetConfig = NetConfig.load_from_file(NET_PATH)
+	_start_menu = StartMenuScreen.new()
+	add_child(_start_menu)
+	_start_menu.set_coop_enabled(net_config != null)
+	_lobby = LobbyScreen.new()
+	_lobby.name = &"LobbyScreen"
+	add_child(_lobby)
+	_start_menu.solo_pressed.connect(_show_spec_choice)
+	_start_menu.coop_pressed.connect(func() -> void:
+		_lobby.open(net_config, _specs.specs, _web.unlocked_spec_ids(_progress, _specs), CoopPrefs.load_prefs()))
+	_lobby.closed.connect(_start_menu.open)
+	_start_menu.open()
 
 
 ## The sheet of [param dir], loaded the first time and shared afterwards
