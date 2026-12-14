@@ -250,7 +250,7 @@ func _with_card_values(def: AbilityDef) -> AbilityDef:
 ## shrunk by [param margin] on every side, so a zone of that half-size stays inside the field.
 func _target_point(max_range: float, margin: float) -> Vector2:
 	var origin: Vector2 = _hero.global_position
-	var point: Vector2 = _hero.get_global_mouse_position()
+	var point: Vector2 = _hero.input().aim_point()
 	if point.distance_to(origin) > max_range:
 		point = origin + (point - origin).normalized() * max_range
 	var low: Vector2 = _field_rect.position + Vector2(margin, margin)
@@ -318,7 +318,7 @@ func _on_puddle_enemy_inside(enemy: Enemy, _delta: float, slow_factor: float) ->
 
 
 func _direction_to_mouse() -> Vector2:
-	var to_mouse: Vector2 = _hero.get_global_mouse_position() - _hero.global_position
+	var to_mouse: Vector2 = _hero.input().aim_point() - _hero.global_position
 	return to_mouse.normalized() if to_mouse != Vector2.ZERO else Vector2.RIGHT
 
 
@@ -444,7 +444,7 @@ func _cast_water_wave(def: AbilityDef) -> void:
 
 
 func _cast_piercing_arrow(def: AbilityDef) -> void:
-	var to_mouse: Vector2 = _hero.get_global_mouse_position() - _hero.global_position
+	var to_mouse: Vector2 = _hero.input().aim_point() - _hero.global_position
 	var direction: Vector2 = to_mouse.normalized() if to_mouse != Vector2.ZERO else Vector2.RIGHT
 	var weapon: ArcherWeapon = _hero.archer_weapon()
 	var mark: float = weapon.mark_duration() if weapon != null else 0.0

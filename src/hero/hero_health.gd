@@ -59,6 +59,17 @@ func take_hit(amount: float, dashing: bool) -> bool:
 	return true
 
 
+## Brings a dead hero back with [param fraction] of its maximum hit points (coop: the hero
+## respawns at the crystal). Does nothing when the hero is alive. Emits [signal changed].
+func revive(fraction: float) -> void:
+	if not _dead:
+		return
+	_dead = false
+	current = max_hp * clampf(fraction, 0.01, 1.0)
+	_invulnerable_left = _invulnerability
+	changed.emit(current, max_hp)
+
+
 ## Lowers the invulnerability by [param delta] seconds and applies the regeneration.
 func tick(delta: float) -> void:
 	_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)

@@ -1,0 +1,554 @@
+## The host side of a co-op game (coop 2a). Node named "CoopNet" (same path as the guest's
+## CoopGuest, see [CoopNetBase]). The host runs the real game; this node
+##  - adds one [Hero] per guest, driven by the position the guest reports (validated here),
+##  - sends a [WorldSnapshot] 20 times a second (unreliable) and the events the guests need
+##    (reliable): coins, towers, announced zones, path, end of the run; shots go on their own
+##    unreliable RPC; a guest that lost the stream can ask for a resync,
+##  - applies the provisional coop death rule: a hero at 0 HP comes back at the crystal with
+##    half its HP; only the crystal falling ends the game.
+## Nothing here runs in solo: main.gd only creates this node for a co-op game.
+##
+## Ids: enemies, towers and zones get a [NetIds] id (meta `net_id`); coins use the id of
+## [GoldField]. The enemy `type_id` of the snapshot is the index of the enemy's type in
+## [method EnemyTypes.all] (0 when unknown).
+class_name CoopHost
+extends CoopNetBase
+
+## Emitted when the hero of guest [param peer_id] reached 0 HP (it respawns right after).
+signal guest_hero_died(peer_id: int)
+
+## Seconds between two snapshots (20 per second).
+const SNAPSHOT_INTERVAL := 0.05
+## A guest may move at most its speed times this, over the elapsed time.
+const SPEED_TOLERANCE := 1.5
+## The elapsed time used to validate a step is never smaller than this (network jitter).
+const MIN_ELAPSED := 0.1
+## ... and never larger than this: after a long silence a guest would otherwise be allowed a huge
+## jump.
+const MAX_ELAPSED := 1.0
+## Minimum milliseconds between two resyncs of the same guest.
+const RESYNC_MIN_MS := 1000
+## Minimum milliseconds between two position corrections sent to the same guest.
+const CORRECTION_MIN_MS := 250
+## Share of its HP a hero gets back when it respawns.
+const RESPAWN_FRACTION := 0.5
+## A new projectile this close to a hero (pixels) is attributed to it, else to a tower.
+const SHOT_SOURCE_RADIUS := 24.0
+## Gap below the crystal where a hero respawns, added to the two radii.
+const RESPAWN_GAP := 10.0
+## Seconds between two `[coop] tick` log lines (read by the browser test).
+const LOG_INTERVAL := 2.0
+## Tolerance on a tower's life fraction before a change is announced.
+const TOWER_HP_STEP := 0.01
+
+var _roster: HeroRoster
+var _crystal: Crystal
+var _state: GameState
+var _gold_field: GoldField
+var _hero_factory: Callable
+var _enemy_types: EnemyTypes
+var _enemies_parent: Node
+var _towers_parent: Node
+var _hazards_parent: Node
+var _bullets_parent: Node
+var _ids := NetIds.new()
+var _guests: Dictionary = {}  # peer_id -> {hero, input, last_ms, last_pos, moving, fresh, ready}
+var _hero_peers: Dictionary = {}  # Hero -> peer_id (the host's own hero included)
+var _coins: Dictionary = {}  # coin id -> [x, y, amount]
+var _towers: Dictionary = {}  # net id -> Tower
+var _tower_sent: Dictionary = {}  # net id -> [level, hp_step, wrecked]
+var _zones: Dictionary = {}  # net id -> [x, y, radius, duration, follow_id, started_ms] while announced
+var _type_index: Dictionary = {}  # type id (String) -> int
+var _last_path: PackedVector2Array = PackedVector2Array()
+var _last_snapshot_ms: int = -1
+var _log_elapsed := 0.0
+var _ended := false
+var _result_victory := false
+var _result_wave := 0
+var _clock: Callable = Callable()
+
+
+## Wires the host to the running game. [param world] keys: [code]roster[/code] ([HeroRoster]),
+## [code]crystal[/code], [code]state[/code] ([GameState]), [code]gold_field[/code],
+## [code]hero_factory[/code] (Callable(spec_id: String) -> [Hero] already set up, equipped and in the
+## tree; null skips that guest), [code]enemies_parent[/code], [code]towers_parent[/code],
+## [code]hazards[/code] and [code]bullets_parent[/code] (the nodes whose children are watched),
+## [code]enemy_types[/code] ([EnemyTypes], optional). [code]spawner[/code] and [code]placer[/code]
+## are accepted for later steps. [param players] are [method LobbyState.players] entries
+## ({peer_id, spec_id, ...}); every peer other than 1 gets a hero.
+func setup(world: Dictionary, players: Array[Dictionary]) -> void:
+	name = NODE_NAME
+	_roster = world["roster"]
+	_crystal = world["crystal"]
+	_state = world["state"]
+	_gold_field = world.get("gold_field")
+	_hero_factory = world["hero_factory"]
+	_enemy_types = world.get("enemy_types")
+	_enemies_parent = world.get("enemies_parent")
+	_towers_parent = world.get("towers_parent")
+	_hazards_parent = world.get("hazards")
+	_bullets_parent = world.get("bullets_parent")
+	if _enemy_types != null:
+		var index := 0
+		for type: Dictionary in _enemy_types.all():
+			_type_index[str(type["id"])] = index
+			index += 1
+	var local: Hero = _roster.local()
+	if local != null:
+		_watch_hero(local, 1)
+	var slot := 0
+	for player: Dictionary in players:
+		var peer_id: int = int(player["peer_id"])
+		if peer_id == 1 or _guests.has(peer_id):
+			continue
+		var hero: Hero = _hero_factory.call(str(player.get("spec_id", ""))) as Hero
+		if hero == null:
+			continue
+		var input := RemoteHeroInput.new()
+		input.walks = false  # Placed by the guest's reports; `move` only tells where it goes.
+		hero.set_input(input)
+		_roster.add(hero)
+		slot += 1
+		hero.global_position = _respawn_position(hero, slot)
+		input.aim = hero.global_position
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
+		_watch_hero(hero, peer_id)
+	_crystal.destroyed.connect(_on_crystal_destroyed)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	if _gold_field != null:
+		_gold_field.coin_added.connect(_on_coin_added)
+		_gold_field.coin_removed.connect(_on_coin_removed)
+	_watch(_enemies_parent, _on_enemy_entered, Callable())
+	_watch(_towers_parent, _on_tower_entered, _on_tower_exiting)
+	_watch(_hazards_parent, _on_zone_entered, _on_zone_exiting)
+	_watch(_bullets_parent, _on_bullet_entered, Callable())
+
+
+## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used for the snapshot
+## cadence, the speed check and the rate limits. For tests.
+func set_clock(clock: Callable) -> void:
+	_clock = clock
+
+
+## Peers (other than the host) that have a hero, in join order.
+func guest_peers() -> Array[int]:
+	var result: Array[int] = []
+	for peer_id: int in _guests:
+		result.append(peer_id)
+	return result
+
+
+## The hero of guest [param peer_id], or null.
+func hero_of(peer_id: int) -> Hero:
+	if not _guests.has(peer_id):
+		return null
+	return _guests[peer_id]["hero"] as Hero
+
+
+## Tells the guests the crystal path of the wave being prepared (kept to be resent to a guest that
+## becomes ready later). Called by main.gd when a wave is prepared.
+func announce_path(path: CrystalPath) -> void:
+	_last_path = path.points
+	_send_event(&"path_set", [_last_path])
+
+
+## Ends the run for every guest: [param victory] and the current wave number. Sent once.
+func announce_run_end(victory: bool) -> void:
+	if _ended:
+		return
+	_ended = true
+	_result_victory = victory
+	_result_wave = _state.wave_number
+	_send_event(&"run_ended", [victory, _result_wave])
+
+
+## Builds the snapshot of the world as it is now.
+func build_snapshot() -> WorldSnapshot:
+	var snap := WorldSnapshot.new()
+	snap.t = _now_ms()
+	for hero: Hero in _roster.all():
+		if _hero_peers.has(hero):
+			snap.heroes.append(_hero_row(hero, int(_hero_peers[hero])))
+	if _enemies_parent != null:
+		for child: Node in _enemies_parent.get_children():
+			var enemy := child as Enemy
+			if enemy == null or enemy.is_queued_for_deletion():
+				continue
+			snap.enemies.append(_enemy_row(enemy))
+	snap.crystal = [_crystal.global_position.x, _crystal.global_position.y, _crystal.current_hp, _crystal.max_hp]
+	snap.state = [int(_state.phase), _state.wave_number, _state.gold]
+	return snap
+
+
+## Sends one snapshot to every guest now (also called 20 times a second by the node itself),
+## and announces the towers whose level or life changed.
+func send_snapshot() -> void:
+	if _ended or not _has_peers():
+		return
+	_refresh_towers()
+	var wire: Array = build_snapshot().to_wire()
+	for peer_id: int in _ready_peers():
+		_snapshot.rpc_id(peer_id, wire)
+
+
+func _process(delta: float) -> void:
+	_log_elapsed += delta
+	if _log_elapsed >= LOG_INTERVAL:
+		_log_elapsed = 0.0
+		_log_tick()
+	# Real time, not the scaled delta: a hit-stop (time scale near 0) must not skip snapshots.
+	var now: int = _now_ms()
+	if _last_snapshot_ms < 0:
+		_last_snapshot_ms = now
+	var interval_ms: int = roundi(SNAPSHOT_INTERVAL * 1000.0)
+	if now - _last_snapshot_ms >= interval_ms:
+		# Keep the cadence, but never try to catch up on a long pause.
+		_last_snapshot_ms = now if now - _last_snapshot_ms >= 2 * interval_ms else _last_snapshot_ms + interval_ms
+		send_snapshot()
+
+
+func _now_ms() -> int:
+	return int(_clock.call()) if _clock.is_valid() else Time.get_ticks_msec()
+
+
+# --- Guest input ---------------------------------------------------------------------------------
+
+func _on_guest_input(peer_id: int, pos: Vector2, aim: Vector2, moving: bool) -> void:
+	if not _guests.has(peer_id) or not _is_sane(pos) or not _is_sane(aim):
+		return
+	var guest: Dictionary = _guests[peer_id]
+	if not guest["ready"]:
+		return  # Inputs sent before the ready handshake start from the wrong spot.
+	var hero: Hero = guest["hero"]
+	if not is_instance_valid(hero) or hero.health().current <= 0.0:
+		return
+	var input: RemoteHeroInput = guest["input"]
+	input.aim = aim
+	guest["moving"] = moving
+	var now: int = _now_ms()
+	var before: Vector2 = hero.global_position
+	hero.set_remote_position(pos)  # Clamped into the hero's playfield.
+	var after: Vector2 = hero.global_position
+	if not guest["fresh"]:
+		var elapsed: float = clampf(float(now - int(guest["last_ms"])) / 1000.0, MIN_ELAPSED, MAX_ELAPSED)
+		var allowed: float = hero.move_speed() * SPEED_TOLERANCE * elapsed
+		var from: Vector2 = guest["last_pos"]
+		if from.distance_to(after) > allowed:
+			hero.global_position = before  # Too fast: ignored, the reference stays where it was.
+			input.move = Vector2.ZERO
+			_correct(peer_id, guest, before, now)
+			return
+	var step: Vector2 = after - (guest["last_pos"] as Vector2)
+	if not moving:
+		input.move = Vector2.ZERO
+	elif step.length_squared() > 0.01:
+		input.move = step.normalized()
+	guest["fresh"] = false
+	guest["last_ms"] = now
+	guest["last_pos"] = after
+
+
+## Tells guest [param peer_id] where its hero really is (it sent a jump the host refused), at most
+## every [constant CORRECTION_MIN_MS]: its hero snaps back instead of drifting away for good.
+func _correct(peer_id: int, guest: Dictionary, at: Vector2, now: int) -> void:
+	if now - int(guest["correct_ms"]) < CORRECTION_MIN_MS or not _ready_peers().has(peer_id):
+		return
+	guest["correct_ms"] = now
+	_event.rpc_id(peer_id, &"hero_respawned", [peer_id, at.x, at.y])
+
+
+static func _is_sane(v: Vector2) -> bool:
+	return is_finite(v.x) and is_finite(v.y)
+
+
+func _on_guest_ready(peer_id: int) -> void:
+	if not _guests.has(peer_id) or _guests[peer_id]["ready"]:
+		return  # Unknown, or already served: the guest repeats its call until a snapshot arrives.
+	var guest: Dictionary = _guests[peer_id]
+	guest["ready"] = true
+	# Its hero starts at its own slot, not on top of the host's.
+	var hero: Hero = guest["hero"]
+	if is_instance_valid(hero):
+		hero.global_position = _respawn_position(hero, int(guest["slot"]))
+		guest["fresh"] = false  # Inputs still in flight from the old spot are refused, then corrected.
+		guest["last_pos"] = hero.global_position
+		guest["last_ms"] = _now_ms()
+		_event.rpc_id(peer_id, &"hero_respawned", [peer_id, hero.global_position.x, hero.global_position.y])
+	_send_world_to(peer_id)
+	if _ended:
+		_event.rpc_id(peer_id, &"run_ended", [_result_victory, _result_wave])
+
+
+## A ready guest lost part of the stream: it gets the world again, after a [code]world_reset[/code]
+## event that makes it forget the coins, towers and zones it still shows. At most once per
+## [constant RESYNC_MIN_MS] per guest; ignored for an unknown or not yet ready peer.
+func _on_guest_resync(peer_id: int) -> void:
+	if not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+		return
+	var guest: Dictionary = _guests[peer_id]
+	var now: int = _now_ms()
+	if now - int(guest["resync_ms"]) < RESYNC_MIN_MS:
+		return
+	guest["resync_ms"] = now
+	if not _ready_peers().has(peer_id):
+		return
+	_event.rpc_id(peer_id, &"world_reset", [])
+	_send_world_to(peer_id)
+	if _ended:
+		_event.rpc_id(peer_id, &"run_ended", [_result_victory, _result_wave])
+	print("[coop] resync peer=%d" % peer_id)
+
+
+## Sends one guest the path, the towers, the coins and the announced zones as they are now.
+func _send_world_to(peer_id: int) -> void:
+	if not _last_path.is_empty():
+		_event.rpc_id(peer_id, &"path_set", [_last_path])
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		_event.rpc_id(peer_id, &"tower_placed", _tower_placed_args(id, tower))
+		if is_instance_valid(tower) and tower.record() != null:
+			var key: Array = _tower_key(tower)
+			_event.rpc_id(peer_id, &"tower_changed", [id, key[0], tower.life_fraction(), key[2]])
+	for id: int in _coins:
+		var coin: Array = _coins[id]
+		_event.rpc_id(peer_id, &"coin_dropped", [id, coin[0], coin[1], coin[2]])
+	var now: int = _now_ms()
+	for id: int in _zones:
+		var zone: Array = _zones[id]
+		_event.rpc_id(peer_id, &"zone_started", [id, zone[0], zone[1], zone[2], zone[3], zone[4], float(now - int(zone[5])) / 1000.0])
+
+
+## A guest left: its hero leaves the roster and the world; the game goes on for the others.
+func _on_peer_disconnected(peer_id: int) -> void:
+	if not _guests.has(peer_id):
+		return
+	var hero: Hero = _guests[peer_id]["hero"]
+	_guests.erase(peer_id)
+	if is_instance_valid(hero):
+		_hero_peers.erase(hero)
+		_roster.remove(hero)
+		hero.queue_free()
+	print("[coop] guest left peer=%d heroes=%d" % [peer_id, _roster.all().size()])
+
+
+func _log_tick() -> void:
+	if not _has_peers():
+		return
+	# `guests=` (peer:x,y;peer:x,y) lets the browser test see where each guest hero is on the host.
+	var guest_pos: PackedStringArray = []
+	for peer_id: int in _guests:
+		var hero: Hero = _guests[peer_id]["hero"]
+		if is_instance_valid(hero):
+			guest_pos.append("%d:%d,%d" % [peer_id, roundi(hero.global_position.x), roundi(hero.global_position.y)])
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s" % [
+		_roster.all().size(),
+		_enemies_parent.get_child_count() if _enemies_parent != null else 0,
+		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number, ";".join(guest_pos)])
+
+
+# --- Heroes and the provisional death rule -----------------------------------------------------------
+
+func _watch_hero(hero: Hero, peer_id: int) -> void:
+	_hero_peers[hero] = peer_id
+	hero.died.connect(_on_hero_died.bind(hero, peer_id))
+
+
+func _on_hero_died(hero: Hero, peer_id: int) -> void:
+	if peer_id != 1:
+		guest_hero_died.emit(peer_id)
+	_respawn.call_deferred(hero, peer_id)
+
+
+func _respawn(hero: Hero, peer_id: int) -> void:
+	if not is_instance_valid(hero) or _ended:
+		return
+	hero.revive(RESPAWN_FRACTION)
+	var at: Vector2 = _respawn_position(hero, 0)
+	hero.global_position = at
+	if _guests.has(peer_id):
+		var guest: Dictionary = _guests[peer_id]
+		guest["last_pos"] = at
+		guest["last_ms"] = _now_ms()
+	_send_event(&"hero_respawned", [peer_id, at.x, at.y])
+
+
+func _respawn_position(hero: Hero, slot: int) -> Vector2:
+	var base: Vector2 = _crystal.global_position + Vector2(0.0, _crystal.radius + hero.body_radius() + RESPAWN_GAP)
+	return base + Vector2(float(slot) * (hero.body_radius() * 2.5 + 4.0), 0.0)
+
+
+func _on_crystal_destroyed() -> void:
+	announce_run_end(false)
+
+
+func _hero_row(hero: Hero, peer_id: int) -> Array:
+	var aim: Vector2
+	var moving := false
+	if _guests.has(peer_id):
+		aim = (_guests[peer_id]["input"] as RemoteHeroInput).aim
+		moving = _guests[peer_id]["moving"]
+	else:
+		aim = hero.input().aim_point()
+		moving = hero.move_direction() != Vector2.ZERO
+	var health: HeroHealth = hero.health()
+	var anim := 0
+	if health.current <= 0.0:
+		anim = 4
+	elif hero.is_dashing():
+		anim = 3
+	elif moving:
+		anim = 1
+	elif hero.is_shooting():
+		anim = 2
+	return [peer_id, hero.global_position.x, hero.global_position.y, aim.x, aim.y, health.current, health.max_hp, anim]
+
+
+# --- Enemies ----------------------------------------------------------------------------------------
+
+func _enemy_row(enemy: Enemy) -> Array:
+	var type_id: int = int(_type_index.get(str(enemy.get_meta(&"type_id", "")), 0))
+	var flags: int = WorldSnapshot.flags_for(enemy.has_state(&"burning"), enemy.has_state(&"wet"), enemy.has_state(&"frozen"), enemy.has_state(&"marked"), false)
+	return [_ids.id_of(enemy), type_id, enemy.global_position.x, enemy.global_position.y, enemy.hp_ratio(), flags]
+
+
+func _on_enemy_entered(node: Node) -> void:
+	if node is Enemy:
+		_ids.id_of(node)
+
+
+# --- Coins ------------------------------------------------------------------------------------------
+
+func _on_coin_added(id: int, at: Vector2, amount: int) -> void:
+	_coins[id] = [at.x, at.y, amount]
+	_send_event(&"coin_dropped", [id, at.x, at.y, amount])
+
+
+func _on_coin_removed(id: int) -> void:
+	if _coins.erase(id):
+		_send_event(&"coin_gone", [id])
+
+
+# --- Towers -----------------------------------------------------------------------------------------
+
+func _on_tower_entered(node: Node) -> void:
+	if node is Tower:
+		_announce_tower.call_deferred(node as Tower)
+
+
+func _announce_tower(tower: Tower) -> void:
+	if not is_instance_valid(tower) or not tower.is_inside_tree() or tower.record() == null:
+		return
+	var id: int = _ids.id_of(tower)
+	_towers[id] = tower
+	_tower_sent[id] = _tower_key(tower)
+	_send_event(&"tower_placed", _tower_placed_args(id, tower))
+
+
+func _tower_placed_args(id: int, tower: Tower) -> Array:
+	return [id, String(tower.record().kind), tower.global_position.x, tower.global_position.y, tower.record().level]
+
+
+func _on_tower_exiting(node: Node) -> void:
+	var id: int = NetIds.peek(node)
+	if id != 0 and _towers.erase(id):
+		_tower_sent.erase(id)
+		_send_event(&"tower_removed", [id])
+
+
+func _tower_key(tower: Tower) -> Array:
+	return [tower.record().level, roundi(tower.life_fraction() / TOWER_HP_STEP), tower.is_wrecked()]
+
+
+func _refresh_towers() -> void:
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		if not is_instance_valid(tower) or tower.record() == null:
+			continue
+		var key: Array = _tower_key(tower)
+		if key != _tower_sent.get(id):
+			_tower_sent[id] = key
+			_send_event(&"tower_changed", [id, key[0], tower.life_fraction(), key[2]])
+
+
+# --- Announced zones --------------------------------------------------------------------------------
+
+func _on_zone_entered(node: Node) -> void:
+	if node is TelegraphZone:
+		_announce_zone.call_deferred(node as TelegraphZone)
+
+
+func _announce_zone(zone: TelegraphZone) -> void:
+	if not is_instance_valid(zone) or not zone.is_inside_tree() or zone.color() != TelegraphZone.OUTLINE_COLOR:
+		return  # Friendly (cyan) zones are not shown to the guests.
+	var id: int = _ids.id_of(zone)
+	var follow: Node2D = zone.follow_target()
+	var follow_id: int = NetIds.peek(follow) if is_instance_valid(follow) else 0
+	_zones[id] = [zone.global_position.x, zone.global_position.y, zone.radius(), zone.duration(), follow_id, _now_ms()]
+	_send_event(&"zone_started", [id, zone.global_position.x, zone.global_position.y, zone.radius(), zone.duration(), follow_id])
+
+
+func _on_zone_exiting(node: Node) -> void:
+	var id: int = NetIds.peek(node)
+	if id != 0 and _zones.erase(id):
+		_send_event(&"zone_ended", [id])
+
+
+# --- Shots ------------------------------------------------------------------------------------------
+
+func _on_bullet_entered(node: Node) -> void:
+	if node is HeroBullet:
+		_announce_shot.call_deferred(node as HeroBullet)
+
+
+func _announce_shot(bullet: HeroBullet) -> void:
+	if not is_instance_valid(bullet) or not bullet.is_inside_tree():
+		return
+	var velocity: Vector2 = bullet.velocity()
+	var speed: float = velocity.length()
+	if speed <= 0.0:
+		return
+	var at: Vector2 = bullet.global_position
+	var source := 0  # 0 = a tower (or a ricochet, which starts away from every hero).
+	var best: float = SHOT_SOURCE_RADIUS
+	for hero: Hero in _roster.all():
+		var d: float = hero.global_position.distance_to(at)
+		if _hero_peers.has(hero) and d <= best:
+			best = d
+			source = int(_hero_peers[hero])
+	var dir: Vector2 = velocity / speed
+	for peer_id: int in _ready_peers():
+		_shot.rpc_id(peer_id, [source, "bullet", at.x, at.y, dir.x, dir.y, speed, bullet.max_range(), bullet.color()])
+
+
+# --- Plumbing ---------------------------------------------------------------------------------------
+
+func _watch(parent: Node, entered: Callable, exiting: Callable) -> void:
+	if parent == null:
+		return
+	parent.child_entered_tree.connect(entered)
+	if exiting.is_valid():
+		parent.child_exiting_tree.connect(exiting)
+	for child: Node in parent.get_children():
+		entered.call(child)
+
+
+## Guests that sent `_guest_ready` and are still connected: the only ones that receive snapshots and
+## events (their CoopNet node exists).
+func _ready_peers() -> Array[int]:
+	var result: Array[int] = []
+	if not is_inside_tree() or multiplayer.multiplayer_peer == null:
+		return result
+	var connected: PackedInt32Array = multiplayer.get_peers()
+	for peer_id: int in _guests:
+		if _guests[peer_id]["ready"] and connected.has(peer_id):
+			result.append(peer_id)
+	return result
+
+
+func _has_peers() -> bool:
+	return not _ready_peers().is_empty()
+
+
+func _send_event(event_name: StringName, args: Array) -> void:
+	for peer_id: int in _ready_peers():
+		_event.rpc_id(peer_id, event_name, args)

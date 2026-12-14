@@ -22,7 +22,7 @@
 ## [method boost_near] boosts the placed towers near the hero for [member TowerStats.ult_boost_duration]
 ## seconds (an outline in the hero's colour); their direct hits read it through
 ## [member TowerBehaviour.TowerContext.ult_effect_of]; all boosts end when the phase leaves COMBAT.
-## Towers T3: each placed tower gets the hero of [method set_hero] to revive it once wrecked; a
+## Towers T3: each placed tower gets the hero of [method set_heroes] to revive it once wrecked; a
 ## wreck has no links, gives no amplifier bonus and gets no ultimate boost (a running one ends).
 class_name TowerPlacer
 extends Node2D
@@ -73,7 +73,7 @@ var _path_factors: Dictionary = {}  # Record id -> damage factor fixed at its pl
 var _boosts: Dictionary = {}  # Record id -> seconds of ultimate boost left (towers T2d).
 var _boost_spec: StringName = &""  # Specialization id of the hero whose ultimate boosted them.
 var _boost_rng: RandomNumberGenerator  # Rolls the boosted towers' crits; null = the global randf().
-var _hero: Hero  # Revives the wrecks (towers T3); handed to each tower at its placement.
+var _roster: HeroRoster  # Revives the wrecks (towers T3); handed to each tower at its placement.
 
 
 ## Gives the placer its tuning values, the game state (gold and phase), the arena,
@@ -118,10 +118,10 @@ func setup(stats: TowerStats, state: GameState, field_rect: Rect2, crystal: Crys
 	set_physics_process(false)  # Only while a tower is boosted.
 
 
-## Gives the placer the [param hero] who revives the wrecked towers (towers T3): handed to each
+## Gives the placer the [param roster] whose heroes revive the wrecked towers (towers T3): handed to each
 ## tower placed from now on ([method Tower.set_revive]). Call once, before the first placement.
-func set_hero(hero: Hero) -> void:
-	_hero = hero
+func set_heroes(roster: HeroRoster) -> void:
+	_roster = roster
 
 
 ## Gives the generator the boosted towers roll their critical hits with (towers T2d).
@@ -584,7 +584,7 @@ func _place(record: TowerRecord, spot: Vector2) -> void:
 		_report_missing_sheet(record.kind)
 	tower.position = spot
 	var revive_time: float = _stats.revive_time * _modifiers.revive_time_factor()  # Relève rapide (arbre B1).
-	tower.set_revive(_hero, _stats.revive_radius, revive_time, _stats.revive_fraction)  # Towers T3.
+	tower.set_revive(_roster, _stats.revive_radius, revive_time, _stats.revive_fraction)  # Towers T3.
 	tower.wrecked.connect(_on_tower_wrecked.bind(record.id))
 	tower.revived.connect(_on_tower_revived.bind(record.id))
 	_towers.add_child(tower)
