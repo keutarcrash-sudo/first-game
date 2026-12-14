@@ -5,7 +5,7 @@
 ##
 ## RPC handlers are final here: they forward to overridable hooks.
 ## [CoopHost] overrides [method _on_guest_input], [method _on_guest_ready],
-## [method _on_guest_resync], [method _on_guest_profile] and [method _on_guest_cast]; the guest overrides [method _on_snapshot] and [method _on_event].
+## [method _on_guest_resync], [method _on_guest_profile] and [method _on_guest_cast]; the guest overrides [method _on_snapshot], [method _on_event] and [method _on_fx].
 class_name CoopNetBase
 extends Node
 
@@ -32,6 +32,14 @@ func _event(event_name: StringName, args: Array) -> void:
 @rpc("authority", "call_remote", "unreliable_ordered")
 func _shot(args: Array) -> void:
 	_on_event(&"shot", args)
+
+
+## Host to guests, 20 times a second with each snapshot: the visual effects of the moment (coop 2b).
+## [param batch] is a list of [code][kind: StringName, args: Array][/code] entries whose first one is
+## [code][&"t", [host_ms]][/code] (see [FxCodec]). Cosmetic and lossy: a lost batch is simply not drawn.
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _fx(batch: Array) -> void:
+	_on_fx(batch)
 
 
 ## Guest to host: the guest's own hero position, the point aimed at (world) and whether it moves.
@@ -97,6 +105,11 @@ func _on_snapshot(_data: Array) -> void:
 ## Guest side: asks the host for the full state again.
 func send_resync() -> void:
 	_guest_resync.rpc_id(1)
+
+
+## Hook: an effects batch arrived (guest). Default: ignored.
+func _on_fx(_batch: Array) -> void:
+	pass
 
 
 ## Hook: an event arrived (guest). Default: ignored.

@@ -68,10 +68,13 @@ var tower_hit: Callable
 var _time := 0.0
 var _landed := false
 var _zone: TelegraphZone
+var _visual := false  # A guest's copy (coop): the ball only; zone, burst and crater come as their own effects.
 
 
 func _ready() -> void:
 	global_position = from
+	if _visual:
+		return
 	if ground == null or not is_instance_valid(ground):
 		queue_free()
 		return
@@ -93,6 +96,8 @@ func _physics_process(delta: float) -> void:
 	var t: float = 1.0 if flight <= 0.0 else clampf(_time / flight, 0.0, 1.0)
 	global_position = from.lerp(to, t)
 	queue_redraw()
+	if _visual and _time >= flight:
+		queue_free()
 
 
 func _draw() -> void:
@@ -193,3 +198,20 @@ func _living_enemies_near(at: Vector2, radius: float) -> Array[Enemy]:
 func _show(at: Vector2, word: String, radius: float) -> void:
 	if is_instance_valid(enemies) and enemies.get_parent() != null:
 		PopBurst.spawn(enemies.get_parent(), at, word, BLAST_COLOR, radius * VISUAL_RADIUS_RATIO)
+
+
+## Coop host: what [method spawn_visual] needs (global x, y of the launch point, impact x, y, flight).
+func fx_params() -> Array:
+	return [from.x, from.y, to.x, to.y, flight]
+
+
+## Coop guest: a visual-only shell in flight under [param parent]. Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, _empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 5):
+		return null
+	var shell := MortarShell.new()
+	shell._visual = true
+	shell.from = Vector2(float(params[0]), float(params[1]))
+	shell.to = Vector2(float(params[2]), float(params[3]))
+	shell.flight = float(params[4])
+	return FxCodec.place(parent, shell, shell.from)

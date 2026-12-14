@@ -44,6 +44,8 @@ const RESPAWN_FRACTION := 0.5
 const RESPAWN_GAP := 10.0
 ## Seconds between two `[coop] tick` log lines (read by the browser test).
 const LOG_INTERVAL := 2.0
+## Most entries (other than hits) of one effects batch.
+const MAX_FX_ENTRIES := 256
 ## Tolerance on a tower's life fraction before a change is announced.
 const TOWER_HP_STEP := 0.01
 
@@ -74,6 +76,9 @@ var _ended := false
 var _result_victory := false
 var _result_wave := 0
 var _clock: Callable = Callable()
+var _main: Node  # The enemies' parent: its direct children (PopBurst, ice hops) are forwarded too.
+var _fx_batch: Array = []  # [kind, args] queued for the next snapshot (see queue_fx).
+var _fx_hits: Array = []  # Raw [enemy_id, amount, source, crit], folded at send time.
 
 
 ## Wires the host to the running game. [param world] keys: [code]roster[/code] ([HeroRoster]),
@@ -136,6 +141,8 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_watch(_towers_parent, _on_tower_entered, _on_tower_exiting)
 	_watch(_hazards_parent, _on_zone_entered, _on_zone_exiting)
 	_watch(_bullets_parent, _on_bullet_entered, Callable())
+	_main = _enemies_parent.get_parent() if _enemies_parent != null else null
+	_watch(_main, _on_main_child_entered, Callable())
 
 
 ## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used for the snapshot
@@ -200,9 +207,15 @@ func send_snapshot() -> void:
 	if _ended or not _has_peers():
 		return
 	_refresh_towers()
-	var wire: Array = build_snapshot().to_wire()
-	for peer_id: int in _ready_peers():
+	var snap: WorldSnapshot = build_snapshot()
+	var wire: Array = snap.to_wire()
+	var peers: Array[int] = _ready_peers()
+	for peer_id: int in peers:
 		_snapshot.rpc_id(peer_id, wire)
+	var fx: Array = _take_fx(snap.t)
+	if not fx.is_empty():
+		for peer_id: int in peers:
+			_fx.rpc_id(peer_id, fx)
 
 
 func _process(delta: float) -> void:
@@ -571,11 +584,16 @@ func _refresh_towers() -> void:
 func _on_zone_entered(node: Node) -> void:
 	if node is TelegraphZone:
 		_announce_zone.call_deferred(node as TelegraphZone)
+	else:
+		_on_fx_node_entered(node)
 
 
 func _announce_zone(zone: TelegraphZone) -> void:
-	if not is_instance_valid(zone) or not zone.is_inside_tree() or zone.color() != TelegraphZone.OUTLINE_COLOR:
-		return  # Friendly (cyan) zones are not shown to the guests.
+	if not is_instance_valid(zone) or not zone.is_inside_tree():
+		return
+	if zone.color() != TelegraphZone.OUTLINE_COLOR:
+		_announce_fx(zone)  # Friendly (cyan) zones travel on the effects channel.
+		return
 	var id: int = _ids.id_of(zone)
 	var follow: Node2D = zone.follow_target()
 	var follow_id: int = NetIds.peek(follow) if is_instance_valid(follow) else 0
@@ -594,6 +612,8 @@ func _on_zone_exiting(node: Node) -> void:
 func _on_bullet_entered(node: Node) -> void:
 	if node is HeroBullet:
 		_announce_shot.call_deferred(node as HeroBullet)
+	else:
+		_on_fx_node_entered(node)
 
 
 func _announce_shot(bullet: HeroBullet) -> void:
@@ -608,6 +628,75 @@ func _announce_shot(bullet: HeroBullet) -> void:
 	var dir: Vector2 = velocity / speed
 	for peer_id: int in _ready_peers():
 		_shot.rpc_id(peer_id, [source, "bullet", at.x, at.y, dir.x, dir.y, speed, bullet.max_range(), bullet.color()])
+
+
+# --- Effects channel (coop 2b) ----------------------------------------------------------------------
+
+## Queues the effect [param kind] with [param args] for the next snapshot's [code]_fx[/code] batch
+## (sent to the ready guests only, then cleared). Kinds the guest does not know are ignored by it.
+## Dropped when no guest is ready or the batch is full.
+func queue_fx(kind: StringName, args: Array) -> void:
+	if _fx_batch.size() >= MAX_FX_ENTRIES or not _has_peers():
+		return
+	_fx_batch.append([kind, args])
+
+
+## Queues one hit for the guests' damage numbers; hits of the same enemy and source in one batch
+## are summed ([method FxCodec.aggregate_hits]).
+func queue_hit(enemy_id: int, amount: float, source: StringName, crit: bool) -> void:
+	if _fx_hits.size() < MAX_FX_ENTRIES * 4 and _has_peers():
+		_fx_hits.append([enemy_id, amount, source, crit])
+
+
+## Takes the pending batch (header [code][&"t", [t]][/code] first), or [code][][/code] when empty.
+func _take_fx(t: int) -> Array:
+	var entries: Array = []
+	for hit: Array in FxCodec.aggregate_hits(_fx_hits):
+		entries.append([&"hit", hit])
+	_fx_hits.clear()
+	var batch: Array = _fx_batch + entries
+	_fx_batch = []
+	if batch.is_empty():
+		return []
+	batch.push_front([&"t", [t]])
+	return batch
+
+
+func _on_main_child_entered(node: Node) -> void:
+	_on_fx_node_entered(node)
+
+
+func _on_fx_node_entered(node: Node) -> void:
+	if FxCodec.key_of(node) != &"" or node is Line2D:
+		_announce_fx.call_deferred(node)
+
+
+## Sends [code]fx_spawn[/code] for a transmitted effect (its parameters are read now, after the
+## code that created it placed it) and watches its end when the guest's copy must end with it.
+func _announce_fx(node: Node) -> void:
+	if not is_instance_valid(node) or not node.is_inside_tree():
+		return
+	var key: StringName = FxCodec.key_of(node)
+	if key == &"":
+		return  # Also a Line2D that is not an ice hop.
+	var params: Array = FxCodec.params_of(node)
+	if params.size() < 2:
+		return
+	var id: int = _ids.id_of(node)
+	queue_fx(&"fx_spawn", [id, key] + params)
+	match key:
+		&"fireball":
+			(node as Fireball).exploded.connect(_on_fireball_exploded.bind(id))
+		&"arrow":
+			node.tree_exiting.connect(_on_arrow_exiting.bind(node as Node2D, id))
+
+
+func _on_fireball_exploded(at: Vector2, id: int) -> void:
+	queue_fx(&"fx_end", [id, at.x, at.y])
+
+
+func _on_arrow_exiting(arrow: Node2D, id: int) -> void:
+	queue_fx(&"fx_end", [id, arrow.global_position.x, arrow.global_position.y])
 
 
 # --- Plumbing ---------------------------------------------------------------------------------------

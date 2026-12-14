@@ -99,3 +99,18 @@ func _draw() -> void:
 	draw_circle(Vector2.ZERO, _radius * progress, Color(_color, FILL_ALPHA))
 	draw_arc(Vector2.ZERO, _radius, 0.0, TAU, ARC_POINTS, BACK_OUTLINE_COLOR, BACK_OUTLINE_WIDTH)
 	draw_arc(Vector2.ZERO, _radius, 0.0, TAU, ARC_POINTS, _color, OUTLINE_WIDTH)
+
+
+## Coop host: what [method spawn_visual] needs, for the friendly (cyan) zones (global x, y, radius,
+## duration, colour). The red enemy zones travel as [code]zone_started[/code] events.
+func fx_params() -> Array:
+	return [global_position.x, global_position.y, _radius, _duration, _color]
+
+
+## Coop guest: a visual-only zone under [param parent]. Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, _empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 4) or params.size() < 5 or not (params[4] is Color):
+		return null
+	var zone := TelegraphZone.new()
+	zone.setup(float(params[2]), float(params[3]), null, null, params[4])
+	return FxCodec.place(parent, zone, Vector2(float(params[0]), float(params[1])))

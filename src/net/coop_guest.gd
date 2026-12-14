@@ -36,6 +36,11 @@ const FRAME_GAP_MS := 1000
 const RESYNC_MIN_MS := 1000
 ## Radius of the visual bullets when none was given to [method set_shots].
 const DEFAULT_BULLET_RADIUS := 5.0
+## A batch dated more than this many milliseconds before the latest snapshot (or, by arrival time,
+## older than the usual delay by this much) is dropped: a tab back from the background.
+const FX_STALE_MS := 500
+## Most effect copies alive at once.
+const MAX_FX_NODES := 128
 ## When the list of visual bullets reaches this size, the freed ones are dropped from it.
 const MAX_TRACKED_BULLETS := 64
 
@@ -62,6 +67,11 @@ var _resyncs := 0
 var _lost_emitted := false
 var _visual_bullets: Array[HeroBullet] = []
 var _caster: AbilityCaster
+var _fx_nodes: Dictionary = {}  # fx id -> visual copy
+var _fx_root: Node2D  # Enemies parent of the copies: always childless, so a copy can hurt nothing.
+var _fx_count := 0
+var _host_t: int = -1  # Host clock of the latest snapshot.
+var _min_offset: int = 1 << 60  # Smallest (arrival - host clock) seen, ms.
 
 
 func _init() -> void:
@@ -195,6 +205,10 @@ func _resync(now_ms: int) -> void:
 		if is_instance_valid(bullet):
 			bullet.queue_free()
 	_visual_bullets.clear()
+	for fx: Node in _fx_nodes.values():
+		if is_instance_valid(fx):
+			fx.queue_free()
+	_fx_nodes.clear()
 	if _connected():
 		send_resync()
 
@@ -228,6 +242,8 @@ func _on_snapshot(data: Array) -> void:
 		_resync(now)
 	_got_snapshot = true
 	_last_snapshot_ms = now
+	_host_t = maxi(_host_t, snap.t)
+	_min_offset = mini(_min_offset, now - snap.t)
 	_lost_emitted = false
 	if is_instance_valid(_banner):
 		_banner.set_connecting(false)
@@ -236,6 +252,68 @@ func _on_snapshot(data: Array) -> void:
 	_apply_state(snap.state)
 	_apply_crystal(snap.crystal)
 	_apply_hero(snap.heroes)
+
+
+## How many effects this guest has spawned since the start.
+func fx_count() -> int:
+	return _fx_count
+
+
+## An effects batch arrived: ignored when stale, else each entry goes to its kind
+## (unknown kinds and malformed entries are ignored).
+func _on_fx(batch: Array) -> void:
+	if batch.is_empty() or not (batch[0] is Array):
+		return
+	var header: Array = batch[0]
+	if header.size() < 2 or header[0] != &"t" or not (header[1] is Array) or (header[1] as Array).is_empty():
+		return
+	var t: int = int(header[1][0])
+	if _host_t >= 0 and _host_t - t > FX_STALE_MS:
+		return
+	if _min_offset < (1 << 60) and (_now_ms() - t) - _min_offset > FX_STALE_MS:
+		return
+	for i: int in range(1, batch.size()):
+		var entry: Variant = batch[i]
+		if entry is Array and (entry as Array).size() >= 2 and (entry as Array)[1] is Array:
+			_apply_fx(StringName(entry[0]), entry[1])
+
+
+func _apply_fx(kind: StringName, args: Array) -> void:
+	match kind:
+		&"fx_spawn":
+			_fx_spawn(args)
+		&"fx_end":
+			if args.size() >= 3 and FxCodec.numbers(args, 3):
+				var node: Node = _fx_nodes.get(int(args[0]))
+				if is_instance_valid(node):
+					FxCodec.end(node, Vector2(float(args[1]), float(args[2])))
+				_fx_nodes.erase(int(args[0]))
+		_:
+			pass  # Other kinds are added by later tasks; unknown ones are ignored.
+
+
+## [code]fx_spawn(fx_id, key, x, y, params...)[/code]: a visual copy under the bullets node.
+func _fx_spawn(args: Array) -> void:
+	if args.size() < 4 or not (args[0] is int) or not (args[1] is StringName or args[1] is String):
+		return
+	if _bullets_parent == null or not is_instance_valid(_bullets_parent):
+		return
+	if _fx_nodes.size() >= MAX_FX_NODES:
+		var alive: Dictionary = {}
+		for id: Variant in _fx_nodes:
+			if is_instance_valid(_fx_nodes[id]):
+				alive[id] = _fx_nodes[id]
+		_fx_nodes = alive
+		if _fx_nodes.size() >= MAX_FX_NODES:
+			return
+	if _fx_root == null:
+		_fx_root = Node2D.new()
+		_fx_root.name = "FxNoEnemies"
+		add_child(_fx_root)
+	var node: Node2D = FxCodec.spawn(StringName(args[1]), _bullets_parent, args.slice(2), _fx_root)
+	if node != null:
+		_fx_nodes[int(args[0])] = node
+		_fx_count += 1
 
 
 ## An event arrived: shots and the guest's own respawn are handled here, the end of the run is

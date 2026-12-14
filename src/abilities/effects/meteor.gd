@@ -20,6 +20,7 @@ var _state: GameState
 var _time := 0.0
 var _exploded := false
 var _impact: ImpactFeedback
+var _visual := false  # A guest's copy (coop): draws only, the host's PopBurst is forwarded.
 
 
 ## Sets the meteor up: [param state] (it frees itself outside COMBAT), explosion [param radius], announcement [param delay] in seconds,
@@ -57,7 +58,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _explode() -> void:
-	PopBurst.spawn(get_parent(), global_position, "BOUM !", WARNING_COLOR, _radius)
+	if not _visual:
+		PopBurst.spawn(get_parent(), global_position, "BOUM !", WARNING_COLOR, _radius)
 	if _impact != null:
 		_impact.shake(&"big")
 		_impact.hitstop()
@@ -81,3 +83,21 @@ func _draw() -> void:
 	var progress: float = clampf(_time / maxf(_delay, 0.001), 0.0, 1.0)
 	draw_circle(Vector2.ZERO, _radius * progress, Color(WARNING_COLOR.r, WARNING_COLOR.g, WARNING_COLOR.b, 0.45))
 	draw_arc(Vector2.ZERO, _radius, 0.0, TAU, OUTLINE_POINTS, WARNING_COLOR, OUTLINE_WIDTH)
+
+
+## Coop host: what [method spawn_visual] needs (global x, y, radius, delay).
+func fx_params() -> Array:
+	return [global_position.x, global_position.y, _radius, _delay]
+
+
+## Coop guest: a visual-only meteor (announcement circle and explosion) under [param parent].
+## Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 4):
+		return null
+	var meteor := Meteor.new()
+	meteor._visual = true
+	meteor._radius = float(params[2])
+	meteor._delay = float(params[3])
+	meteor._enemies = empty_enemies
+	return FxCodec.place(parent, meteor, Vector2(float(params[0]), float(params[1])))

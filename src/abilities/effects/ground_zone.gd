@@ -82,3 +82,24 @@ func _touches(enemy: Enemy) -> bool:
 		return point.distance_to(global_position) <= reach
 	var closest: Vector2 = Geometry2D.get_closest_point_to_segment(point, _from, _to)
 	return point.distance_to(closest) <= reach
+
+
+## Coop host: what [method spawn_visual] needs (global x, y, segment?, radius, duration, colour, end x, y).
+func fx_params() -> Array:
+	return [global_position.x, global_position.y, _is_segment, _radius, _duration, _color, _to.x, _to.y]
+
+
+## Coop guest: a visual-only zone under [param parent]. Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 2) or params.size() < 8 or not (params[2] is bool) or not FxCodec.numbers(params.slice(3, 5), 2) or not (params[5] is Color) or not FxCodec.numbers(params.slice(6, 8), 2):
+		return null
+	var zone := GroundZone.new()
+	var at := Vector2(float(params[0]), float(params[1]))
+	zone._is_segment = bool(params[2])
+	zone._radius = float(params[3])
+	zone._duration = float(params[4])
+	zone._color = params[5]
+	zone._from = at
+	zone._to = Vector2(float(params[6]), float(params[7]))
+	zone._enemies = empty_enemies
+	return FxCodec.place(parent, zone, at)

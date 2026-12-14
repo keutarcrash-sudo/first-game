@@ -104,3 +104,17 @@ func _draw() -> void:
 	draw_string_outline(font, at, _word, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, TEXT_OUTLINE, Color(0.0, 0.0, 0.0, fade))
 	draw_string(font, at, _word, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, Color(1.0, 1.0, 1.0, fade))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Coop host: what [method spawn_visual] needs (global x, y, word, colour, radius).
+func fx_params() -> Array:
+	return [global_position.x, global_position.y, _word, _color, _radius]
+
+
+## Coop guest: a burst under [param parent]. Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, _empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 2) or params.size() < 5 or not (params[2] is String) or not (params[3] is Color) or not FxCodec.numbers(params.slice(4, 5), 1):
+		return null
+	var burst := PopBurst.new()
+	burst.setup(str(params[2]), params[3], float(params[4]))
+	return FxCodec.place(parent, burst, Vector2(float(params[0]), float(params[1]))) as Node2D

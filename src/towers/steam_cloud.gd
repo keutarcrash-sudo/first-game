@@ -56,3 +56,18 @@ func _draw() -> void:
 	var fade: float = 1.0 if _duration <= 0.0 else clampf(1.0 - _time / _duration, 0.0, 1.0)
 	draw_circle(Vector2.ZERO, _radius, Color(FILL_COLOR, FILL_COLOR.a * fade))
 	draw_arc(Vector2.ZERO, _radius, 0.0, TAU, ARC_POINTS, Color(EDGE_COLOR, EDGE_COLOR.a * fade), EDGE_WIDTH, true)
+
+
+## Coop host: what [method spawn_visual] needs (global x, y, radius, duration).
+func fx_params() -> Array:
+	return [global_position.x, global_position.y, _radius, _duration]
+
+
+## Coop guest: a visual-only copy under [param parent]; [param empty_enemies] has no child, so it
+## never affects anyone. Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 4):
+		return null
+	var zone := SteamCloud.new()
+	zone.setup(float(params[2]), float(params[3]), 1.0, 0.0, null, empty_enemies)
+	return FxCodec.place(parent, zone, Vector2(float(params[0]), float(params[1])))
