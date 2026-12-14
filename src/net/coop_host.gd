@@ -86,6 +86,9 @@ var _fx_batch: Array = []  # [kind, args] queued for the next snapshot (see queu
 var _designator: TargetDesignator  # Holds the designated enemy, the host's and the guests' alike (optional).
 var _team_colors: PackedColorArray = PackedColorArray()  # Colour of the rank-n player (peers sorted).
 var _tags: Dictionary = {}  # peer_id -> NameTag above that guest hero.
+var _fx_sent := 0  # Effect entries (hits excluded) sent since the start, for the `fx=` log field.
+var _hits_sent := 0  # Hit entries sent since the start (`hits=`).
+var _casts_ok := 0  # Guest casts accepted since the start (`casts=`).
 var _fx_hits: Array = []  # Raw [enemy_id, amount, source, crit], folded at send time.
 
 
@@ -379,6 +382,8 @@ func _on_guest_cast(peer_id: int, slot: StringName, aim: Vector2) -> void:
 		if ok and hero.is_dashing():
 			guest["roll_until"] = _now_ms() + ROLL_GRACE_MS
 			guest["roll_speed"] = hero.dash_speed()
+	if ok:
+		_casts_ok += 1
 	print("[coop] cast peer=%d slot=%s ok=%s" % [peer_id, slot, str(ok)])
 	if not ok and _ready_peers().has(peer_id):
 		_event.rpc_id(peer_id, &"cast_rejected", [slot, cooldown_left])
@@ -498,10 +503,14 @@ func _log_tick() -> void:
 		var hero: Hero = _guests[peer_id]["hero"]
 		if is_instance_valid(hero):
 			guest_pos.append("%d:%d,%d" % [peer_id, roundi(hero.global_position.x), roundi(hero.global_position.y)])
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s" % [
+	var designated := -1
+	if _designator != null and is_instance_valid(_designator.target()):
+		designated = NetIds.peek(_designator.target())
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s fx=%d hits=%d casts=%d designated=%d" % [
 		_roster.all().size(),
 		_enemies_parent.get_child_count() if _enemies_parent != null else 0,
-		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number, ";".join(guest_pos)])
+		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number, ";".join(guest_pos),
+		_fx_sent, _hits_sent, _casts_ok, designated])
 
 
 # --- Heroes and the provisional death rule -----------------------------------------------------------
@@ -776,6 +785,8 @@ func _take_fx(t: int) -> Array:
 	var entries: Array = []
 	for hit: Array in FxCodec.aggregate_hits(_fx_hits):
 		entries.append([&"hit", hit])
+	_hits_sent += entries.size()
+	_fx_sent += _fx_batch.size()
 	_fx_hits.clear()
 	var batch: Array = entries + _fx_batch  # Hits first: a death in the same batch still finds its enemy.
 	_fx_batch = []

@@ -73,6 +73,10 @@ var _caster: AbilityCaster
 var _fx_nodes: Dictionary = {}  # fx id -> visual copy
 var _fx_root: Node2D  # Enemies parent of the copies: always childless, so a copy can hurt nothing.
 var _fx_count := 0
+var _fx_applied := 0  # Effect entries (hits excluded) applied since the start (`fx=` in the log).
+var _hits_applied := 0  # Hit entries applied to a shown enemy (`hits=`).
+var _got_log_ms: Dictionary = {}  # kind -> msec of the last `[coop] got <kind>` line.
+var _casts_sent := 0  # Casts sent to the host (`casts=`).
 var _numbers: DamageNumbers  # Damage numbers fed by the host's `hit` entries (optional).
 var _gold_fx: GoldPickupFx  # Gold pickup effect fed by `coin_picked` (optional).
 var _impact: ImpactFeedback  # Shakes on heavy deaths (optional).
@@ -104,6 +108,7 @@ func set_caster(caster: AbilityCaster) -> void:
 	_caster = caster
 	caster.set_predict(func(slot: StringName, aim: Vector2) -> void:
 		if _connected():
+			_casts_sent += 1
 			send_cast(slot, aim))
 
 
@@ -265,9 +270,19 @@ func _log_tick() -> void:
 	if not is_instance_valid(_view) or _state == null:
 		return
 	var counts: Dictionary = _view.counts()
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d" % [
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d fx=%d hits=%d casts=%d" % [
 		int(counts["heroes"]) + 1, int(counts["enemies"]), int(counts["coins"]),
-		int(counts["towers"]), int(_state.phase), _state.wave_number])
+		int(counts["towers"]), int(_state.phase), _state.wave_number, _fx_applied, _hits_applied, _casts_sent])
+
+
+## Logs `[coop] got fx` / `[coop] got hit` when such an entry was just applied, at most twice a second
+## per kind: the browser test takes its capture of the effect on that line (the `tick` line comes only
+## every 2 s, too late to catch an effect that lasts less than a second).
+func _log_got(kind: StringName) -> void:
+	var now: int = _now_ms()
+	if now - int(_got_log_ms.get(kind, -1000000)) >= 500:
+		_got_log_ms[kind] = now
+		print("[coop] got %s" % kind)
 
 
 func _connected() -> bool:
@@ -323,6 +338,9 @@ func _on_fx(batch: Array) -> void:
 	for i: int in range(1, batch.size()):
 		var entry: Variant = batch[i]
 		if entry is Array and (entry as Array).size() >= 2 and (entry as Array)[1] is Array:
+			if StringName(entry[0]) != &"hit":
+				_fx_applied += 1
+				_log_got(&"fx")
 			_apply_fx(StringName(entry[0]), entry[1])
 
 
@@ -358,6 +376,8 @@ func _apply_hit(args: Array) -> void:
 	var id: int = int(args[0])
 	if not _view.has_enemy(id):
 		return
+	_hits_applied += 1
+	_log_got(&"hit")
 	_view.play_enemy_hit(id)
 	if is_instance_valid(_numbers):
 		_numbers.report_at(id, _numbers.to_local(_view.to_global(_view.enemy_head(id))), float(args[1]), StringName(args[2]), bool(args[3]))
