@@ -47,6 +47,8 @@ const LOG_INTERVAL := 2.0
 ## Most entries (other than hits) of one effects batch.
 const MAX_FX_ENTRIES := 256
 ## Tolerance on a tower's life fraction before a change is announced.
+## Milliseconds between two repeats of a lasting tower state (a lost packet shows again).
+const TOWER_FX_REPEAT_MS := 1000
 const TOWER_HP_STEP := 0.01
 
 var _caster_for: Callable = Callable()  # Callable(hero: Hero) -> AbilityCaster (the guests' casters)
@@ -77,6 +79,9 @@ var _result_victory := false
 var _result_wave := 0
 var _clock: Callable = Callable()
 var _main: Node  # The enemies' parent: its direct children (PopBurst, ice hops) are forwarded too.
+var _placer: TowerPlacer  # Source of the links between towers (optional).
+var _links_sent: Array = []  # Last [id, id] pairs announced with links_set.
+var _tower_fx_sent: Dictionary = {}  # net id -> [last state sent, msec of that send].
 var _fx_batch: Array = []  # [kind, args] queued for the next snapshot (see queue_fx).
 var _fx_hits: Array = []  # Raw [enemy_id, amount, source, crit], folded at send time.
 
@@ -104,6 +109,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_towers_parent = world.get("towers_parent")
 	_hazards_parent = world.get("hazards")
 	_bullets_parent = world.get("bullets_parent")
+	_placer = world.get("placer") as TowerPlacer
 	if _enemy_types != null:
 		var index := 0
 		for type: Dictionary in _enemy_types.all():
@@ -416,6 +422,8 @@ func _send_world_to(peer_id: int) -> void:
 		if is_instance_valid(tower) and tower.record() != null:
 			var key: Array = _tower_key(tower)
 			_event.rpc_id(peer_id, &"tower_changed", [id, key[0], tower.life_fraction(), key[2]])
+	if not _links_sent.is_empty():
+		_event.rpc_id(peer_id, &"links_set", [_links_sent])
 	for id: int in _coins:
 		var coin: Array = _coins[id]
 		_event.rpc_id(peer_id, &"coin_dropped", [id, coin[0], coin[1], coin[2]])
@@ -561,6 +569,7 @@ func _on_tower_exiting(node: Node) -> void:
 	var id: int = NetIds.peek(node)
 	if id != 0 and _towers.erase(id):
 		_tower_sent.erase(id)
+		_tower_fx_sent.erase(id)
 		_send_event(&"tower_removed", [id])
 
 
@@ -577,6 +586,66 @@ func _refresh_towers() -> void:
 		if key != _tower_sent.get(id):
 			_tower_sent[id] = key
 			_send_event(&"tower_changed", [id, key[0], tower.life_fraction(), key[2]])
+	_refresh_links()
+	_refresh_tower_fx()
+
+
+## Announces the links between towers (reliable, [code]links_set(pairs)[/code]) when they changed.
+func _refresh_links() -> void:
+	if _placer == null:
+		return
+	var pairs: Array = _link_pairs()
+	if pairs != _links_sent:
+		_links_sent = pairs
+		_send_event(&"links_set", [pairs])
+
+
+## The links as sorted [net id, net id] pairs (towers of a wreck have none).
+func _link_pairs() -> Array:
+	var net_of: Dictionary = {}  # Record id -> net id.
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		if is_instance_valid(tower) and tower.record() != null:
+			net_of[tower.record().id] = id
+	var seen: Dictionary = {}
+	var pairs: Array = []
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		if not is_instance_valid(tower) or tower.record() == null:
+			continue
+		for entry: Dictionary in _placer.links_of(tower.record()):
+			var partner: int = int(net_of.get(int(entry["partner"]), 0))
+			if partner == 0:
+				continue
+			var pair: Array = [mini(id, partner), maxi(id, partner)]
+			if not seen.has(pair):
+				seen[pair] = true
+				pairs.append(pair)
+	pairs.sort()
+	return pairs
+
+
+## Queues [code]tower_fx(tower_id, state)[/code] when what a tower draws on its own canvas
+## changed; a lasting state (cone, spiral) is repeated every second and its end announced.
+func _refresh_tower_fx() -> void:
+	var now: int = _now_ms()
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		if not is_instance_valid(tower):
+			continue
+		var behaviour: TowerBehaviour = tower.behaviour()
+		if behaviour == null:
+			continue
+		var state: Array = behaviour.visual_state()
+		var last: Array = _tower_fx_sent.get(id, [[], 0])
+		var continuous: bool = behaviour.visual_continuous()
+		if state.is_empty():
+			if continuous and not (last[0] as Array).is_empty():
+				queue_fx(&"tower_fx", [id, state])
+			_tower_fx_sent[id] = [state, now]
+		elif state != last[0] or (continuous and now - int(last[1]) >= TOWER_FX_REPEAT_MS):
+			queue_fx(&"tower_fx", [id, state])
+			_tower_fx_sent[id] = [state, now]
 
 
 # --- Announced zones --------------------------------------------------------------------------------

@@ -18,6 +18,8 @@ const MISSES_TO_REMOVE := 3
 const MAX_SNAPSHOTS := 8
 ## Fenêtre (ms) du minimum glissant de « reçu − t » qui donne le décalage avec l'horloge de l'hôte.
 const OFFSET_WINDOW_MS := 2000
+## Couleur des liens entre tours chez l'invité (l'hôte n'envoie que les paires d'identifiants).
+const LINK_COLOR := Color(0.4, 0.9, 1.0)
 ## Hauteur d'affichage par défaut (pixels) quand elle n'est pas donnée avec la feuille.
 const DEFAULT_HEIGHT := 64.0
 
@@ -41,13 +43,16 @@ var _hero_misses: Dictionary = {}
 var _coins: Dictionary = {}  # id -> CoinView
 var _towers: Dictionary = {}  # id -> TowerView
 var _zones: Dictionary = {}  # id -> ZoneView
+var _link_pairs: Array = []  # [id, id] pairs of the last links_set.
+var _link_lines: LinkLines
 
 
 ## Donne les dépendances d'affichage. Les feuilles sont des dictionnaires :
 ## [param enemy_sheets] type_id (int) -> SpriteSheet, [param hero_sheets] peer_id (int)
 ## ou "default" -> SpriteSheet, [param tower_sheets] id de tour -> SpriteSheet. Une valeur
-## peut aussi être un Dictionary {"sheet": SpriteSheet, "height": float} pour fixer la
-## hauteur. Une feuille absente donne une forme de remplacement. [param local_peer_id] :
+## peut aussi être un Dictionary {"sheet": SpriteSheet, "height": float, "def": TowerDef}
+## pour fixer la hauteur (et donner le modèle, dont le comportement dessine les éclairs,
+## flammes... de la tour). Une feuille absente donne une forme de remplacement. [param local_peer_id] :
 ## le héros de ce pair n'a pas de vue (il est simulé localement).
 func setup(visuals: VisualStats, enemy_sheets: Dictionary, hero_sheets: Dictionary, tower_sheets: Dictionary, local_peer_id: int) -> void:
 	_visuals = visuals
@@ -69,6 +74,8 @@ func clear_world() -> void:
 	for views: Dictionary in [_coins, _towers, _zones]:
 		for id: int in views.keys():
 			_remove_from(views, id)
+	_link_pairs = []
+	_refresh_links()
 
 
 ## Oublie les instantanés reçus : l'interpolation repart du prochain (après une longue coupure,
@@ -176,6 +183,11 @@ func on_event(event_name: StringName, args: Array) -> void:
 		&"tower_removed":
 			if args.size() >= 1:
 				_remove_from(_towers, int(args[0]))
+				_refresh_links()
+		&"links_set":
+			if args.size() >= 1 and args[0] is Array:
+				_link_pairs = args[0]
+				_refresh_links()
 		&"zone_started":
 			if args.size() >= 6:
 				_add_zone(int(args[0]), Vector2(float(args[1]), float(args[2])), float(args[3]), float(args[4]), int(args[5]), float(args[6]) if args.size() >= 7 else 0.0)
@@ -187,6 +199,18 @@ func on_event(event_name: StringName, args: Array) -> void:
 		&"path_set":
 			if args.size() >= 1 and args[0] is PackedVector2Array:
 				path_changed.emit(args[0])
+
+
+## Ce que la tour [param id] dessine sur sa toile (éclair, flammes...), reçu sur le canal des
+## effets. Une tour inconnue est ignorée.
+func on_tower_fx(id: int, state: Array) -> void:
+	if _towers.has(id):
+		(_towers[id] as TowerView).apply_fx(state)
+
+
+## Nombre de liens dessinés entre tours.
+func link_count() -> int:
+	return _link_lines.segment_count() if _link_lines != null else 0
 
 
 ## Nombre de vues : heroes (autres joueurs), enemies, coins, towers, zones.
@@ -308,9 +332,12 @@ func _add_tower(id: int, def_id: String, at: Vector2, level: int) -> void:
 	var entry: Array = _sheet_and_height(raw)
 	view.setup(entry[0], entry[1])
 	view.position = at
+	if raw is Dictionary and (raw as Dictionary).get("def") is TowerDef:
+		view.set_behaviour((raw as Dictionary)["def"] as TowerDef, level)
 	view.show_state(level, 1.0, false)
 	add_child(view)
 	_towers[id] = view
+	_refresh_links()
 
 
 func _add_zone(id: int, at: Vector2, radius: float, duration: float, follow_id: int, elapsed: float = 0.0) -> void:
@@ -339,3 +366,21 @@ func _sheet_and_height(raw: Variant, default_height: float = DEFAULT_HEIGHT) -> 
 		var sheet: Variant = dict.get("sheet")
 		return [sheet if sheet is SpriteSheet else null, float(dict.get("height", default_height))]
 	return [null, default_height]
+
+
+## Redessine les liens entre tours d'après [member _link_pairs] et les tours affichées.
+func _refresh_links() -> void:
+	if _link_lines == null:
+		_link_lines = LinkLines.new()
+		add_child(_link_lines)
+		move_child(_link_lines, 0)  # Sous les tours.
+	var segments: Array[Dictionary] = []
+	for pair: Variant in _link_pairs:
+		if not (pair is Array) or (pair as Array).size() < 2:
+			continue
+		var a: int = int(pair[0])
+		var b: int = int(pair[1])
+		if _towers.has(a) and _towers.has(b):
+			segments.append({"from": (_towers[a] as TowerView).position, "to": (_towers[b] as TowerView).position, "color": LINK_COLOR})
+	var no_labels: Array[Dictionary] = []
+	_link_lines.show_links(segments, no_labels)

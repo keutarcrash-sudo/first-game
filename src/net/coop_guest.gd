@@ -288,6 +288,9 @@ func _apply_fx(kind: StringName, args: Array) -> void:
 				if is_instance_valid(node):
 					FxCodec.end(node, Vector2(float(args[1]), float(args[2])))
 				_fx_nodes.erase(int(args[0]))
+		&"tower_fx":
+			if args.size() >= 2 and args[0] is int and args[1] is Array and is_instance_valid(_view):
+				_view.on_tower_fx(int(args[0]), args[1])
 		_:
 			pass  # Other kinds are added by later tasks; unknown ones are ignored.
 

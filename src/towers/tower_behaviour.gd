@@ -188,3 +188,75 @@ func draw(_canvas: CanvasItem) -> void:
 ## Range in pixels right now, card, item and branch bonuses included.
 func range_now() -> float:
 	return 0.0
+
+
+## Coop: what a guest needs to redraw what this behaviour has just drawn on the tower canvas
+## (a bolt, a fissure, a cone...), as plain numbers. Empty by default and when nothing is drawn.
+func visual_state() -> Array:
+	return []
+
+
+## Coop: true when [method visual_state] is a lasting state (a cone that fires, a spiral): the host
+## then repeats it now and then and announces its end with an empty state. Transient states
+## (a bolt) are sent once.
+func visual_continuous() -> bool:
+	return false
+
+
+## Coop, guest side: shows the [param state] built by [method visual_state] on the host. Does
+## nothing by default.
+func apply_visual_state(_state: Array) -> void:
+	pass
+
+
+## Coop, guest side: makes this instance a purely visual one for a tower of type [param def] and
+## [param level] standing at [param at] (world position): it gets a stand-in tower node and no
+## game context, so [method draw] works and nothing can touch an enemy. Never call
+## [method physics_tick] on it. Pair with [method release_visual].
+func setup_visual(def: TowerDef, level: int, at: Vector2 = Vector2.ZERO) -> void:
+	var record := TowerRecord.new()
+	record.kind = def.id
+	record.level = level
+	_visual_proxy = Tower.new()
+	_visual_proxy.position = at
+	setup(_visual_proxy, def, record, null)
+
+
+## Coop, guest side: ages the visual state by [param delta] seconds (a bolt fades...). Returns
+## true while the canvas must be redrawn.
+func visual_tick(_delta: float) -> bool:
+	return false
+
+
+## Frees the stand-in tower made by [method setup_visual].
+func release_visual() -> void:
+	if _visual_proxy != null and is_instance_valid(_visual_proxy):
+		_visual_proxy.free()
+	_visual_proxy = null
+
+
+## Appends [param points] to [param out] as a count then x, y pairs ([method read_points] reads it back).
+static func write_points(out: Array, points: PackedVector2Array) -> void:
+	out.append(points.size())
+	for point: Vector2 in points:
+		out.append(point.x)
+		out.append(point.y)
+
+
+## Reads the points written by [method write_points] from [param state] at [param index]:
+## [code][points, next_index][/code]; malformed input gives no points.
+static func read_points(state: Array, index: int) -> Array:
+	var points := PackedVector2Array()
+	if index >= state.size():
+		return [points, state.size()]
+	var count: int = clampi(int(state[index]), 0, 64)
+	var at: int = index + 1
+	if at + count * 2 > state.size():
+		return [points, state.size()]
+	for i: int in count:
+		points.append(Vector2(float(state[at]), float(state[at + 1])))
+		at += 2
+	return [points, at]
+
+
+var _visual_proxy: Tower  # The stand-in tower of a visual instance (guest only).

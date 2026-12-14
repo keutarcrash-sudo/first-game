@@ -89,6 +89,39 @@ func draw(canvas: CanvasItem) -> void:
 		canvas.draw_line(from, to, SPARK_COLOR, SPARK_WIDTH, true)
 
 
+## The sparks still visible: count then from/to world points, else empty.
+func visual_state() -> Array:
+	if _sparks.is_empty():
+		return []
+	var state: Array = [_sparks.size()]
+	for spark: Dictionary in _sparks:
+		var from: Vector2 = spark["from"]
+		var to: Vector2 = spark["to"]
+		state.append_array([from.x, from.y, to.x, to.y])
+	return state
+
+
+## Shows the sparks of [param state] for [constant SPARK_SECONDS].
+func apply_visual_state(state: Array) -> void:
+	_sparks.clear()
+	if state.is_empty():
+		return
+	var count: int = clampi(int(state[0]), 0, 16)
+	for i: int in count:
+		var at: int = 1 + i * 4
+		if at + 4 > state.size():
+			break
+		_sparks.append({"from": Vector2(float(state[at]), float(state[at + 1])), "to": Vector2(float(state[at + 2]), float(state[at + 3])), "left": SPARK_SECONDS})
+
+
+## Fades the sparks of a visual instance.
+func visual_tick(delta: float) -> bool:
+	if _sparks.is_empty():
+		return false
+	_tick_sparks(delta)
+	return true
+
+
 ## Counts the spark lines down, drops the ended ones and redraws (also once after the last).
 func _tick_sparks(delta: float) -> void:
 	var kept: Array[Dictionary] = []

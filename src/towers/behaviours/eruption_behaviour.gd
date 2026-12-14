@@ -37,6 +37,8 @@ var _fissure_left := 0.0
 var _pending: Array[Vector2] = []  # World centres of the geysers still to burst, next first.
 var _step_left := 0.0
 var _amp: Dictionary = {}  # Amplifier bonuses read at the shot, used by its geysers.
+var _geysers_all: Array[Vector2] = []  # Every geyser centre of the last fissure (for the guests' view).
+var _visual_radius := 0.0  # Geyser radius of a visual instance.
 var _bursts: Array[Dictionary] = []  # Visible geysers: { "at": Vector2, "left": float }.
 
 
@@ -90,7 +92,7 @@ func draw(canvas: CanvasItem) -> void:
 			local.append(_tower.to_local(point))
 		canvas.draw_polyline(local, Color(FISSURE_GLOW, FISSURE_GLOW.a * fade), FISSURE_GLOW_WIDTH, true)
 		canvas.draw_polyline(local, Color(FISSURE_CORE, FISSURE_CORE.a * fade), FISSURE_CORE_WIDTH, true)
-	var radius: float = _number("geyser_radius")
+	var radius: float = _visual_radius if _visual_proxy != null else _number("geyser_radius")
 	for burst: Dictionary in _bursts:
 		var progress: float = 1.0 - float(burst["left"]) / GEYSER_SECONDS
 		var color := Color(GEYSER_COLOR, 1.0 - progress)
@@ -98,6 +100,43 @@ func draw(canvas: CanvasItem) -> void:
 		var center: Vector2 = _tower.to_local(at)
 		canvas.draw_circle(center, radius * progress, Color(color, color.a * 0.3))
 		canvas.draw_arc(center, radius * progress, 0.0, TAU, GEYSER_POINTS, color, GEYSER_WIDTH, true)
+
+
+## The fissure while it is visible: geyser radius, fissure points, geyser centres (world), else empty.
+func visual_state() -> Array:
+	if _fissure_left <= 0.0 or _fissure.size() < 2:
+		return []
+	var state: Array = [_number("geyser_radius")]
+	TowerBehaviour.write_points(state, _fissure)
+	TowerBehaviour.write_points(state, PackedVector2Array(_geysers_all))
+	return state
+
+
+## Shows the fissure of [param state] and bursts its geysers one after another.
+func apply_visual_state(state: Array) -> void:
+	if state.is_empty():
+		return
+	_visual_radius = float(state[0])
+	var read: Array = TowerBehaviour.read_points(state, 1)
+	_fissure = read[0]
+	var geysers: Array = TowerBehaviour.read_points(state, read[1])
+	_pending.clear()
+	for point: Vector2 in geysers[0]:
+		_pending.append(point)
+	_fissure_left = FISSURE_SECONDS
+	_step_left = 0.0
+
+
+## Bursts the geysers due (drawing only) and fades the visuals of a visual instance.
+func visual_tick(delta: float) -> bool:
+	var busy: bool = _fissure_left > 0.0 or not _bursts.is_empty() or not _pending.is_empty()
+	if not _pending.is_empty():
+		_step_left -= delta
+		while not _pending.is_empty() and _step_left <= 0.0:
+			_bursts.append({"at": _pending.pop_front(), "left": GEYSER_SECONDS})
+			_step_left += GEYSER_STEP
+	_age_visuals(delta)
+	return busy
 
 
 ## Opens the fissure toward [param toward] and queues its geysers.
@@ -120,6 +159,7 @@ func _open_fissure(toward: Vector2) -> void:
 	var count: int = int(_number("geysers"))
 	for i: int in count:
 		_pending.append(origin.lerp(end, float(i + 1) / float(count)))
+	_geysers_all = _pending.duplicate()
 	_step_left = 0.0  # The first geyser bursts next frame.
 	_tower.queue_redraw()
 

@@ -103,6 +103,24 @@ func _run() -> String:
 	view.on_event(&"tower_removed", [4])
 	if view.counts()["towers"] != 0:
 		return "tower_removed"
+	# Effets de tour et liens.
+	view.on_tower_fx(777, [1.0, 2.0])  # Tour inconnue : ignorée sans erreur.
+	view.on_event(&"tower_placed", [5, "arrow", 100.0, 100.0, 1])
+	view.on_event(&"tower_placed", [6, "arrow", 200.0, 100.0, 1])
+	view.on_tower_fx(5, [1.0, 2.0])  # Tour connue sans comportement visuel : sans effet.
+	view.on_event(&"links_set", [[[5, 6]]])
+	if view.link_count() != 1:
+		return "links_set draws a link"
+	view.on_event(&"links_set", [[]])
+	if view.link_count() != 0:
+		return "links_set [] clears links"
+	view.on_event(&"links_set", [[[5, 6], [5, 99]]])
+	if view.link_count() != 1:
+		return "link to an unknown tower is skipped"
+	view.on_event(&"tower_removed", [6])
+	if view.link_count() != 0:
+		return "removing a tower drops its link"
+	view.on_event(&"tower_removed", [5])
 	# Zones.
 	view.on_event(&"zone_started", [9, 0.0, 0.0, 80.0, 2.0, 0])
 	if view.counts()["zones"] != 1:

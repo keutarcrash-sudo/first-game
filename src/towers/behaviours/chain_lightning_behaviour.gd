@@ -89,6 +89,30 @@ func draw(canvas: CanvasItem) -> void:
 	canvas.draw_polyline(local, BOLT_CORE, BOLT_CORE_WIDTH, true)
 
 
+## The bolt still visible: its points (world), else empty.
+func visual_state() -> Array:
+	if _bolt_left <= 0.0 or _bolt.size() < 2:
+		return []
+	var state: Array = []
+	TowerBehaviour.write_points(state, _bolt)
+	return state
+
+
+## Shows the bolt of [param state] for [constant BOLT_SECONDS].
+func apply_visual_state(state: Array) -> void:
+	var read: Array = TowerBehaviour.read_points(state, 0)
+	_bolt = read[0]
+	_bolt_left = BOLT_SECONDS if _bolt.size() >= 2 else 0.0
+
+
+## Fades the bolt of a visual instance.
+func visual_tick(delta: float) -> bool:
+	if _bolt_left <= 0.0:
+		return false
+	_bolt_left -= delta
+	return true
+
+
 ## Strikes [param first] then bounces, never twice on the same enemy, then (Orage) relaunches
 ## from the last enemy struck, and keeps the line to draw.
 func _strike_chain(first: Enemy, amp: Dictionary) -> void:

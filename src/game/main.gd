@@ -1049,7 +1049,7 @@ func _guest_hero_sheets(players: Array[Dictionary]) -> Dictionary:
 func _guest_tower_sheets() -> Dictionary:
 	var sheets: Dictionary = {}
 	for def: TowerDef in _tower_stats.defs() + _tower_stats.legendary_defs():
-		sheets[String(def.id)] = {"sheet": _sheet_for(def.sheet_path), "height": def.height_px}
+		sheets[String(def.id)] = {"sheet": _sheet_for(def.sheet_path), "height": def.height_px, "def": def}
 	return sheets
 
 
