@@ -319,10 +319,17 @@ func _on_guest_cast(peer_id: int, slot: StringName, aim: Vector2) -> void:
 	if _is_sane(aim) and caster != null and is_instance_valid(hero) and hero.health().current > 0.0 and caster.is_unlocked(slot):
 		cooldown_left = caster.cooldown_left(slot)
 		if cooldown_left <= CAST_COOLDOWN_TOLERANCE:
-			caster.reduce_cooldown(slot, cooldown_left)
+			# An early cast is allowed (latency) but its earliness is charged back onto the new
+			# cooldown, so the average period never drops below the real cooldown.
+			var early: float = cooldown_left
+			caster.correct_cooldown(slot, 0.0)
 			(guest["input"] as RemoteHeroInput).aim = aim
 			ok = caster.cast_slot(slot)
-			cooldown_left = caster.cooldown_left(slot) if ok else cooldown_left
+			if ok:
+				caster.correct_cooldown(slot, caster.cooldown_left(slot) + early)
+				cooldown_left = caster.cooldown_left(slot)
+			else:
+				caster.correct_cooldown(slot, early)  # A failed cast leaves the cooldown as it was.
 		if ok and hero.is_dashing():
 			guest["roll_until"] = _now_ms() + ROLL_GRACE_MS
 			guest["roll_speed"] = hero.dash_speed()

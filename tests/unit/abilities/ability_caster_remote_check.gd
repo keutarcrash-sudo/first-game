@@ -121,6 +121,19 @@ func _run() -> String:
 	if hero.global_position.distance_to(before) > 0.01:
 		return "remote dash does not move"
 	hero.cancel_dash()
+
+	# Prediction mode (coop guest): the sender is called, nothing else happens (no ultimate boost).
+	var sent: Array = []
+	var ultimates: Array[Vector2] = []
+	caster.ultimate_cast.connect(func(at: Vector2) -> void: ultimates.append(at))
+	caster.set_predict(func(slot: StringName, aim: Vector2) -> void: sent.append([slot, aim]))
+	caster.correct_cooldown(&"r", 0.0)
+	if not caster.cast_slot(&"r") or sent.size() != 1 or sent[0][0] != &"r":
+		return "predict: R calls the sender"
+	if not ultimates.is_empty():
+		return "predict: R does not emit ultimate_cast"
+	if caster.cooldown_left(&"r") <= 0.0:
+		return "predict: R cooldown starts"
 	return ""
 
 

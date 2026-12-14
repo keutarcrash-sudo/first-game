@@ -249,6 +249,33 @@ func _run() -> String:
 	if guest_hero.global_position.distance_to(step) > 0.5:
 		return "300 px step refused outside a roll: %s" % str(guest_hero.global_position)
 
+	# Early casts (cooldown - 0.15 s) are tolerated but charged back: over N casts the average
+	# period stays at the real cooldown or more; a refused cast leaves the cooldown alone.
+	guest_hero.cancel_dash()
+	var cooldown: float = caster.ability(&"primary").cooldown
+	caster.correct_cooldown(&"primary", 0.0)
+	var casts := 0
+	var arrows_before: int = _arrows().size()
+	var span := 0.0
+	for i in 4:
+		caster.correct_cooldown(&"primary", CoopHost.CAST_COOLDOWN_TOLERANCE)  # 0.15 s early.
+		guest.send_cast(&"primary", aim)
+		await _wait(0.1)
+		if _arrows().size() == arrows_before + casts + 1:
+			casts += 1
+		span += cooldown - CoopHost.CAST_COOLDOWN_TOLERANCE
+	if casts != 4:
+		return "early casts accepted: %d" % casts
+	if caster.cooldown_left(&"primary") < cooldown:  # Charged back: cooldown + 0.15 - ~0.1 s elapsed.
+		return "earliness charged back: %f" % caster.cooldown_left(&"primary")
+	var before_refusal: float = caster.cooldown_left(&"primary")
+	guest.send_cast(&"primary", aim)
+	await _wait(0.2)
+	if caster.cooldown_left(&"primary") > before_refusal or caster.cooldown_left(&"primary") < before_refusal - 0.5:
+		return "refused cast leaves the cooldown alone: %f -> %f" % [before_refusal, caster.cooldown_left(&"primary")]
+	if _arrows().size() != arrows_before + 4:
+		return "refused cast casts nothing"
+
 	# A guest that leaves is announced, for the game to drop its caster.
 	client.close()
 	await _wait(0.5)

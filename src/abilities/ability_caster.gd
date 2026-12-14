@@ -135,7 +135,7 @@ func cast_slot(slot: StringName) -> bool:
 	_cooldowns[slot] = def.cooldown * maxf(factor, PlayerModifiers.MIN_COOLDOWN_FACTOR)
 	_cooldown_totals[slot] = _cooldowns[slot]
 	cooldowns_changed.emit()
-	if slot == &"r" and _hero != null:
+	if slot == &"r" and _hero != null and not _predict_sender.is_valid():  # Predicting: the host's caster boosts.
 		ultimate_cast.emit(_hero.global_position)
 	cast_done.emit(slot)
 	return true
