@@ -180,13 +180,14 @@ const shot = (p, name) => p.screenshot({ path: path.join(SCRATCH, `coop-etape2a-
   let castShot = false;
   // Damage numbers: whenever the host's next hit reaches the guest, a capture is started at once (in the background).
   const hitArm = Date.now();
-  const hitWatch = quick(() => guest.got.hit > hitArm, 45000).then((ok) => (ok ? grab(guest, '2b-invite-chiffres-degats') : false));
+  const hitWatch = quick(() => guest.got.hit > hitArm, 45000).then(async (ok) => { if (!ok) return false; await sleep(120); return grab(guest, '2b-invite-chiffres-degats'); }); // 120 ms: the number has appeared and not yet faded
   for (let i = 0; i < 25 && combat() && !castShot; i++) {
     const at = (await findEnemy(guest)) || [900, 450]; // aimed at an enemy so that the hit comes back as a number
     const ok0 = okCasts(); const castArm = Date.now();
     await guest.mouse.click(at[0], at[1], { button: 'right' });
     // The capture is taken when the host's effect for that cast reaches the guest (else 0.1 s after the click).
     if (!await quick(() => guest.got.fx > castArm, 1500)) await sleep(100);
+    await sleep(60); // the arrow copy is then in flight, away from the hero
     const frame = await grab(guest, '2b-invite-lance-competence');
     if (await quick(() => okCasts() > ok0, 2000)) castShot = frame;
   }
