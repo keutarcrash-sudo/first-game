@@ -261,6 +261,8 @@ func set_remote_position(new_position: Vector2) -> void:
 ## speed over [param duration] seconds. The arena edge blocks the jump. Movement keys
 ## are ignored meanwhile; the hero keeps firing. Emits [signal dash_finished] at the end.
 ## Does nothing while already dashing or when the direction, distance or duration is zero.
+## A hero whose input does not move it ([method HeroInput.moves_hero] false: a coop guest placed by
+## its reports) only plays the roll (dashing state, invulnerability), it is not moved here.
 func dash(direction: Vector2, distance: float, duration: float) -> void:
 	if is_dashing() or direction == Vector2.ZERO or distance <= 0.0 or duration <= 0.0:
 		return
@@ -296,8 +298,10 @@ func _physics_process(delta: float) -> void:
 	if _dash_left > 0.0:
 		var step: float = minf(delta, _dash_left)
 		_dash_left -= step
-		global_position += _dash_direction * _dash_speed * step
-		global_position = global_position.clamp(_min_position, _max_position)
+		if input().moves_hero():
+			global_position += _dash_direction * _dash_speed * step
+			global_position = global_position.clamp(_min_position, _max_position)
+		# else: a hero placed by its player's reports only plays the roll (state and invulnerability).
 		if _dash_left <= 0.0:
 			_dash_left = 0.0
 			finished_dash = true

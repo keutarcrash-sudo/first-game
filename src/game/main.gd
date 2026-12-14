@@ -19,6 +19,10 @@
 ## it arrives: leftovers and towers are cleared, card choice, next build.
 extends Node2D
 
+## Co-op host: the ability of [param slot] was unlocked for the hero of a guest (waves 2, 4, 6).
+## The host tells that guest with it (coop 2b, task 4).
+signal guest_ability_unlocked(hero: Hero, slot: StringName)
+
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
 const WAVES_PATH := "res://assets/data/waves.json"
@@ -109,6 +113,7 @@ var _shop_screen: ShopScreen
 var _treasure_screen: TreasureScreen
 var _rest_screen: RestScreen
 var _cheats: DebugCheats  # Mode test shortcuts, debug builds only (null otherwise).
+var _guest_casters: Dictionary = {}  # Hero of a guest -> its AbilityCaster (coop host only).
 var _coop_host: CoopHost  # Co-op host (étape 2a); null in solo and for a guest.
 var _hero_stats: HeroStats  # Kept to build the guests' heroes (coop only).
 var _hazards: Node2D  # The announced attacks layer, handed to the coop host.
@@ -286,6 +291,7 @@ func _ready() -> void:
 		if _coop_host != null:
 			_coop_host.announce_path(path))
 	_cycle.wave_won.connect(_on_wave_won)
+	_cycle.wave_won.connect(_unlock_guest_abilities)
 	_spawner.wave_finished.connect(_on_wave_finished)
 	_hud.bind_enemy_types(enemy_types)
 	_hud.bind_world_run(_world_run)
@@ -1075,8 +1081,49 @@ func _make_guest_hero(spec_id: String) -> Hero:
 	hero.setup(_hero_stats, _field_rect, _bullets, _rules)
 	var sheet: SpriteSheet = _sheet_for(_visuals.hero_sheet(spec.id))
 	hero.set_visual(sheet if sheet != null else _sheet_for(_visuals.hero_sheet("default")), _visuals.height("hero"))
-	hero.equip(spec, PlayerModifiers.new(_rules), _rng)
+	var modifiers := PlayerModifiers.new(_rules)
+	hero.equip(spec, modifiers, _rng)
+	_add_guest_caster(hero, spec, modifiers)
 	return hero
+
+
+## Gives the hero of a guest its own [AbilityCaster] (coop host): remote (no keyboard), "on screen"
+## abilities centred on that hero with the host's screen size, no shake or hit-stop on this
+## screen, its ultimate boosting the towers like the host's. Its A, E, R slots start locked and
+## open by themselves after the waves of [member AbilityCatalog.unlock_after_waves].
+func _add_guest_caster(hero: Hero, spec: SpecializationDef, modifiers: PlayerModifiers) -> void:
+	if _ability_catalog == null:
+		return
+	var caster := AbilityCaster.new()
+	add_child(caster)
+	caster.set_remote(true)
+	caster.set_local_feedback(false)
+	caster.set_view_rect_provider(func() -> Rect2:
+		var size: Vector2 = get_viewport().get_visible_rect().size
+		return Rect2(hero.global_position - size * 0.5, size))
+	caster.setup(_state, hero, _enemies, _bullets, _field_rect, modifiers, _rules)
+	caster.equip(_ability_catalog.for_spec(spec.id))
+	caster.ultimate_cast.connect(_placer.boost_near.bind(StringName(spec.id)))
+	caster.slot_unlocked.connect(func(slot: StringName) -> void: guest_ability_unlocked.emit(hero, slot))
+	_guest_casters[hero] = caster
+
+
+## The caster of [param hero]: the host's own for its hero, the guest's for a guest's hero
+## ([code]null[/code] for any other node, or in solo for a hero that is not the played one).
+func caster_for(hero: Hero) -> AbilityCaster:
+	if hero == _hero:
+		return _caster
+	return _guest_casters.get(hero) as AbilityCaster
+
+
+## After a won wave: opens, for every guest hero, the next slots whose wave count is reached
+## (a guest has no cards yet, so it gets the "Nouvelle compétence" automatically).
+func _unlock_guest_abilities(_wave_number: int) -> void:
+	for caster: AbilityCaster in _guest_casters.values():
+		var slot: StringName = caster.next_locked_slot()
+		while slot != &"" and _state.waves_completed >= _ability_catalog.unlock_after_waves[AbilityCatalog.UNLOCK_SLOTS.find(slot)]:
+			caster.unlock(slot)
+			slot = caster.next_locked_slot()
 
 
 ## Shows the hero choice with the unlocked heroes and each one's level progress
