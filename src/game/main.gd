@@ -121,6 +121,8 @@ var _gold_field: GoldField  # The coins on the ground, handed to the coop host.
 var _tower_stats: TowerStats  # Kept to give the guest's view the tower looks (coop only).
 var _damage_numbers: DamageNumbers  # Floating damage numbers; null when disabled.
 var _gold_fx: GoldPickupFx
+var _designator: TargetDesignator  # The enemy designation (host clicks and, in co-op, the guests').
+var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
@@ -315,6 +317,7 @@ func _ready() -> void:
 	_build_world_screens()
 	# Added after Enemies, so the mark is drawn over the enemies.
 	var designator := TargetDesignator.new()
+	_designator = designator
 	add_child(designator)
 	move_child(designator, _enemies.get_index() + 1)
 	designator.setup(_state, _enemies, towers)
@@ -391,6 +394,8 @@ func _ready() -> void:
 ## The lobby has a fixed name: its RPC path must be the same on every peer.
 func _setup_start_menu() -> void:
 	var net_config: NetConfig = NetConfig.load_from_file(NET_PATH)
+	if net_config != null:
+		_team_colors = net_config.team_colors
 	_start_menu = StartMenuScreen.new()
 	add_child(_start_menu)
 	_start_menu.set_coop_enabled(net_config != null)
@@ -960,6 +965,8 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"hero_factory": _make_guest_hero,
 		"web": _web,
 		"caster_for": caster_for,
+		"designator": _designator,
+		"team_colors": _team_colors,
 	}, players)
 	_coop_host.guest_left.connect(_on_guest_left)
 	return _coop_host
@@ -1009,7 +1016,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	view.name = "WorldView"
 	add_child(view)
 	move_child(view, _enemies.get_index())  # Under the bullets, the hero, the HUD.
-	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id)
+	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id, players, _team_colors)
 	view.set_crystal(_crystal)
 	view.path_changed.connect(_on_guest_path_changed)
 	var banner := GuestBanner.new()
@@ -1019,6 +1026,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.
 	guest.set_caster(_caster)

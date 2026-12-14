@@ -41,10 +41,13 @@ const DEFAULT_BULLET_RADIUS := 5.0
 const FX_STALE_MS := 500
 ## Most effect copies alive at once.
 const MAX_FX_NODES := 128
+## Extra pixels around an enemy's body where a left click designates it (see [method set_click_margin]).
+const DEFAULT_CLICK_MARGIN := 12.0
 ## When the list of visual bullets reaches this size, the freed ones are dropped from it.
 const MAX_TRACKED_BULLETS := 64
 
 var _view: WorldView
+var _click_margin: float = DEFAULT_CLICK_MARGIN
 var _hero: Hero
 var _state: GameState
 var _crystal: Crystal
@@ -115,6 +118,34 @@ func set_feedback(numbers: DamageNumbers, gold_fx: GoldPickupFx, impact: ImpactF
 ## How many shakes the heavy deaths asked for since the start.
 func shake_count() -> int:
 	return _shakes
+
+
+## Sets the margin around an enemy's body inside which a click designates it (the solo value of the
+## designation click margin).
+func set_click_margin(margin: float) -> void:
+	_click_margin = margin
+
+
+## Left click in combat on an enemy view: designates that enemy on the host (the last designation wins).
+## Not while the local hero is dead, nor outside combat; clicks the HUD consumed never arrive here.
+func _unhandled_input(event: InputEvent) -> void:
+	var click := event as InputEventMouseButton
+	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if not input_allowed() or not _connected() or not is_instance_valid(_view) or _state == null or _state.phase != GameState.Phase.COMBAT:
+		return
+	if designate_at(_view.to_local(_view.get_global_mouse_position())):
+		get_viewport().set_input_as_handled()
+
+
+## Designates the enemy shown at [param point] (the [WorldView]'s coordinates), if any. Returns whether
+## one was found (and the host told).
+func designate_at(point: Vector2) -> bool:
+	var id: int = _view.enemy_id_at(point, _click_margin)
+	if id == 0:
+		return false
+	send_designate(id)
+	return true
 
 
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.

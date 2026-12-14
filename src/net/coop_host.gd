@@ -83,6 +83,9 @@ var _placer: TowerPlacer  # Source of the links between towers (optional).
 var _links_sent: Array = []  # Last [id, id] pairs announced with links_set.
 var _tower_fx_sent: Dictionary = {}  # net id -> [last state sent, msec of that send].
 var _fx_batch: Array = []  # [kind, args] queued for the next snapshot (see queue_fx).
+var _designator: TargetDesignator  # Holds the designated enemy, the host's and the guests' alike (optional).
+var _team_colors: PackedColorArray = PackedColorArray()  # Colour of the rank-n player (peers sorted).
+var _tags: Dictionary = {}  # peer_id -> NameTag above that guest hero.
 var _fx_hits: Array = []  # Raw [enemy_id, amount, source, crit], folded at send time.
 
 
@@ -110,6 +113,13 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_hazards_parent = world.get("hazards")
 	_bullets_parent = world.get("bullets_parent")
 	_placer = world.get("placer") as TowerPlacer
+	_designator = world.get("designator") as TargetDesignator
+	var colors: Variant = world.get("team_colors")
+	_team_colors = colors if colors is PackedColorArray else NetConfig.default_team_colors()
+	var ranks: Array[int] = []
+	for player: Dictionary in players:
+		ranks.append(int(player["peer_id"]))
+	ranks.sort()
 	if _enemy_types != null:
 		var index := 0
 		for type: Dictionary in _enemy_types.all():
@@ -135,6 +145,12 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		input.aim = hero.global_position
 		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "profiled": false, "spec_id": str(player.get("spec_id", "")), "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS, "roll_until": 0, "roll_speed": 0.0}
 		_watch_hero(hero, peer_id)
+		var tag := NameTag.new()
+		tag.name = "NameTag"
+		tag.position = Vector2(0.0, -hero.body_radius() - 30.0)
+		tag.setup(str(player.get("name", "")), _team_colors[clampi(ranks.find(peer_id), 0, _team_colors.size() - 1)])
+		hero.add_child(tag)
+		_tags[peer_id] = tag
 		var caster: AbilityCaster = _caster_of(hero)
 		if caster != null:
 			caster.slot_unlocked.connect(_on_guest_slot_unlocked.bind(peer_id))
@@ -227,6 +243,7 @@ func send_snapshot() -> void:
 
 func _process(delta: float) -> void:
 	_log_elapsed += delta
+	_update_tags()
 	if _log_elapsed >= LOG_INTERVAL:
 		_log_elapsed = 0.0
 		_log_tick()
@@ -239,6 +256,15 @@ func _process(delta: float) -> void:
 		# Keep the cadence, but never try to catch up on a long pause.
 		_last_snapshot_ms = now if now - _last_snapshot_ms >= 2 * interval_ms else _last_snapshot_ms + interval_ms
 		send_snapshot()
+
+
+func _update_tags() -> void:
+	for peer_id: int in _tags:
+		var tag: NameTag = _tags[peer_id]
+		var hero: Hero = _guests[peer_id]["hero"] if _guests.has(peer_id) else null
+		if is_instance_valid(tag) and is_instance_valid(hero):
+			var health: HeroHealth = hero.health()
+			tag.set_health(health.current / maxf(health.max_hp, 1.0))
 
 
 func _now_ms() -> int:
@@ -358,6 +384,20 @@ func _on_guest_cast(peer_id: int, slot: StringName, aim: Vector2) -> void:
 		_event.rpc_id(peer_id, &"cast_rejected", [slot, cooldown_left])
 
 
+## A ready guest designates the enemy [param enemy_id] during combat: same effect as a click of the
+## host (the last designation wins). An unknown or dead enemy is ignored.
+func _on_guest_designate(peer_id: int, enemy_id: int) -> void:
+	if _designator == null or not _guests.has(peer_id) or not _guests[peer_id]["ready"] or _state.phase != GameState.Phase.COMBAT:
+		return
+	if enemy_id <= 0 or _enemies_parent == null:
+		return
+	for child: Node in _enemies_parent.get_children():
+		var enemy := child as Enemy
+		if enemy != null and NetIds.peek(enemy) == enemy_id:
+			_designator.designate(enemy)
+			return
+
+
 func _caster_of(hero: Hero) -> AbilityCaster:
 	if not _caster_for.is_valid() or not is_instance_valid(hero):
 		return null
@@ -440,6 +480,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		return
 	var hero: Hero = _guests[peer_id]["hero"]
 	_guests.erase(peer_id)
+	_tags.erase(peer_id)
 	if is_instance_valid(hero):
 		guest_left.emit(hero)
 		_hero_peers.erase(hero)
@@ -525,7 +566,7 @@ func _hero_row(hero: Hero, peer_id: int) -> Array:
 
 func _enemy_row(enemy: Enemy) -> Array:
 	var type_id: int = int(_type_index.get(str(enemy.get_meta(&"type_id", "")), 0))
-	var flags: int = WorldSnapshot.flags_for(enemy.has_state(&"burning"), enemy.has_state(&"wet"), enemy.has_state(&"frozen"), enemy.has_state(&"marked"), false)
+	var flags: int = WorldSnapshot.flags_for(enemy.has_state(&"burning"), enemy.has_state(&"wet"), enemy.has_state(&"frozen"), enemy.has_state(&"marked"), _designator != null and _designator.target() == enemy)
 	return [_ids.id_of(enemy), type_id, enemy.global_position.x, enemy.global_position.y, enemy.hp_ratio(), flags]
 
 

@@ -42,6 +42,8 @@ func show_state(pos: Vector2, hp_ratio: float, flags: int) -> void:
 	position = pos
 	if flags != _flags or not is_equal_approx(hp_ratio, _hp_ratio):
 		_flags = flags
+		if is_designated():
+			set_process(true)
 		_hp_ratio = hp_ratio
 		queue_redraw()
 
@@ -67,11 +69,15 @@ func body_radius() -> float:
 
 
 func _process(delta: float) -> void:
-	_hit_left -= delta
-	if _hit_left <= 0.0:
+	if is_designated():
+		queue_redraw()  # The ring pulses with time.
+	if _hit_left > 0.0:
+		_hit_left -= delta
+		if _hit_left <= 0.0:
+			if _sprite != null and _sprite.has_animation(&"run"):
+				_sprite.play(&"run")
+	if _hit_left <= 0.0 and not is_designated():
 		set_process(false)
-		if _sprite != null and _sprite.has_animation(&"run"):
-			_sprite.play(&"run")
 
 
 ## Drapeaux d'état affichés (voir [constant WorldSnapshot.FLAG_BURNING] etc.).
@@ -88,13 +94,27 @@ func _draw() -> void:
 		_ring(_radius, Color(0.3, 0.6, 1.0))
 	if _flags & WorldSnapshot.FLAG_FROZEN:
 		_ring(_radius, Color(0.7, 0.9, 1.0))
-	if _flags & (WorldSnapshot.FLAG_MARKED | WorldSnapshot.FLAG_DESIGNATED):
+	if _flags & WorldSnapshot.FLAG_MARKED:
 		_ring(_radius + 5.0, Color(1.0, 0.9, 0.2))
+	if _flags & WorldSnapshot.FLAG_DESIGNATED:
+		_designation_ring()
 	if _hp_ratio < 1.0:
 		var w: float = _radius * 2.0
 		var top: float = -_radius - 8.0
 		draw_rect(Rect2(-w * 0.5, top, w, 4.0), Color(0.0, 0.0, 0.0, 0.7))
 		draw_rect(Rect2(-w * 0.5, top, w * clampf(_hp_ratio, 0.0, 1.0), 4.0), Color(0.3, 0.9, 0.3))
+
+
+## Vrai quand l'ennemi porte l'anneau de désignation (bit 16 de l'instantané).
+func is_designated() -> bool:
+	return (_flags & WorldSnapshot.FLAG_DESIGNATED) != 0
+
+
+## Le même anneau pulsé que [TargetDesignator] dessine chez l'hôte.
+func _designation_ring() -> void:
+	var time: float = Time.get_ticks_msec() / 1000.0
+	var ring_radius: float = _radius + TargetDesignator.RING_GAP + TargetDesignator.PULSE_AMPLITUDE * sin(time * TargetDesignator.PULSE_SPEED)
+	draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, TargetDesignator.RING_POINTS, TargetDesignator.RING_COLOR, TargetDesignator.RING_WIDTH)
 
 
 func _ring(r: float, color: Color) -> void:

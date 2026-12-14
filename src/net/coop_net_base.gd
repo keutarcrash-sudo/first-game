@@ -5,7 +5,7 @@
 ##
 ## RPC handlers are final here: they forward to overridable hooks.
 ## [CoopHost] overrides [method _on_guest_input], [method _on_guest_ready],
-## [method _on_guest_resync], [method _on_guest_profile] and [method _on_guest_cast]; the guest overrides [method _on_snapshot], [method _on_event] and [method _on_fx].
+## [method _on_guest_resync], [method _on_guest_profile], [method _on_guest_cast] and [method _on_guest_designate]; the guest overrides [method _on_snapshot], [method _on_event] and [method _on_fx].
 class_name CoopNetBase
 extends Node
 
@@ -77,6 +77,13 @@ func _guest_cast(slot: StringName, aim: Vector2) -> void:
 	_on_guest_cast(multiplayer.get_remote_sender_id(), slot, aim)
 
 
+## Guest to host, reliable: the guest designates the enemy [param enemy_id] (coop 2b), like a left click
+## of the host; the last designation received wins. An unknown id is ignored.
+@rpc("any_peer", "call_remote", "reliable")
+func _guest_designate(enemy_id: int) -> void:
+	_on_guest_designate(multiplayer.get_remote_sender_id(), enemy_id)
+
+
 ## Guest side: sends the local hero state to the host.
 func send_input(pos: Vector2, aim: Vector2, moving: bool) -> void:
 	_guest_input.rpc_id(1, pos, aim, moving)
@@ -90,6 +97,11 @@ func send_profile(data: Dictionary) -> void:
 ## Guest side: asks the host to cast [param slot] toward [param aim] (see [method _guest_cast]).
 func send_cast(slot: StringName, aim: Vector2) -> void:
 	_guest_cast.rpc_id(1, slot, aim)
+
+
+## Guest side: designates the enemy [param enemy_id] (see [method _guest_designate]).
+func send_designate(enemy_id: int) -> void:
+	_guest_designate.rpc_id(1, enemy_id)
 
 
 ## Guest side: tells the host the game is displayed and a full state is wanted.
@@ -139,4 +151,9 @@ func _on_guest_profile(_peer_id: int, _data: Variant) -> void:
 
 ## Hook: a guest casts an ability (host). [param slot] and [param aim] are untrusted. Default: ignored.
 func _on_guest_cast(_peer_id: int, _slot: StringName, _aim: Vector2) -> void:
+	pass
+
+
+## Hook: a guest designates an enemy (host). [param enemy_id] is untrusted. Default: ignored.
+func _on_guest_designate(_peer_id: int, _enemy_id: int) -> void:
 	pass

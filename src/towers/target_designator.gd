@@ -32,6 +32,14 @@ func target() -> Enemy:
 	return _target
 
 
+## Designates [param enemy] exactly like a click does (the last designation wins, from whoever it comes). A null, freed or dying enemy is ignored.
+func designate(enemy: Enemy) -> void:
+	if enemy == null or not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+		return
+	_target = enemy
+	queue_redraw()
+
+
 ## Forgets the designated enemy.
 func clear() -> void:
 	_target = null
@@ -67,7 +75,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var clicked: Enemy = _enemy_at(get_global_mouse_position())
 	if clicked == null:
 		return
-	_target = clicked
+	designate(clicked)
 	get_viewport().set_input_as_handled()
 
 

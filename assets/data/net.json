@@ -5,6 +5,7 @@
 	"code_length": 4,
 	"code_alphabet": "ABCDEFGHJKMNPQRSTUVWXYZ23456789",
 	"connect_timeout": 60,
+	"team_colors": ["#4aa3ff", "#ff6b5a", "#6fd36f"],
 	"modes": [
 		{"id": "dictat", "name": "Dictat pur"},
 		{"id": "democrachie", "name": "Démocrachie"}

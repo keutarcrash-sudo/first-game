@@ -163,10 +163,15 @@ func _run() -> String:
 	var host := CoopHost.new()
 	host.name = CoopNetBase.NODE_NAME
 	host_branch.add_child(host)
-	var players: Array[Dictionary] = [{"peer_id": 1, "spec_id": "archer"}, {"peer_id": guest_id, "spec_id": "archer"}]
+	var players: Array[Dictionary] = [{"peer_id": 1, "name": "Hôte", "spec_id": "archer"}, {"peer_id": guest_id, "name": "Zoé", "spec_id": "archer"}]
 	var deaths: Array[int] = []
 	host.guest_hero_died.connect(func(peer: int) -> void: deaths.append(peer))
+	var designator := TargetDesignator.new()
+	host_branch.add_child(designator)
+	designator.setup(state, enemies, tower_stats)
+	var team_colors: PackedColorArray = NetConfig.default_team_colors()
 	host.setup({
+		"designator": designator, "team_colors": team_colors,
 		"roster": roster, "crystal": crystal, "state": state, "gold_field": gold_field,
 		"hero_factory": _make_hero, "enemies_parent": enemies, "towers_parent": towers,
 		"hazards": hazards, "bullets_parent": _bullets, "web": web,
@@ -321,6 +326,9 @@ func _run() -> String:
 	var tower_shot: Array = guest.last(&"shot")
 	if tower_shot.size() != 9 or tower_shot[0] != 0 or tower_shot[6] != 640.0:
 		return "a bullet without an owner is a tower's: %s" % str(tower_shot)
+	var design_failed: String = await _check_designation(host, guest, designator, enemies, defence, crystal, host_hero, guest_hero, team_colors)
+	if not design_failed.is_empty():
+		return design_failed
 	# A ready guest can resync: reset, path, coins, towers and the zone with its elapsed time.
 	gold_field.drop(Vector2(70.0, 80.0), 2)
 	await _wait(0.3)
@@ -385,6 +393,77 @@ func _run() -> String:
 	if guest.count(&"run_ended") != 2 or guest.last(&"run_ended") != [false, 4]:
 		return "late-ready guest gets the stored result: %s" % str(guest.last(&"run_ended"))
 	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
+
+
+## The guest designates an enemy (coop 2b): same effect as a host click, the last designation wins,
+## the snapshot carries bit 16 on it only, a dead enemy leaves no bit, an unknown id is ignored; the
+## guest's hero carries a name tag in its team colour, the host's own hero none.
+func _check_designation(host: CoopHost, guest: RecordingGuest, designator: TargetDesignator, enemies: Node2D, defence: DefenceStats, crystal: Crystal, host_hero: Hero, guest_hero: Hero, team_colors: PackedColorArray) -> String:
+	var e3 := Enemy.new()
+	e3.setup(defence, 100.0, Vector2(400.0, 300.0), crystal)
+	enemies.add_child(e3)
+	var e4 := Enemy.new()
+	e4.setup(defence, 100.0, Vector2(450.0, 300.0), crystal)
+	enemies.add_child(e4)
+	var id3: int = host._ids.id_of(e3)
+	var id4: int = host._ids.id_of(e4)
+	guest.send_designate(id3)
+	await _wait(0.3)
+	if designator.target() != e3:
+		return "guest designation reaches the designator"
+	var rows: Dictionary = _enemy_rows(guest)
+	if rows.is_empty() or not rows.has(id3) or (int(rows[id3][5]) & WorldSnapshot.FLAG_DESIGNATED) == 0:
+		return "snapshot has bit 16 on the designated enemy: %s" % str(rows.get(id3))
+	if (int(rows[id4][5]) & WorldSnapshot.FLAG_DESIGNATED) != 0:
+		return "other enemy has no bit 16"
+	designator.designate(e4)
+	await _wait(0.3)
+	rows = _enemy_rows(guest)
+	if designator.target() != e4 or (int(rows[id4][5]) & WorldSnapshot.FLAG_DESIGNATED) == 0 or (int(rows[id3][5]) & WorldSnapshot.FLAG_DESIGNATED) != 0:
+		return "the host designation after the guest's wins"
+	guest.send_designate(99999)
+	await _wait(0.2)
+	if designator.target() != e4:
+		return "unknown enemy id ignored"
+	guest.send_designate(id3)
+	await _wait(0.2)
+	if designator.target() != e3:
+		return "the guest designation after the host's wins"
+	e3.free()
+	await _wait(0.3)
+	rows = _enemy_rows(guest)
+	for id: int in rows:
+		if (int(rows[id][5]) & WorldSnapshot.FLAG_DESIGNATED) != 0:
+			return "dead designated enemy leaves no bit 16"
+	e4.queue_free()
+	await _wait(0.1)
+	var tag := _tag_of(guest_hero)
+	if tag == null or tag.player_name() != "Zoé" or tag.color() != team_colors[1]:
+		return "guest hero has a name tag in its team colour"
+	if _tag_of(host_hero) != null:
+		return "no name tag above the host's own hero"
+	guest_hero.health().current = guest_hero.health().max_hp * 0.5
+	await _wait(0.2)
+	if absf(tag.health_ratio() - guest_hero.health().current / guest_hero.health().max_hp) > 0.01:
+		return "name tag health follows the hero: %f" % tag.health_ratio()
+	guest_hero.health().current = guest_hero.health().max_hp
+	return ""
+
+
+func _tag_of(hero: Hero) -> NameTag:
+	for child: Node in hero.get_children():
+		if child is NameTag:
+			return child
+	return null
+
+
+func _enemy_rows(guest: RecordingGuest) -> Dictionary:
+	var rows: Dictionary = {}
+	if guest.snapshots.is_empty():
+		return rows
+	for row: Array in guest.snapshots[guest.snapshots.size() - 1].enemies:
+		rows[int(row[0])] = row
+	return rows
 
 
 ## The guest's saved progression (coop 2b): applied once, before ready, only if well formed and for

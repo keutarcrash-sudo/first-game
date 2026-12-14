@@ -28,6 +28,8 @@ var _enemy_sheets: Dictionary = {}
 var _hero_sheets: Dictionary = {}
 var _tower_sheets: Dictionary = {}
 var _local_peer_id: int = 0
+var _player_names: Dictionary = {}  # peer_id -> pseudo
+var _player_colors: Dictionary = {}  # peer_id -> couleur d'équipe (rang parmi les pairs triés)
 var _crystal: Node2D
 
 ## Instantanés reçus : [received_ms, WorldSnapshot, enemy_rows (id -> row), hero_rows (peer -> row)].
@@ -54,12 +56,23 @@ var _link_lines: LinkLines
 ## pour fixer la hauteur (et donner le modèle, dont le comportement dessine les éclairs,
 ## flammes... de la tour). Une feuille absente donne une forme de remplacement. [param local_peer_id] :
 ## le héros de ce pair n'a pas de vue (il est simulé localement).
-func setup(visuals: VisualStats, enemy_sheets: Dictionary, hero_sheets: Dictionary, tower_sheets: Dictionary, local_peer_id: int) -> void:
+## [param players] ([code]{peer_id, name}[/code]) nomme les héros ; [param team_colors] donne la couleur
+## de chaque rang (pairs triés par numéro, l'hôte d'abord).
+func setup(visuals: VisualStats, enemy_sheets: Dictionary, hero_sheets: Dictionary, tower_sheets: Dictionary, local_peer_id: int, players: Array[Dictionary] = [], team_colors: PackedColorArray = PackedColorArray()) -> void:
 	_visuals = visuals
 	_enemy_sheets = enemy_sheets
 	_hero_sheets = hero_sheets
 	_tower_sheets = tower_sheets
 	_local_peer_id = local_peer_id
+	var colors: PackedColorArray = team_colors if not team_colors.is_empty() else NetConfig.default_team_colors()
+	var peers: Array[int] = []
+	for player: Dictionary in players:
+		peers.append(int(player["peer_id"]))
+	peers.sort()
+	for player: Dictionary in players:
+		var peer: int = int(player["peer_id"])
+		_player_names[peer] = str(player.get("name", ""))
+		_player_colors[peer] = colors[clampi(peers.find(peer), 0, colors.size() - 1)]
 
 
 ## Donne le nœud du cristal : sa position est interpolée comme celle des ennemis (ses PV ne
@@ -208,6 +221,33 @@ func on_tower_fx(id: int, state: Array) -> void:
 		(_towers[id] as TowerView).apply_fx(state)
 
 
+## Le [NameTag] du héros du pair [param peer_id], ou null (pas de vue, pas de pseudo).
+func hero_tag(peer_id: int) -> NameTag:
+	if not _heroes.has(peer_id):
+		return null
+	return (_heroes[peer_id] as HeroView).name_tag()
+
+
+## Vrai quand l'ennemi [param id] est affiché avec l'anneau de désignation.
+func enemy_designated(id: int) -> bool:
+	return _enemies.has(id) and (_enemies[id] as EnemyView).is_designated()
+
+
+## L'id de l'ennemi affiché dont le corps (plus [param margin]) contient [param point] (monde) et dont
+## le centre est le plus proche ; 0 s'il n'y en a pas.
+func enemy_id_at(point: Vector2, margin: float) -> int:
+	var best_id: int = 0
+	var best_sq: float = INF
+	for id: int in _enemies:
+		var view: EnemyView = _enemies[id]
+		var distance_sq: float = point.distance_squared_to(view.position)
+		var reach: float = view.body_radius() + margin
+		if distance_sq <= reach * reach and distance_sq < best_sq:
+			best_sq = distance_sq
+			best_id = id
+	return best_id
+
+
 ## Vrai quand l'ennemi [param id] est affiché.
 func has_enemy(id: int) -> bool:
 	return _enemies.has(id)
@@ -345,6 +385,8 @@ func _sync_heroes(rows: Dictionary) -> void:
 			var raw: Variant = _hero_sheets.get(peer, _hero_sheets.get("default"))
 			var entry: Array = _sheet_and_height(raw, _visuals.height("hero") if _visuals != null else DEFAULT_HEIGHT)
 			view.setup(entry[0], entry[1])
+			if _player_names.has(peer):
+				view.set_identity(str(_player_names[peer]), _player_colors[peer])
 			add_child(view)
 			_heroes[peer] = view
 	for peer: int in _heroes.keys():

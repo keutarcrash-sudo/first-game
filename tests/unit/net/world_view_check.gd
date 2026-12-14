@@ -203,4 +203,28 @@ func _run() -> String:
 	if absf(view3.enemy_position(7).x - 150.0) > 0.5:
 		return "host clock interpolation (x=%s)" % view3.enemy_position(7).x
 	view3.free()
+	# Un ennemi avec le bit 16 affiche l'anneau « désigné ».
+	var view4: WorldView = _make()
+	view4.push_snapshot(_snap(0, [[7, 0, 0.0, 0.0, 1.0, WorldSnapshot.FLAG_DESIGNATED], [8, 0, 50.0, 0.0, 1.0, 0]]), 1000)
+	if not view4.enemy_designated(7) or view4.enemy_designated(8):
+		return "designated ring only on the flagged enemy"
+	if view4.enemy_id_at(Vector2(3.0, 0.0), 5.0) != 7 or view4.enemy_id_at(Vector2(52.0, 0.0), 5.0) != 8 or view4.enemy_id_at(Vector2(500.0, 0.0), 5.0) != 0:
+		return "enemy_id_at picks the enemy under the click"
+	view4.free()
+	# Le héros d'un pair nommé porte un NameTag à son nom et à la couleur de son rang ; pas le local.
+	var view5 := WorldView.new()
+	root.add_child(view5)
+	var players: Array[Dictionary] = [{"peer_id": 1, "name": "Hôte"}, {"peer_id": LOCAL_PEER, "name": "Moi"}, {"peer_id": OTHER_PEER, "name": "Zoé"}]
+	var colors: PackedColorArray = NetConfig.default_team_colors()
+	view5.setup(null, {}, {}, {}, LOCAL_PEER, players, colors)
+	view5.push_snapshot(_snap(0, [], [[1, 10.0, 10.0, 0.0, 0.0, 50.0, 100.0, 0], [OTHER_PEER, 20.0, 20.0, 0.0, 0.0, 25.0, 100.0, 0]]), 1000)
+	var tag3: NameTag = view5.hero_tag(OTHER_PEER)
+	if tag3 == null or tag3.player_name() != "Zoé" or tag3.color() != colors[2]:
+		return "hero view of Zoé has a NameTag in the rank-2 colour"
+	var tag1: NameTag = view5.hero_tag(1)
+	if tag1 == null or tag1.player_name() != "Hôte" or tag1.color() != colors[0]:
+		return "host hero tag rank 0"
+	if absf(tag3.health_ratio() - 0.25) > 0.001:
+		return "tag health from the snapshot: %f" % tag3.health_ratio()
+	view5.free()
 	return ""
