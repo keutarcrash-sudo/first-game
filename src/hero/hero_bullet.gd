@@ -13,6 +13,8 @@ const ENEMY_LAYER := 2  # Bit value of physics layer 2, "enemies".
 
 ## Damage dealt to the target hit.
 var damage: float
+## Pair (coop) du héros qui a tiré cette balle ; 0 = une tour ou inconnu (solo : toujours 0).
+var owner_peer: int = 0
 var _velocity: Vector2
 var _max_range: float
 var _radius: float

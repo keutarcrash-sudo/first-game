@@ -32,8 +32,6 @@ const RESYNC_MIN_MS := 1000
 const CORRECTION_MIN_MS := 250
 ## Share of its HP a hero gets back when it respawns.
 const RESPAWN_FRACTION := 0.5
-## A new projectile this close to a hero (pixels) is attributed to it, else to a tower.
-const SHOT_SOURCE_RADIUS := 24.0
 ## Gap below the crystal where a hero respawns, added to the two radii.
 const RESPAWN_GAP := 10.0
 ## Seconds between two `[coop] tick` log lines (read by the browser test).
@@ -350,6 +348,7 @@ func _log_tick() -> void:
 
 func _watch_hero(hero: Hero, peer_id: int) -> void:
 	_hero_peers[hero] = peer_id
+	hero.net_peer_id = peer_id
 	hero.died.connect(_on_hero_died.bind(hero, peer_id))
 
 
@@ -508,13 +507,7 @@ func _announce_shot(bullet: HeroBullet) -> void:
 	if speed <= 0.0:
 		return
 	var at: Vector2 = bullet.global_position
-	var source := 0  # 0 = a tower (or a ricochet, which starts away from every hero).
-	var best: float = SHOT_SOURCE_RADIUS
-	for hero: Hero in _roster.all():
-		var d: float = hero.global_position.distance_to(at)
-		if _hero_peers.has(hero) and d <= best:
-			best = d
-			source = int(_hero_peers[hero])
+	var source: int = bullet.owner_peer  # 0 = a tower (or unknown).
 	var dir: Vector2 = velocity / speed
 	for peer_id: int in _ready_peers():
 		_shot.rpc_id(peer_id, [source, "bullet", at.x, at.y, dir.x, dir.y, speed, bullet.max_range(), bullet.color()])

@@ -56,6 +56,10 @@ var _flash_color := HIT_FLASH_COLOR  # Tint of the current flash (visual only).
 var _blink_time := 0.0  # Clock of the invulnerability blink (visual only).
 var _shot_index := 0  # Archer shots fired so far (Rafale counts every n-th one).
 var _still_time := 0.0  # Seconds the hero has stood still since its last charged shot (Tir chargé).
+## Pair réseau de ce héros (coop) : 0 en solo ; l'hôte met 1 au sien et le pair de chaque invité aux autres.
+var net_peer_id: int = 0
+var _guest_managed := false  # set_dead_state was used: is_dead() then follows it, not the (snapshot-fed) hit points.
+var _guest_dead := false  # Coop guest: the host said the hero is at 0 HP (shown dead, never emits died).
 var _visual_only_shots := false  # Coop guest: the hero's shots are drawn but never hurt.
 
 
@@ -160,6 +164,35 @@ func revive(fraction: float) -> void:
 	set_physics_process(_archer != null or _elemental != null)
 	if _sprite != null:
 		_sprite.play(&"idle")
+
+
+## True when the hero is dead: at 0 HP, or shown dead by [method set_dead_state] (coop guest).
+func is_dead() -> bool:
+	if _guest_managed:
+		return _guest_dead
+	return _health != null and _health.current <= 0.0
+
+
+## Coop guest: shows the hero dead ([param dead] true: no physics, no shots, [code]death[/code]
+## clip, without emitting [signal died]) or alive again (false). The host decides when.
+func set_dead_state(dead: bool) -> void:
+	if dead == _guest_dead:
+		return
+	_guest_managed = true
+	_guest_dead = dead
+	if dead:
+		set_physics_process(false)
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		_dash_left = 0.0
+		if _sprite != null:
+			_sprite.modulate = Color.WHITE
+			if _sheet != null and _sheet.has_animation(&"death"):
+				_sprite.play(&"death")
+	else:
+		process_mode = Node.PROCESS_MODE_INHERIT
+		set_physics_process(_archer != null or _elemental != null)
+		if _sprite != null:
+			_sprite.play(&"idle")
 
 
 ## Movement speed in pixels per second, card bonuses included (0 before [method setup]).
@@ -371,6 +404,8 @@ func _on_animation_finished(anim_name: StringName) -> void:
 
 
 func _fire() -> void:
+	if is_dead():
+		return
 	_shot_now = true
 	if _elemental != null:
 		var bullet := HeroBullet.new()
@@ -381,6 +416,7 @@ func _fire() -> void:
 		bullet.set_wet(_elemental.wet_duration())
 		bullet.set_color(_bullet_color)
 		bullet.set_visual_only(_visual_only_shots)
+		bullet.owner_peer = net_peer_id
 		_bullet_parent.add_child(bullet)
 		bullet.global_position = global_position
 		return
@@ -456,6 +492,7 @@ func _new_arrow(direction: Vector2, hit_damage: float) -> HeroBullet:
 	bullet.set_archer(_archer)
 	bullet.set_modifiers(_modifiers)
 	bullet.set_visual_only(_visual_only_shots)
+	bullet.owner_peer = net_peer_id
 	return bullet
 
 

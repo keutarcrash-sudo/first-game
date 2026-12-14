@@ -59,7 +59,7 @@
 
 ### 4.2 Pendant une vague
 
-- Chaque joueur dirige **son héros** comme en solo (ZQSD, tir vers la souris, clic droit, A, E, R, objets 1 et 2).
+- Chaque joueur dirige **son héros** comme en solo (ZQSD, tir vers la souris, clic droit, A, E, R). Les objets sont passifs (magasin, trésor) : objets passifs par joueur à l'étape 3.
 - **Désignation de cible des tours (clic gauche)** : chacun peut désigner ; la **dernière désignation** l'emporte (choix du constructeur, à revoir aux tests).
 - **Or au sol** : tout héros peut le ramasser ; il va dans la **cagnotte d'équipe**.
 - Les ennemis, les tours, le cristal, les zones annoncées sont **les mêmes pour tous**.

@@ -176,6 +176,29 @@ func _run() -> String:
 	if hero.global_position.distance_to(Vector2(800.0, 600.0)) > 1.0:
 		return "own respawn teleports"
 
+	# A local hero at 0 HP in a snapshot dies on the guest: death clip, no input, no shot, until hero_respawned.
+	guest._on_snapshot(_snap(1200, GameState.Phase.COMBAT, 3, 90, 350.0, 0.0).to_wire())
+	if not hero.is_dead():
+		return "guest hero dies at 0 HP"
+	if guest.input_allowed():
+		return "no input sent while dead"
+	for child: Node in bullets.get_children():
+		child.queue_free()
+	await process_frame
+	for i: int in 60:
+		await physics_frame
+	if bullets.get_child_count() != 0:
+		return "no shot while dead"
+	guest._on_snapshot(_snap(1250, GameState.Phase.COMBAT, 3, 90, 350.0, 0.0).to_wire())  # Again: still just dead.
+	guest._on_event(&"hero_respawned", [LOCAL_PEER, 800.0, 600.0])
+	if hero.is_dead() or not guest.input_allowed():
+		return "alive and input restored after hero_respawned"
+	guest._on_snapshot(_snap(1300, GameState.Phase.COMBAT, 3, 90, 350.0, 50.0).to_wire())
+	for i: int in 60:
+		await physics_frame
+	if bullets.get_child_count() == 0:
+		return "shots restored after hero_respawned"
+
 	# run_ended is relayed.
 	var result: Array = []
 	guest.run_ended.connect(func(victory: bool, wave: int) -> void: result.assign([victory, wave]))

@@ -262,6 +262,7 @@ func _run() -> String:
 	bullet.configure(1.0, 700.0, 600.0, 8.0, Vector2.RIGHT, _field)
 	_bullets.add_child(bullet)
 	bullet.global_position = guest_hero.global_position
+	bullet.owner_peer = guest_id
 	var zone := TelegraphZone.new()
 	zone.setup(70.0, 5.0, state)
 	hazards.add_child(zone)
@@ -275,6 +276,26 @@ func _run() -> String:
 		return "zone_started: %s" % str(zone_event)
 	if guest.count(&"shot") < 1:
 		return "shot arrives on its own unreliable RPC"
+	# The source is the bullet's owner, not the nearest hero: a bullet of the guest fired 10 px from the host's hero.
+	if host_hero.net_peer_id != 1 or guest_hero.net_peer_id != guest_id:
+		return "heroes know their peer id"
+	var near := HeroBullet.new()
+	near.configure(1.0, 650.0, 600.0, 8.0, Vector2.LEFT, _field)
+	near.owner_peer = guest_id
+	_bullets.add_child(near)
+	near.global_position = host_hero.global_position + Vector2(10.0, 0.0)
+	await _wait(0.3)
+	var near_shot: Array = guest.last(&"shot")
+	if near_shot.size() != 9 or near_shot[0] != guest_id or near_shot[6] != 650.0:
+		return "shot source is the owner, not the nearest hero: %s" % str(near_shot)
+	var tower_bullet := HeroBullet.new()
+	tower_bullet.configure(1.0, 640.0, 600.0, 8.0, Vector2.LEFT, _field)
+	_bullets.add_child(tower_bullet)
+	tower_bullet.global_position = guest_hero.global_position
+	await _wait(0.3)
+	var tower_shot: Array = guest.last(&"shot")
+	if tower_shot.size() != 9 or tower_shot[0] != 0 or tower_shot[6] != 640.0:
+		return "a bullet without an owner is a tower's: %s" % str(tower_shot)
 	# A ready guest can resync: reset, path, coins, towers and the zone with its elapsed time.
 	gold_field.drop(Vector2(70.0, 80.0), 2)
 	await _wait(0.3)

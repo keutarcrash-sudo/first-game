@@ -1,7 +1,7 @@
 ## Arena (stories 001-003): neon floor with visible arena bounds ([NeonFloor]), the hero,
 ## the crystal and the wave spawner. Loads the tuning data once and hands it
 ## to each part. When the crystal is destroyed the whole tree is paused, which
-## stops spawning, enemies, bullets and the hero, and the defeat screen opens
+## stops spawning, enemies, bullets and the heroes, and the defeat screen opens
 ## (story 007): its summary shows the crystals won this game; « Rejouer » reloads this scene.
 ## Arbre A: each won wave gives the played hero crystals ([SkillWeb], saved at once,
 ## « +N cristaux »); the hero's web nodes apply when the hero is chosen. The skill

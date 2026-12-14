@@ -3,8 +3,9 @@ extends Node2D
 ## Monde affiché chez l'invité : crée, déplace et retire des vues (ennemis, héros des
 ## autres joueurs, pièces, tours, zones annoncées) d'après les instantanés et les
 ## événements de l'hôte. Affichage seul : ni jeu, ni collision, ni dégâts.
-## L'affichage a [constant DELAY_MS] de retard et interpole entre les deux instantanés
-## qui encadrent cet instant. Le temps vient toujours des arguments (testable).
+## L'affichage a [constant DELAY_MS] de retard et interpole, sur l'horloge [code]t[/code] de
+## l'hôte (décalage = minimum glissant de « reçu − t » sur 2 s, donc une rafale reçue d'un coup ne
+## fausse rien), entre les deux instantanés qui encadrent cet instant. Le temps vient toujours des arguments (testable).
 
 ## Émis quand l'hôte annonce un nouveau chemin des ennemis.
 signal path_changed(points: PackedVector2Array)
@@ -15,6 +16,8 @@ const DELAY_MS := 100
 const MISSES_TO_REMOVE := 3
 ## Instantanés gardés pour l'interpolation.
 const MAX_SNAPSHOTS := 8
+## Fenêtre (ms) du minimum glissant de « reçu − t » qui donne le décalage avec l'horloge de l'hôte.
+const OFFSET_WINDOW_MS := 2000
 ## Hauteur d'affichage par défaut (pixels) quand elle n'est pas donnée avec la feuille.
 const DEFAULT_HEIGHT := 64.0
 
@@ -28,6 +31,8 @@ var _crystal: Node2D
 ## Instantanés reçus : [received_ms, WorldSnapshot, enemy_rows (id -> row), hero_rows (peer -> row)].
 var _snaps: Array = []
 var _last_t: int = -1
+var _offsets: Array = []  # [received_ms, received_ms - t] sur les dernières OFFSET_WINDOW_MS ms.
+var _clock_offset: int = 0  # Minimum glissant de reçu - t : l'horloge de l'hôte vue d'ici.
 var _now_ms: int = 0
 var _enemies: Dictionary = {}  # id -> EnemyView
 var _enemy_misses: Dictionary = {}  # id -> instantanés de suite sans lui
@@ -70,6 +75,7 @@ func clear_world() -> void:
 ## les anciens ne représentent plus rien).
 func reset_timeline() -> void:
 	_snaps.clear()
+	_offsets.clear()
 
 
 ## Reçoit un instantané de l'hôte, arrivé à [param received_ms]. Un instantané plus
@@ -78,6 +84,7 @@ func push_snapshot(snapshot: WorldSnapshot, received_ms: int) -> void:
 	if snapshot == null or snapshot.t <= _last_t:
 		return
 	_last_t = snapshot.t
+	_track_offset(received_ms, received_ms - snapshot.t)
 	var enemy_rows: Dictionary = {}
 	for row: Array in snapshot.enemies:
 		enemy_rows[int(row[0])] = row
@@ -97,7 +104,7 @@ func render_at(now_ms: int) -> void:
 	_now_ms = now_ms
 	if _snaps.is_empty():
 		return
-	var target: int = now_ms - DELAY_MS
+	var target: int = now_ms - _clock_offset - DELAY_MS  # Instant de l'hôte à afficher.
 	var older: Array = _snaps[0]
 	var newer: Array = _snaps[_snaps.size() - 1]
 	for i: int in range(_snaps.size() - 1):
@@ -107,11 +114,11 @@ func render_at(now_ms: int) -> void:
 			older = a
 			newer = b
 			break
-	var span: int = int(newer[0]) - int(older[0])
+	var span: int = _host_t(newer) - _host_t(older)
 	var w: float = 0.0
 	if older != newer and span > 0:
-		w = clampf(float(target - int(older[0])) / float(span), 0.0, 1.0)
-	elif target >= int(newer[0]):
+		w = clampf(float(target - _host_t(older)) / float(span), 0.0, 1.0)
+	elif target >= _host_t(newer):
 		older = newer
 	for id: int in _enemies:
 		var view: EnemyView = _enemies[id]
@@ -205,6 +212,22 @@ func latest() -> WorldSnapshot:
 	if _snaps.is_empty():
 		return null
 	return _snaps[_snaps.size() - 1][1]
+
+
+## Horloge de l'hôte (t) d'une entrée de [member _snaps].
+func _host_t(entry: Array) -> int:
+	return (entry[1] as WorldSnapshot).t
+
+
+## Retient « reçu − t » et recalcule le minimum sur la fenêtre.
+func _track_offset(received_ms: int, offset: int) -> void:
+	_offsets.append([received_ms, offset])
+	while _offsets.size() > 1 and received_ms - int(_offsets[0][0]) > OFFSET_WINDOW_MS:
+		_offsets.pop_front()
+	var low: int = offset
+	for entry: Array in _offsets:
+		low = mini(low, int(entry[1]))
+	_clock_offset = low
 
 
 func _process(_delta: float) -> void:

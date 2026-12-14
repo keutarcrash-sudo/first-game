@@ -176,4 +176,13 @@ func _run() -> String:
 		return "crystal reaches the last snapshot (%s)" % crystal.global_position
 	view2.free()
 	crystal.free()
+	# L'interpolation suit l'horloge `t` de l'hôte : une rafale reçue d'un coup ne fausse rien.
+	var view3: WorldView = _make()
+	view3.push_snapshot(_snap(0, [[7, 0, 0.0, 0.0, 1.0, 0]]), 1000)
+	view3.push_snapshot(_snap(50, [[7, 0, 100.0, 0.0, 1.0, 0]]), 1090)
+	view3.push_snapshot(_snap(100, [[7, 0, 200.0, 0.0, 1.0, 0]]), 1100)
+	view3.render_at(1175)  # décalage 1000 -> instant hôte 75 : à mi-chemin entre t=50 et t=100
+	if absf(view3.enemy_position(7).x - 150.0) > 0.5:
+		return "host clock interpolation (x=%s)" % view3.enemy_position(7).x
+	view3.free()
 	return ""

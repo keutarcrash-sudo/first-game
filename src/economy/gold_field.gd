@@ -1,5 +1,5 @@
 ## Gold on the ground (étape 2). Dead enemies drop coins here; a coin is picked
-## up (gold added to the [GameState]) when a hero comes within the pickup
+## up (gold added to the [GameState]) when any hero comes within the pickup
 ## radius, and disappears after its lifetime, blinking during the last seconds.
 ## Coins are plain data, drawn by this single node.
 class_name GoldField
@@ -37,7 +37,10 @@ func _physics_process(delta: float) -> void:
 	if _economy == null or _coins.is_empty():
 		return
 	var hero_positions: Array[Vector2] = []
-	for hero: Hero in _roster.all():
+	var heroes: Array[Hero] = []
+	if _roster != null:
+		heroes = _roster.all()
+	for hero: Hero in heroes:
 		hero_positions.append(hero.global_position)
 	var radius: float = _economy.pickup_radius * _modifiers.pickup_radius_factor()
 	var radius_squared: float = radius * radius

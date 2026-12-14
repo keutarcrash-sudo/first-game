@@ -129,13 +129,18 @@ func _process(delta: float) -> void:
 	if _since_log >= LOG_INTERVAL:
 		_since_log = 0.0
 		_log_tick()
-	if not is_instance_valid(_hero) or not _connected():
+	if not input_allowed() or not _connected():
 		return
 	_since_send += delta
 	if _since_send < SEND_INTERVAL:
 		return
 	_since_send = 0.0
 	send_input(_hero.global_position, _hero.input().aim_point(), _hero.move_direction() != Vector2.ZERO)
+
+
+## False while the local hero is dead (or gone): nothing is sent to the host until it respawns.
+func input_allowed() -> bool:
+	return is_instance_valid(_hero) and not _hero.is_dead()
 
 
 func _now_ms() -> int:
@@ -220,6 +225,7 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_spawn_shot(args)
 		&"hero_respawned":
 			if args.size() >= 3 and int(args[0]) == _peer_id() and is_instance_valid(_hero):
+				_hero.set_dead_state(false)
 				_hero.cancel_dash()
 				_hero.set_remote_position(Vector2(float(args[1]), float(args[2])))
 		&"world_reset":
@@ -290,6 +296,8 @@ func _apply_hero(rows: Array) -> void:
 			health.current = hp
 			health.max_hp = max_hp
 			health.changed.emit(hp, max_hp)
+		if hp <= 0.0:
+			_hero.set_dead_state(true)  # Alive again only on hero_respawned.
 		return
 
 
