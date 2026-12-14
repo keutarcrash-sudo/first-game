@@ -128,7 +128,10 @@ func _run() -> String:
 		return "alpha(0) is 1 and alpha(lifetime) is 0"
 	if not is_equal_approx(m.alpha(0.35), 1.0) or not is_equal_approx(m.alpha(0.525), 0.5):
 		return "alpha fades over the second half"
-	return _run_invalid()
+	var invalid: String = _run_invalid()
+	if not invalid.is_empty():
+		return invalid
+	return _run_node_keys()
 
 
 ## Each broken copy of the real file must be refused (null).
@@ -148,4 +151,26 @@ func _run_invalid() -> String:
 	bad_max["max_on_screen"] = 0
 	if DamageNumberModel.from_data(bad_max, "bad_max") != null:
 		return "max_on_screen < 1 refused"
+	return ""
+
+
+## DamageNumbers.report_at / flush_key (the co-op guest's entry points) feed the model like report.
+func _run_node_keys() -> String:
+	var model: DamageNumberModel = _make()
+	var node := DamageNumbers.new()
+	node.setup(model, GameState.new(0))
+	node.report_at(5, POS, 12.0, &"hero", true)
+	var shown: Array[Dictionary] = model.numbers()
+	if shown.size() != 1 or shown[0]["text"] != "12!" or (shown[0]["position"] as Vector2).distance_to(POS) > 14.0:
+		return "report_at shows a critical 12 at the head"
+	node.report_at(5, POS, 0.0, &"hero", false)
+	if model.numbers().size() != 1:
+		return "report_at ignores zero damage"
+	node.report_at(6, POS, 3.0, &"burn", false)
+	if model.numbers().size() != 1:
+		return "burn damage is held until flushed"
+	node.flush_key(6, POS)
+	if model.numbers().size() != 2:
+		return "flush_key shows the pending burn sum"
+	node.free()
 	return ""

@@ -119,6 +119,8 @@ var _hero_stats: HeroStats  # Kept to build the guests' heroes (coop only).
 var _hazards: Node2D  # The announced attacks layer, handed to the coop host.
 var _gold_field: GoldField  # The coins on the ground, handed to the coop host.
 var _tower_stats: TowerStats  # Kept to give the guest's view the tower looks (coop only).
+var _damage_numbers: DamageNumbers  # Floating damage numbers; null when disabled.
+var _gold_fx: GoldPickupFx
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
@@ -238,6 +240,7 @@ func _ready() -> void:
 	add_child(gold_fx)
 	gold_fx.setup(_hud, economy.gold_fx, _state)
 	gold_field.coin_collected.connect(gold_fx.play)
+	_gold_fx = gold_fx
 	_cycle.setup(_state, _spawner, economy, modifiers, curve, _crystal, _field_rect, _rng, gold_field)
 	# The path view is moved to index 0 so it is drawn under every child (crystal, Towers, ...).
 	_path_view = PathView.new()
@@ -275,6 +278,7 @@ func _ready() -> void:
 		add_child(damage_numbers)
 		damage_numbers.setup(damage_number_model, _state)
 		_spawner.set_damage_numbers(damage_numbers)
+		_damage_numbers = damage_numbers
 	# The styled cursor is optional too: a missing or invalid cursor.json (error already
 	# logged) leaves the system mouse cursor.
 	var cursor_art: CursorArt = CursorArt.load_from_file(CURSOR_PATH)
@@ -1015,6 +1019,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.
 	guest.set_caster(_caster)
 	guest.host_silent.connect(func() -> void: _on_coop_session_lost(CoopSession.MSG_HOST_LEFT))

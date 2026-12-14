@@ -208,6 +208,47 @@ func on_tower_fx(id: int, state: Array) -> void:
 		(_towers[id] as TowerView).apply_fx(state)
 
 
+## Vrai quand l'ennemi [param id] est affiché.
+func has_enemy(id: int) -> bool:
+	return _enemies.has(id)
+
+
+## Position (monde) du dessus de la tête de l'ennemi [param id] ; zéro s'il est inconnu.
+func enemy_head(id: int) -> Vector2:
+	if not _enemies.has(id):
+		return Vector2.ZERO
+	var view: EnemyView = _enemies[id]
+	return view.position - Vector2(0.0, view.body_radius())
+
+
+## Joue la pose « touché » de l'ennemi [param id] ; faux s'il est inconnu.
+func play_enemy_hit(id: int) -> bool:
+	if not _enemies.has(id):
+		return false
+	(_enemies[id] as EnemyView).play_hit()
+	return true
+
+
+## Retire tout de suite la vue de l'ennemi [param id] (sans attendre les instantanés manquants).
+func remove_enemy(id: int) -> void:
+	_remove_from(_enemies, id)
+	_enemy_misses.erase(id)
+
+
+## Joue l'animation de mort du type [param type_id] en [param at], tournée vers [param facing]
+## (radians) : un [DeathEffect] qui se libère seul. Retourne null sans feuille ni animation de mort.
+func spawn_death(type_id: int, at: Vector2, facing: float) -> DeathEffect:
+	var entry: Array = _sheet_and_height(_enemy_sheets.get(type_id))
+	var sheet: SpriteSheet = entry[0]
+	if sheet == null or not sheet.has_animation(&"death"):
+		return null
+	var effect := DeathEffect.new()
+	effect.setup(sheet, entry[1], facing)
+	add_child(effect)
+	effect.position = at
+	return effect
+
+
 ## Nombre de liens dessinés entre tours.
 func link_count() -> int:
 	return _link_lines.segment_count() if _link_lines != null else 0

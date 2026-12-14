@@ -8,7 +8,10 @@ const FALLBACK_RADIUS := 14.0
 const RING_POINTS := 24
 const RING_WIDTH := 3.0
 
+const HIT_POSE_SECONDS := 0.2
+
 var _sprite: DirectionalSprite
+var _hit_left: float = 0.0
 var _flags: int = 0
 var _radius: float = FALLBACK_RADIUS
 var _hp_ratio: float = 1.0
@@ -27,6 +30,7 @@ func setup(sheet: SpriteSheet, height_px: float) -> void:
 	if sheet.has_animation(&"run"):
 		_sprite.play(&"run")
 	_radius = height_px * 0.35
+	set_process(false)
 
 
 ## Place l'ennemi, oriente le sprite selon le déplacement et met à jour l'état.
@@ -40,6 +44,34 @@ func show_state(pos: Vector2, hp_ratio: float, flags: int) -> void:
 		_flags = flags
 		_hp_ratio = hp_ratio
 		queue_redraw()
+
+
+## Joue la pose « touché » (0,2 s) comme l'ennemi du solo ; sans feuille ou sans cette
+## animation, ne fait rien.
+func play_hit() -> void:
+	if _sprite == null or _hit_left > 0.0 or not _sprite.has_animation(&"hit"):
+		return
+	_hit_left = HIT_POSE_SECONDS
+	_sprite.play(&"hit")
+	set_process(true)
+
+
+## Vrai pendant la pose « touché ».
+func is_hit_posing() -> bool:
+	return _hit_left > 0.0
+
+
+## Rayon du corps : les chiffres de dégâts s'affichent juste au-dessus.
+func body_radius() -> float:
+	return _radius
+
+
+func _process(delta: float) -> void:
+	_hit_left -= delta
+	if _hit_left <= 0.0:
+		set_process(false)
+		if _sprite != null and _sprite.has_animation(&"run"):
+			_sprite.play(&"run")
 
 
 ## Drapeaux d'état affichés (voir [constant WorldSnapshot.FLAG_BURNING] etc.).

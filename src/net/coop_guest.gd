@@ -70,6 +70,10 @@ var _caster: AbilityCaster
 var _fx_nodes: Dictionary = {}  # fx id -> visual copy
 var _fx_root: Node2D  # Enemies parent of the copies: always childless, so a copy can hurt nothing.
 var _fx_count := 0
+var _numbers: DamageNumbers  # Damage numbers fed by the host's `hit` entries (optional).
+var _gold_fx: GoldPickupFx  # Gold pickup effect fed by `coin_picked` (optional).
+var _impact: ImpactFeedback  # Shakes on heavy deaths (optional).
+var _shakes := 0
 var _host_t: int = -1  # Host clock of the latest snapshot.
 var _min_offset: int = 1 << 60  # Smallest (arrival - host clock) seen, ms.
 
@@ -98,6 +102,19 @@ func set_caster(caster: AbilityCaster) -> void:
 	caster.set_predict(func(slot: StringName, aim: Vector2) -> void:
 		if _connected():
 			send_cast(slot, aim))
+
+
+## Gives the guest the nodes the host's hits, deaths and pickups feed: the damage numbers, the gold
+## pickup effect and the impact feedback (each optional, null = not shown).
+func set_feedback(numbers: DamageNumbers, gold_fx: GoldPickupFx, impact: ImpactFeedback) -> void:
+	_numbers = numbers
+	_gold_fx = gold_fx
+	_impact = impact
+
+
+## How many shakes the heavy deaths asked for since the start.
+func shake_count() -> int:
+	return _shakes
 
 
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.
@@ -291,8 +308,46 @@ func _apply_fx(kind: StringName, args: Array) -> void:
 		&"tower_fx":
 			if args.size() >= 2 and args[0] is int and args[1] is Array and is_instance_valid(_view):
 				_view.on_tower_fx(int(args[0]), args[1])
+		&"hit":
+			_apply_hit(args)
+		&"enemy_died":
+			_apply_enemy_died(args)
+		&"coin_picked":
+			if args.size() >= 3 and FxCodec.numbers(args, 3) and is_instance_valid(_gold_fx):
+				_gold_fx.play(Vector2(float(args[0]), float(args[1])), int(args[2]))
 		_:
-			pass  # Other kinds are added by later tasks; unknown ones are ignored.
+			pass  # Unknown kinds are ignored.
+
+
+## [code]hit(enemy_id, amount, source, crit)[/code]: a damage number above the enemy and its hit
+## pose. A hit on an enemy this guest does not show is ignored.
+func _apply_hit(args: Array) -> void:
+	if args.size() < 4 or not (args[0] is int) or not FxCodec.numbers([args[1]], 1) or not is_instance_valid(_view):
+		return
+	var id: int = int(args[0])
+	if not _view.has_enemy(id):
+		return
+	_view.play_enemy_hit(id)
+	if is_instance_valid(_numbers):
+		_numbers.report_at(id, _numbers.to_local(_view.to_global(_view.enemy_head(id))), float(args[1]), StringName(args[2]), bool(args[3]))
+
+
+## [code]enemy_died(enemy_id, x, y, type_id, heavy, facing)[/code]: the death animation of its type,
+## a shake when heavy, the pending damage sums shown, and the view removed at once.
+func _apply_enemy_died(args: Array) -> void:
+	if args.size() < 6 or not (args[0] is int) or not FxCodec.numbers(args.slice(1, 4), 3) or not is_instance_valid(_view):
+		return
+	var id: int = int(args[0])
+	var at := Vector2(float(args[1]), float(args[2]))
+	if is_instance_valid(_numbers):
+		var head: Vector2 = _view.enemy_head(id) if _view.has_enemy(id) else at
+		_numbers.flush_key(id, _numbers.to_local(_view.to_global(head)))
+	_view.spawn_death(int(args[3]), at, float(args[5]))
+	_view.remove_enemy(id)
+	if bool(args[4]):
+		_shakes += 1
+		if is_instance_valid(_impact):
+			_impact.shake(&"small")
 
 
 ## [code]fx_spawn(fx_id, key, x, y, params...)[/code]: a visual copy under the bullets node.

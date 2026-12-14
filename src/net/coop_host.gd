@@ -143,6 +143,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	if _gold_field != null:
 		_gold_field.coin_added.connect(_on_coin_added)
 		_gold_field.coin_removed.connect(_on_coin_removed)
+		_gold_field.coin_collected.connect(_on_coin_collected)
 	_watch(_enemies_parent, _on_enemy_entered, Callable())
 	_watch(_towers_parent, _on_tower_entered, _on_tower_exiting)
 	_watch(_hazards_parent, _on_zone_entered, _on_zone_exiting)
@@ -529,8 +530,20 @@ func _enemy_row(enemy: Enemy) -> Array:
 
 
 func _on_enemy_entered(node: Node) -> void:
-	if node is Enemy:
-		_ids.id_of(node)
+	var enemy := node as Enemy
+	if enemy == null:
+		return
+	var id: int = _ids.id_of(enemy)
+	enemy.damaged.connect(func(amount: float, source: StringName, crit: bool) -> void: queue_hit(id, amount, source, crit))
+	enemy.died_heavy.connect(func() -> void: enemy.set_meta(&"net_heavy", true))
+	# died_with_state comes after died and died_heavy: the heavy flag is known by then.
+	enemy.died_with_state.connect(func(at: Vector2, _burning: bool, _frozen: bool) -> void:
+		var type_id: int = int(_type_index.get(str(enemy.get_meta(&"type_id", "")), 0))
+		queue_fx(&"enemy_died", [id, at.x, at.y, type_id, bool(enemy.get_meta(&"net_heavy", false)), enemy.facing_angle()]))
+
+
+func _on_coin_collected(at: Vector2, amount: int) -> void:
+	queue_fx(&"coin_picked", [at.x, at.y, amount])
 
 
 # --- Coins ------------------------------------------------------------------------------------------
@@ -723,7 +736,7 @@ func _take_fx(t: int) -> Array:
 	for hit: Array in FxCodec.aggregate_hits(_fx_hits):
 		entries.append([&"hit", hit])
 	_fx_hits.clear()
-	var batch: Array = _fx_batch + entries
+	var batch: Array = entries + _fx_batch  # Hits first: a death in the same batch still finds its enemy.
 	_fx_batch = []
 	if batch.is_empty():
 		return []
