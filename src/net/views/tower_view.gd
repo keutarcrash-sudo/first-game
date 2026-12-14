@@ -10,8 +10,8 @@ const WRECK_TINT := Color(0.4, 0.4, 0.4)
 var def_id: String = ""
 ## Niveau affiché.
 var level: int = 1
-## Comportements qui dessinent sur la toile de la tour et que l'invité sait rejouer.
-const VISUAL_BEHAVIOURS: Array[StringName] = [&"chain_lightning", &"storm", &"flame_cone", &"eruption", &"thermal_shock", &"vortex", &"shooter"]
+## Comportements qui dessinent sur la toile de la tour et que l'invité rejoue (les auras sans état : état vide). Mortier et artillerie céleste ne dessinent rien sur la tour.
+const VISUAL_BEHAVIOURS: Array[StringName] = [&"chain_lightning", &"storm", &"flame_cone", &"eruption", &"thermal_shock", &"vortex", &"shooter", &"frost_aura", &"amplifier", &"network_core"]
 
 var _behaviour: TowerBehaviour  # Instance visuelle du comportement de la tour (sans contexte de jeu).
 var _sprite: DirectionalSprite

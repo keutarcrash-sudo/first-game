@@ -61,6 +61,12 @@ func physics_tick(delta: float) -> void:
 	_tower.queue_redraw()
 
 
+## Advances the rings of a visual instance (drawn without any state).
+func visual_tick(delta: float) -> bool:
+	_pulse = fmod(_pulse + delta, CORE_PULSE_SECONDS)
+	return true
+
+
 ## Two rings spreading from the tower and fading, half a pulse apart.
 func draw(canvas: CanvasItem) -> void:
 	for offset: float in [0.0, 0.5]:

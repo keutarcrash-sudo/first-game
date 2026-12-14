@@ -75,6 +75,12 @@ func physics_tick(delta: float) -> void:
 	_tower.queue_redraw()
 
 
+## Advances the pulse of a visual instance (the ring is drawn without any state).
+func visual_tick(delta: float) -> bool:
+	_time = fmod(_time + delta * PULSE_SPEED, TAU)
+	return true
+
+
 ## The pulsing ring at the range and a link to each boosted tower.
 func draw(canvas: CanvasItem) -> void:
 	var pulse: float = 0.5 + 0.5 * sin(_time)

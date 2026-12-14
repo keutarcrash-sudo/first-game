@@ -6,6 +6,7 @@
 extends SceneTree
 
 const TOWERS_PATH := "res://assets/data/towers.json"
+const AURAS: Array[StringName] = [&"frost_aura", &"amplifier", &"network_core"]
 const BEHAVIOURS: Array[StringName] = [&"chain_lightning", &"storm", &"flame_cone", &"eruption", &"thermal_shock", &"vortex", &"shooter"]
 
 
@@ -78,11 +79,38 @@ func _run() -> String:
 		var failed: String = await _case(stats, key)
 		if not failed.is_empty():
 			return "%s: %s" % [key, failed]
+	for key: StringName in AURAS:
+		var failed: String = await _aura_case(stats, key)
+		if not failed.is_empty():
+			return "%s: %s" % [key, failed]
 	var plain: TowerBehaviour = TowerBehaviour.create(&"amplifier")
 	if not plain.visual_state().is_empty():
 		return "default state is empty"
 	plain.apply_visual_state([1.0, 2.0])  # Does nothing, does not crash.
 	return ""
+
+
+## An aura has no state: its visual instance draws with an empty state, without a game context.
+func _aura_case(stats: TowerStats, key: StringName) -> String:
+	var def: TowerDef = _def_of(stats, key)
+	if def == null:
+		return "no tower def"
+	var visual: TowerBehaviour = TowerBehaviour.create(key)
+	visual.setup_visual(def, 1, Vector2.ZERO)
+	visual.apply_visual_state([])
+	if not visual.visual_state().is_empty():
+		return "aura state is empty"
+	var canvas := Canvas.new()
+	canvas.behaviour = visual
+	root.add_child(canvas)
+	visual.visual_tick(0.02)
+	canvas.queue_redraw()
+	await process_frame
+	await process_frame
+	var drew: bool = canvas.drew
+	canvas.queue_free()
+	visual.release_visual()
+	return "" if drew else "aura draw did not run"
 
 
 func _case(stats: TowerStats, key: StringName) -> String:

@@ -219,6 +219,7 @@ func setup_visual(def: TowerDef, level: int, at: Vector2 = Vector2.ZERO) -> void
 	record.level = level
 	_visual_proxy = Tower.new()
 	_visual_proxy.position = at
+	_visual_proxy.attack_range = def.range  # Stateless auras draw at the base range.
 	setup(_visual_proxy, def, record, null)
 
 
