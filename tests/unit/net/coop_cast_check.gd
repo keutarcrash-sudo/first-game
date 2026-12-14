@@ -256,18 +256,22 @@ func _run() -> String:
 	caster.correct_cooldown(&"primary", 0.0)
 	var casts := 0
 	var arrows_before: int = _arrows().size()
-	var span := 0.0
+	var left_after_cast := 0.0
 	for i in 4:
 		caster.correct_cooldown(&"primary", CoopHost.CAST_COOLDOWN_TOLERANCE)  # 0.15 s early.
 		guest.send_cast(&"primary", aim)
-		await _wait(0.1)
+		var frames := 0
+		while _arrows().size() < arrows_before + casts + 1 and frames < 300:
+			await process_frame
+			frames += 1
 		if _arrows().size() == arrows_before + casts + 1:
 			casts += 1
-		span += cooldown - CoopHost.CAST_COOLDOWN_TOLERANCE
+			left_after_cast = caster.cooldown_left(&"primary")  # Read as soon as the host cast.
 	if casts != 4:
 		return "early casts accepted: %d" % casts
-	if caster.cooldown_left(&"primary") < cooldown:  # Charged back: cooldown + 0.15 - ~0.1 s elapsed.
-		return "earliness charged back: %f" % caster.cooldown_left(&"primary")
+	# Charged back: about cooldown + 0.15; without it, about cooldown (minus a frame or two).
+	if left_after_cast < cooldown + 0.05:
+		return "earliness charged back: %f" % left_after_cast
 	var before_refusal: float = caster.cooldown_left(&"primary")
 	guest.send_cast(&"primary", aim)
 	await _wait(0.2)
