@@ -7,6 +7,15 @@ const STATS_PATH := "res://assets/data/hero_stats.json"
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
 const CRYSTAL_AT := Vector2(100.0, 100.0)
+const SPECS_PATH := "res://assets/data/specializations.json"
+const ABILITIES_PATH := "res://assets/data/abilities.json"
+const CARDS_PATH := "res://assets/data/cards.json"
+const RARITIES_PATH := "res://assets/data/card_rarities.json"
+const TOWERS_PATH := "res://assets/data/towers.json"
+const WEB_PATH := "res://assets/data/skill_web.json"
+## Archer web nodes: from the start to the crystal max HP (+10), the starting gold (+15) and the
+## move speed (+3 %) nodes, each in a chain linked to the start.
+const PROFILE_NODES: Array[String] = ["ar_critique_1", "ar_critique_2", "ar_cadence_1", "ar_cadence_2", "ce_prix_tours", "ce_cristal_1", "ce_bourse_1", "ce_peau_dure", "ce_pas_leger"]
 
 
 ## Minimal guest: records what the host sends.
@@ -41,6 +50,7 @@ var _stats: HeroStats
 var _rules: ProcRules
 var _field: Rect2
 var _bullets: Node2D
+var _specs: SpecializationCatalog
 
 
 func _init() -> void:
@@ -64,10 +74,14 @@ func _wait_real(seconds: float) -> void:
 	await create_timer(seconds, true, false, true).timeout
 
 
-func _make_hero(_spec_id: String = "") -> Hero:
+func _make_hero(spec_id: String = "") -> Hero:
 	var hero := Hero.new()
 	_bullets.get_parent().add_child(hero)
 	hero.setup(_stats, _field, _bullets, _rules)
+	for spec: SpecializationDef in _specs.specs:
+		if spec.id == "archer":
+			hero.equip(spec, PlayerModifiers.new(_rules), RandomNumberGenerator.new())
+			hero.set_physics_process(false)  # Only the modifiers are wanted: no automatic shots.
 	return hero
 
 
@@ -89,6 +103,14 @@ func _run() -> String:
 	if _stats == null or defence == null or _rules == null:
 		return "load data"
 	_field = Rect2(Vector2.ZERO, _stats.arena_size)
+	var rarities: CardRarities = CardRarities.load_from_file(RARITIES_PATH)
+	var tower_stats: TowerStats = TowerStats.load_from_file(TOWERS_PATH)
+	_specs = SpecializationCatalog.load_from_file(SPECS_PATH, _rules)
+	var abilities: AbilityCatalog = AbilityCatalog.load_from_file(ABILITIES_PATH, _specs)
+	var cards: CardCatalog = CardCatalog.load_from_file(CARDS_PATH, _rules, _specs, rarities, abilities, tower_stats)
+	var web: SkillWeb = SkillWeb.load_from_file(WEB_PATH, cards, _specs, _rules, abilities)
+	if web == null:
+		return "load skill web"
 
 	var port := 0
 	var server := ENetMultiplayerPeer.new()
@@ -147,7 +169,7 @@ func _run() -> String:
 	host.setup({
 		"roster": roster, "crystal": crystal, "state": state, "gold_field": gold_field,
 		"hero_factory": _make_hero, "enemies_parent": enemies, "towers_parent": towers,
-		"hazards": hazards, "bullets_parent": _bullets,
+		"hazards": hazards, "bullets_parent": _bullets, "web": web,
 	}, players)
 	var guest_hero: Hero = host.hero_of(guest_id)
 	if guest_hero == null or roster.all().size() != 2:
@@ -165,6 +187,9 @@ func _run() -> String:
 	await _wait(0.2)
 	if guest.count(&"world_reset") != 0 or guest.count(&"path_set") != 0:
 		return "resync ignored before ready"
+	var profile_failed: String = await _check_profile(host, guest, host_hero, guest_hero, crystal, state, web)
+	if not profile_failed.is_empty():
+		return profile_failed
 	# An input sent before ready (from the guest's solo start, on the host's hero) is ignored.
 	guest.send_input(host_hero.global_position, host_hero.global_position, false)
 	await _wait(0.1)
@@ -360,6 +385,41 @@ func _run() -> String:
 	if guest.count(&"run_ended") != 2 or guest.last(&"run_ended") != [false, 4]:
 		return "late-ready guest gets the stored result: %s" % str(guest.last(&"run_ended"))
 	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
+
+
+## The guest's saved progression (coop 2b): applied once, before ready, only if well formed and for
+## the lobby's hero; the host's own hero is untouched.
+func _check_profile(host: CoopHost, guest: RecordingGuest, host_hero: Hero, guest_hero: Hero, crystal: Crystal, state: GameState, web: SkillWeb) -> String:
+	var max_hp_before: float = crystal.max_hp
+	var gold_before: int = state.gold
+	var speed_before: float = guest_hero.move_speed()
+	# Malformed profiles: not a dictionary, nodes not a list, an unknown node, another hero's profile.
+	host._on_guest_profile(host.guest_peers()[0], "abc")
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": "abc"})
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": ["no_such_node"]})
+	guest.send_profile({"spec_id": "maitre_feu", "earned": 200, "nodes": PROFILE_NODES})
+	guest.send_profile({"spec_id": "archer", "earned": "x", "nodes": PROFILE_NODES})
+	await _wait(0.3)
+	if guest_hero.modifiers().move_speed_factor() != 1.0 or crystal.max_hp != max_hp_before or state.gold != gold_before:
+		return "malformed profiles ignored"
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": PROFILE_NODES})
+	await _wait(0.3)
+	if absf(guest_hero.modifiers().move_speed_factor() - 1.03) > 0.0001 or guest_hero.move_speed() <= speed_before:
+		return "profile speed node applied to the guest hero: %f" % guest_hero.modifiers().move_speed_factor()
+	if host_hero.modifiers().move_speed_factor() != 1.0:
+		return "profile does not touch the host hero"
+	if absf(crystal.max_hp - (max_hp_before + 10.0)) > 0.001:
+		return "crystal max hp bonus added: %f -> %f" % [max_hp_before, crystal.max_hp]
+	if state.gold != gold_before + 15:
+		return "starting gold bonus added: %d -> %d" % [gold_before, state.gold]
+	# A second profile of the same peer is ignored.
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": PROFILE_NODES})
+	await _wait(0.3)
+	if crystal.max_hp != max_hp_before + 10.0 or state.gold != gold_before + 15:
+		return "second profile ignored"
+	if web.placed_ids("archer", SaveProgress.new()).size() != 1:
+		return "web sanity"
+	return ""
 
 
 ## The guest's connection drops: its hero leaves the roster and is freed.

@@ -948,6 +948,7 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"bullets_parent": _bullets,
 		"enemy_types": _enemy_types,
 		"hero_factory": _make_guest_hero,
+		"web": _web,
 	}, players)
 	return _coop_host
 
@@ -989,6 +990,8 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	if spec_sheet != null:
 		_hero.set_visual(spec_sheet, _visuals.height("hero"))
 	_hero.equip(spec, _modifiers, _rng)
+	# Same web effects as the host will give this hero (its speed must match the host's speed check).
+	_modifiers.apply_tree_effects(_web.effects_for(spec.id, _progress))
 	_hud.show_specialization(spec)
 	var view := WorldView.new()
 	view.name = "WorldView"
@@ -1008,6 +1011,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	guest.set_shots(_bullets, _field_rect, _hero_stats.bullet_radius)
 	guest.run_ended.connect(_on_guest_run_ended)
 	_coop_guest = guest
+	guest.set_profile(_progress.to_profile(spec.id))
 	guest.announce_ready()
 	return guest
 

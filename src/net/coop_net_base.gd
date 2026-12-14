@@ -4,8 +4,8 @@
 ## under their multiplayer root, or Godot cannot route the calls.
 ##
 ## RPC handlers are final here: they forward to overridable hooks.
-## [CoopHost] overrides [method _on_guest_input], [method _on_guest_ready] and
-## [method _on_guest_resync]; the guest overrides [method _on_snapshot] and [method _on_event].
+## [CoopHost] overrides [method _on_guest_input], [method _on_guest_ready],
+## [method _on_guest_resync] and [method _on_guest_profile]; the guest overrides [method _on_snapshot] and [method _on_event].
 class_name CoopNetBase
 extends Node
 
@@ -54,9 +54,21 @@ func _guest_resync() -> void:
 	_on_guest_resync(multiplayer.get_remote_sender_id())
 
 
+## Guest to host, reliable, once, before the first [method _guest_ready]: the guest's saved
+## progression for its hero ([method SaveProgress.to_profile]). The host applies it at most once.
+@rpc("any_peer", "call_remote", "reliable")
+func _guest_profile(data: Dictionary) -> void:
+	_on_guest_profile(multiplayer.get_remote_sender_id(), data)
+
+
 ## Guest side: sends the local hero state to the host.
 func send_input(pos: Vector2, aim: Vector2, moving: bool) -> void:
 	_guest_input.rpc_id(1, pos, aim, moving)
+
+
+## Guest side: sends the saved progression of its hero to the host (see [method _guest_profile]).
+func send_profile(data: Dictionary) -> void:
+	_guest_profile.rpc_id(1, data)
 
 
 ## Guest side: tells the host the game is displayed and a full state is wanted.
@@ -91,4 +103,9 @@ func _on_guest_ready(_peer_id: int) -> void:
 
 ## Hook: a guest asks for a resync (host). Default: ignored.
 func _on_guest_resync(_peer_id: int) -> void:
+	pass
+
+
+## Hook: a guest sent its saved progression (host). [param data] is untrusted. Default: ignored.
+func _on_guest_profile(_peer_id: int, _data: Variant) -> void:
 	pass

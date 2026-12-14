@@ -45,6 +45,7 @@ var _state: GameState
 var _gold_field: GoldField
 var _hero_factory: Callable
 var _enemy_types: EnemyTypes
+var _web: SkillWeb
 var _enemies_parent: Node
 var _towers_parent: Node
 var _hazards_parent: Node
@@ -71,7 +72,8 @@ var _clock: Callable = Callable()
 ## [code]hero_factory[/code] (Callable(spec_id: String) -> [Hero] already set up, equipped and in the
 ## tree; null skips that guest), [code]enemies_parent[/code], [code]towers_parent[/code],
 ## [code]hazards[/code] and [code]bullets_parent[/code] (the nodes whose children are watched),
-## [code]enemy_types[/code] ([EnemyTypes], optional). [code]spawner[/code] and [code]placer[/code]
+## [code]enemy_types[/code] ([EnemyTypes], optional), [code]web[/code] ([SkillWeb], optional: without
+## it the guests' profiles are ignored). [code]spawner[/code] and [code]placer[/code]
 ## are accepted for later steps. [param players] are [method LobbyState.players] entries
 ## ({peer_id, spec_id, ...}); every peer other than 1 gets a hero.
 func setup(world: Dictionary, players: Array[Dictionary]) -> void:
@@ -82,6 +84,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_gold_field = world.get("gold_field")
 	_hero_factory = world["hero_factory"]
 	_enemy_types = world.get("enemy_types")
+	_web = world.get("web") as SkillWeb
 	_enemies_parent = world.get("enemies_parent")
 	_towers_parent = world.get("towers_parent")
 	_hazards_parent = world.get("hazards")
@@ -109,7 +112,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		slot += 1
 		hero.global_position = _respawn_position(hero, slot)
 		input.aim = hero.global_position
-		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "profiled": false, "spec_id": str(player.get("spec_id", "")), "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
 		_watch_hero(hero, peer_id)
 	_crystal.destroyed.connect(_on_crystal_destroyed)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -257,6 +260,32 @@ func _correct(peer_id: int, guest: Dictionary, at: Vector2, now: int) -> void:
 
 static func _is_sane(v: Vector2) -> bool:
 	return is_finite(v.x) and is_finite(v.y)
+
+
+## The guest's saved progression for its hero (coop 2b). Applied once per guest and only before it
+## is ready: the guest sends it (reliable) before its first ready, and both go through the same
+## ordered channel, so it arrives first; a profile that arrives after the ready (or a second one)
+## is ignored. The host recomputes everything with its own [SkillWeb] ([method SaveProgress.from_profile]):
+## the hero's modifiers get the web effects, and the crystal max HP and the starting gold get the
+## bonuses added on top of the host's own (common effects add up). A malformed profile, or one for
+## another hero than the lobby's, is ignored: the guest's hero gets no bonus.
+func _on_guest_profile(peer_id: int, data: Variant) -> void:
+	if _web == null or not _guests.has(peer_id):
+		return
+	var guest: Dictionary = _guests[peer_id]
+	if guest["profiled"] or guest["ready"]:
+		return
+	var hero: Hero = guest["hero"]
+	if not is_instance_valid(hero) or hero.modifiers() == null:
+		return
+	var spec_id: String = guest["spec_id"]
+	var progress: SaveProgress = SaveProgress.from_profile(data, spec_id, _web)
+	if progress == null:
+		return
+	guest["profiled"] = true
+	hero.modifiers().apply_tree_effects(_web.effects_for(spec_id, progress))
+	_crystal.add_max_hp(_web.crystal_max_hp_bonus(spec_id, progress))
+	_state.add_gold(_web.starting_gold_bonus(spec_id, progress))
 
 
 func _on_guest_ready(peer_id: int) -> void:

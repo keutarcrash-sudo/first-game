@@ -125,6 +125,11 @@ func equip(spec: SpecializationDef, modifiers: PlayerModifiers, rng: RandomNumbe
 	set_physics_process(true)
 
 
+## The card and web modifiers this hero reads (null before [method equip]).
+func modifiers() -> PlayerModifiers:
+	return _modifiers
+
+
 ## The hero's hit points (null before [method setup]).
 func health() -> HeroHealth:
 	return _health

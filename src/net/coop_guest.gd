@@ -50,6 +50,8 @@ var _bullet_radius: float = DEFAULT_BULLET_RADIUS
 var _since_send: float = 0.0
 var _got_snapshot := false
 var _since_ready := 0.0
+var _profile: Dictionary = {}
+var _profile_sent := false
 var _since_log := 0.0
 var _banner: GuestBanner
 var _clock: Callable = Callable()
@@ -102,6 +104,12 @@ func set_shots(bullets_parent: Node, arena_rect: Rect2, bullet_radius: float) ->
 	_bullet_radius = bullet_radius
 
 
+## Sets the saved progression of the local hero ([method SaveProgress.to_profile]); sent to the host
+## once, right before the first ready call, as soon as the connection is up.
+func set_profile(profile: Dictionary) -> void:
+	_profile = profile
+
+
 ## Tells the host the view is ready: it then resends the path, the towers and the coins and starts
 ## sending snapshots. The call is repeated every [constant READY_RETRY_INTERVAL] seconds until the
 ## first snapshot arrives, so the host's node may be created after the guest's.
@@ -109,6 +117,9 @@ func set_shots(bullets_parent: Node, arena_rect: Rect2, bullet_radius: float) ->
 func announce_ready() -> void:
 	_since_ready = 0.0
 	if _connected():
+		if not _profile_sent and not _profile.is_empty():
+			_profile_sent = true
+			send_profile(_profile)  # Same reliable channel as ready: the host gets it first.
 		send_ready()
 
 
