@@ -211,7 +211,7 @@ func _run() -> String:
 	# Hostile aim values are refused.
 	guest.send_cast(&"primary", Vector2(NAN, 0.0))
 	await _wait(0.2)
-	if guest.count(&"cast_rejected") != rejected_before + 3 and _arrows().size() != 1:
+	if guest.count(&"cast_rejected") != rejected_before + 3 or _arrows().size() != 1:
 		return "NaN aim ignored"
 
 	# After wave 1 'a' stays locked; after wave 2 it opens and the guest is told.
@@ -279,6 +279,20 @@ func _run() -> String:
 		return "refused cast leaves the cooldown alone: %f -> %f" % [before_refusal, caster.cooldown_left(&"primary")]
 	if _arrows().size() != arrows_before + 4:
 		return "refused cast casts nothing"
+
+	# A cast 0.4 s early (the host's clock lags during hit-stops) is accepted, and the next
+	# cooldown is extended by that 0.4 s.
+	caster.correct_cooldown(&"primary", 0.4)
+	var arrows_early: int = _arrows().size()
+	guest.send_cast(&"primary", aim)
+	var early_frames := 0
+	while _arrows().size() < arrows_early + 1 and early_frames < 300:
+		await process_frame
+		early_frames += 1
+	if _arrows().size() != arrows_early + 1:
+		return "cast 0.4 s early accepted"
+	if absf(caster.cooldown_left(&"primary") - (cooldown + 0.4)) > 0.1:
+		return "next cooldown extended by 0.4: %f (cooldown %f)" % [caster.cooldown_left(&"primary"), cooldown]
 
 	# A guest that leaves is announced, for the game to drop its caster.
 	client.close()

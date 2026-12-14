@@ -33,8 +33,10 @@ const MAX_ELAPSED := 1.0
 const RESYNC_MIN_MS := 1000
 ## Minimum milliseconds between two position corrections sent to the same guest.
 const CORRECTION_MIN_MS := 250
-## A guest's cast is accepted when its cooldown has at most this many seconds left (latency).
-const CAST_COOLDOWN_TOLERANCE := 0.15
+## A guest's cast is accepted when its cooldown has at most this many seconds left (latency, and the
+## host's game clock running slower than real time during hit-stops or low fps). The earliness is
+## charged back onto the next cooldown, so the average period never drops below the real cooldown.
+const CAST_COOLDOWN_TOLERANCE := 0.5
 ## After a cast that makes a guest hero roll, its steps are checked against the roll's speed for
 ## this many milliseconds (the guest's roll started a little before the host heard of it).
 const ROLL_GRACE_MS := 400
@@ -46,9 +48,9 @@ const RESPAWN_GAP := 10.0
 const LOG_INTERVAL := 2.0
 ## Most entries (other than hits) of one effects batch.
 const MAX_FX_ENTRIES := 256
-## Tolerance on a tower's life fraction before a change is announced.
 ## Milliseconds between two repeats of a lasting tower state (a lost packet shows again).
 const TOWER_FX_REPEAT_MS := 1000
+## Tolerance on a tower's life fraction before a change is announced.
 const TOWER_HP_STEP := 0.01
 
 var _caster_for: Callable = Callable()  # Callable(hero: Hero) -> AbilityCaster (the guests' casters)

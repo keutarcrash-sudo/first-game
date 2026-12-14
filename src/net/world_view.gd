@@ -130,7 +130,7 @@ func render_at(now_ms: int) -> void:
 	for i: int in range(_snaps.size() - 1):
 		var a: Array = _snaps[i]
 		var b: Array = _snaps[i + 1]
-		if target >= int(a[0]) and target <= int(b[0]):
+		if target >= _host_t(a) and target <= _host_t(b):
 			older = a
 			newer = b
 			break

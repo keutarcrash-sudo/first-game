@@ -62,6 +62,20 @@ func _run() -> String:
 	view.render_at(9000)
 	if not view.enemy_position(7).is_equal_approx(Vector2(100.0, 40.0)):
 		return "old snapshot ignored"
+	# Mouvement non linéaire avec une grande différence d'horloge : on interpole entre les
+	# instantanés voisins de l'instant de l'hôte, pas sur tout le tampon.
+	var curve: WorldView = _make()
+	curve.push_snapshot(_snap(0, [[7, 0, 0.0, 0.0, 1.0, 0]]), 10000)
+	curve.push_snapshot(_snap(50, [[7, 0, 100.0, 0.0, 1.0, 0]]), 10050)
+	curve.push_snapshot(_snap(100, [[7, 0, 100.0, 0.0, 1.0, 0]]), 10100)
+	curve.push_snapshot(_snap(150, [[7, 0, 100.0, 0.0, 1.0, 0]]), 10150)
+	curve.render_at(10200)  # Instant de l'hôte : 10200 - 10000 - 100 = 100.
+	if not curve.enemy_position(7).is_equal_approx(Vector2(100.0, 0.0)):
+		return "non-linear motion on the host clock: %s" % curve.enemy_position(7)
+	curve.render_at(10125)  # Instant de l'hôte 25 : à mi-chemin du premier segment.
+	if not curve.enemy_position(7).is_equal_approx(Vector2(50.0, 0.0)):
+		return "first segment on the host clock: %s" % curve.enemy_position(7)
+	curve.queue_free()
 	# Absent de 3 instantanés de suite : retiré.
 	view.push_snapshot(_snap(1100, []), 5100)
 	view.push_snapshot(_snap(1150, []), 5150)

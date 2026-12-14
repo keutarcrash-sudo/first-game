@@ -111,6 +111,7 @@ func correct_cooldown(slot: StringName, seconds: float) -> void:
 	if not _abilities.has(slot):
 		return
 	_cooldowns[slot] = maxf(seconds, 0.0)
+	_cooldown_totals[slot] = maxf(float(_cooldown_totals.get(slot, 0.0)), _cooldowns[slot])
 	cooldowns_changed.emit()
 
 
@@ -122,6 +123,8 @@ func cast_slot(slot: StringName) -> bool:
 		return false
 	if _hero != null and _hero.is_dashing():
 		return false  # No cast, no cooldown while jumping.
+	if _hero != null and _hero.is_dead():
+		return false  # A dead hero casts nothing (a coop guest predicts no cast or roll either).
 	var def: AbilityDef = ability(slot)
 	if def == null or not is_unlocked(slot) or cooldown_left(slot) > 0.0:
 		return false

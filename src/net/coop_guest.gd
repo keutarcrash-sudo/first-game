@@ -59,7 +59,6 @@ var _since_send: float = 0.0
 var _got_snapshot := false
 var _since_ready := 0.0
 var _profile: Dictionary = {}
-var _profile_sent := false
 var _since_log := 0.0
 var _banner: GuestBanner
 var _clock: Callable = Callable()
@@ -82,7 +81,8 @@ var _gold_fx: GoldPickupFx  # Gold pickup effect fed by `coin_picked` (optional)
 var _impact: ImpactFeedback  # Shakes on heavy deaths (optional).
 var _shakes := 0
 var _host_t: int = -1  # Host clock of the latest snapshot.
-var _min_offset: int = 1 << 60  # Smallest (arrival - host clock) seen, ms.
+var _offsets: Array = []  # [arrival_ms, arrival - host clock] over the last WorldView.OFFSET_WINDOW_MS ms.
+var _min_offset: int = 1 << 60  # Smallest (arrival - host clock) over that window, ms.
 
 
 func _init() -> void:
@@ -178,7 +178,7 @@ func set_shots(bullets_parent: Node, arena_rect: Rect2, bullet_radius: float) ->
 
 
 ## Sets the saved progression of the local hero ([method SaveProgress.to_profile]); sent to the host
-## once, right before the first ready call, as soon as the connection is up.
+## with every ready call (the host applies it once per peer, so repeating it is harmless).
 func set_profile(profile: Dictionary) -> void:
 	_profile = profile
 
@@ -190,8 +190,7 @@ func set_profile(profile: Dictionary) -> void:
 func announce_ready() -> void:
 	_since_ready = 0.0
 	if _connected():
-		if not _profile_sent and not _profile.is_empty():
-			_profile_sent = true
+		if not _profile.is_empty():
 			send_profile(_profile)  # Same reliable channel as ready: the host gets it first.
 		send_ready()
 
@@ -306,7 +305,7 @@ func _on_snapshot(data: Array) -> void:
 	_got_snapshot = true
 	_last_snapshot_ms = now
 	_host_t = maxi(_host_t, snap.t)
-	_min_offset = mini(_min_offset, now - snap.t)
+	_track_offset(now, now - snap.t)
 	_lost_emitted = false
 	if is_instance_valid(_banner):
 		_banner.set_connecting(false)
@@ -315,6 +314,18 @@ func _on_snapshot(data: Array) -> void:
 	_apply_state(snap.state)
 	_apply_crystal(snap.crystal)
 	_apply_hero(snap.heroes)
+
+
+## Keeps the smallest (arrival - host clock) of the last [constant WorldView.OFFSET_WINDOW_MS] ms (the same
+## sliding minimum as the interpolation's), so a drift in a long session cannot hide every effect.
+func _track_offset(now_ms: int, offset: int) -> void:
+	_offsets.append([now_ms, offset])
+	while _offsets.size() > 1 and now_ms - int(_offsets[0][0]) > WorldView.OFFSET_WINDOW_MS:
+		_offsets.pop_front()
+	var low: int = offset
+	for entry: Array in _offsets:
+		low = mini(low, int(entry[1]))
+	_min_offset = low
 
 
 ## How many effects this guest has spawned since the start.
