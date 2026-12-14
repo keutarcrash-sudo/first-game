@@ -57,6 +57,7 @@ var _impact: ImpactFeedback  # Optional: shake and hit-stop for fireball and met
 var _eye_ring: Node2D  # Yellow outline around the hero while the eye is active.
 var _remote := false  # True: no keyboard, casts come from [method cast_slot] (coop host, guest's hero).
 var _local_feedback := true  # False: no screen shake, hit-stop or screen flash (not this screen's hero).
+var _predict_sender := Callable()  # Callable(slot, aim): coop guest, the host does the real cast.
 var _view_rect_provider := Callable()  # Callable() -> Rect2 in world space; invalid = the camera's rectangle.
 
 
@@ -97,6 +98,22 @@ func set_view_rect_provider(provider: Callable) -> void:
 	_view_rect_provider = provider
 
 
+## Puts this caster in prediction mode (coop guest): a cast that is allowed starts the cooldown and,
+## for a roll ([code]dash_*[/code]), makes the hero roll at once, but the effect itself is not made:
+## [param sender], a [code]Callable(slot: StringName, aim: Vector2)[/code], asks the host to cast it.
+## An invalid Callable (the default) turns it off.
+func set_predict(sender: Callable) -> void:
+	_predict_sender = sender
+
+
+## Sets the cooldown left of [param slot] to [param seconds] (the host's word, after a refused cast).
+func correct_cooldown(slot: StringName, seconds: float) -> void:
+	if not _abilities.has(slot):
+		return
+	_cooldowns[slot] = maxf(seconds, 0.0)
+	cooldowns_changed.emit()
+
+
 ## Casts the ability in [param slot] the way its key does: false (nothing happens, no cooldown)
 ## outside COMBAT, while the hero is dashing, when the slot is empty, locked or cooling down;
 ## true after the cast, the cooldown started and [signal cast_done] emitted.
@@ -108,7 +125,12 @@ func cast_slot(slot: StringName) -> bool:
 	var def: AbilityDef = ability(slot)
 	if def == null or not is_unlocked(slot) or cooldown_left(slot) > 0.0:
 		return false
-	_cast(def)
+	if _predict_sender.is_valid():
+		if def.type.begins_with("dash_") and _hero != null:
+			_hero.dash(_dash_direction(), float(def.values["distance"]), float(def.values["duration"]))
+		_predict_sender.call(slot, _hero.input().aim_point() if _hero != null else Vector2.ZERO)
+	else:
+		_cast(def)
 	var factor: float = _modifiers.ability_cooldown_factor(def.id) * _modifiers.ability_cooldown_global_factor()
 	_cooldowns[slot] = def.cooldown * maxf(factor, PlayerModifiers.MIN_COOLDOWN_FACTOR)
 	_cooldown_totals[slot] = _cooldowns[slot]
@@ -117,6 +139,15 @@ func cast_slot(slot: StringName) -> bool:
 		ultimate_cast.emit(_hero.global_position)
 	cast_done.emit(slot)
 	return true
+
+
+## Opens, in order, the next locked slots among A, E, R whose wave count is reached:
+## [param thresholds] are the waves to have completed for A, E, R ([member AbilityCatalog.unlock_after_waves]).
+func unlock_due(waves_completed: int, thresholds: Array) -> void:
+	var slot: StringName = next_locked_slot()
+	while slot != &"" and waves_completed >= int(thresholds[AbilityCatalog.UNLOCK_SLOTS.find(slot)]):
+		unlock(slot)
+		slot = next_locked_slot()
 
 
 ## Sets the abilities of the chosen specialization, [code]{ slot: AbilityDef }[/code].

@@ -17,6 +17,9 @@ extends CoopNetBase
 ## Emitted when the hero of guest [param peer_id] reached 0 HP (it respawns right after).
 signal guest_hero_died(peer_id: int)
 
+## Emitted when guest [param hero] left the game (before it is freed): its caster can go too.
+signal guest_left(hero: Hero)
+
 ## Seconds between two snapshots (20 per second).
 const SNAPSHOT_INTERVAL := 0.05
 ## A guest may move at most its speed times this, over the elapsed time.
@@ -30,6 +33,11 @@ const MAX_ELAPSED := 1.0
 const RESYNC_MIN_MS := 1000
 ## Minimum milliseconds between two position corrections sent to the same guest.
 const CORRECTION_MIN_MS := 250
+## A guest's cast is accepted when its cooldown has at most this many seconds left (latency).
+const CAST_COOLDOWN_TOLERANCE := 0.15
+## After a cast that makes a guest hero roll, its steps are checked against the roll's speed for
+## this many milliseconds (the guest's roll started a little before the host heard of it).
+const ROLL_GRACE_MS := 400
 ## Share of its HP a hero gets back when it respawns.
 const RESPAWN_FRACTION := 0.5
 ## Gap below the crystal where a hero respawns, added to the two radii.
@@ -39,6 +47,7 @@ const LOG_INTERVAL := 2.0
 ## Tolerance on a tower's life fraction before a change is announced.
 const TOWER_HP_STEP := 0.01
 
+var _caster_for: Callable = Callable()  # Callable(hero: Hero) -> AbilityCaster (the guests' casters)
 var _roster: HeroRoster
 var _crystal: Crystal
 var _state: GameState
@@ -84,6 +93,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_gold_field = world.get("gold_field")
 	_hero_factory = world["hero_factory"]
 	_enemy_types = world.get("enemy_types")
+	_caster_for = world.get("caster_for", Callable())
 	_web = world.get("web") as SkillWeb
 	_enemies_parent = world.get("enemies_parent")
 	_towers_parent = world.get("towers_parent")
@@ -112,8 +122,11 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		slot += 1
 		hero.global_position = _respawn_position(hero, slot)
 		input.aim = hero.global_position
-		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "profiled": false, "spec_id": str(player.get("spec_id", "")), "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "profiled": false, "spec_id": str(player.get("spec_id", "")), "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS, "roll_until": 0, "roll_speed": 0.0}
 		_watch_hero(hero, peer_id)
+		var caster: AbilityCaster = _caster_of(hero)
+		if caster != null:
+			caster.slot_unlocked.connect(_on_guest_slot_unlocked.bind(peer_id))
 	_crystal.destroyed.connect(_on_crystal_destroyed)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	if _gold_field != null:
@@ -233,6 +246,8 @@ func _on_guest_input(peer_id: int, pos: Vector2, aim: Vector2, moving: bool) -> 
 	if not guest["fresh"]:
 		var elapsed: float = clampf(float(now - int(guest["last_ms"])) / 1000.0, MIN_ELAPSED, MAX_ELAPSED)
 		var allowed: float = hero.move_speed() * SPEED_TOLERANCE * elapsed
+		if hero.is_dashing() or now < int(guest["roll_until"]):
+			allowed = maxf(allowed, float(guest["roll_speed"]) * SPEED_TOLERANCE * elapsed)  # Rolling: faster.
 		var from: Vector2 = guest["last_pos"]
 		if from.distance_to(after) > allowed:
 			hero.global_position = before  # Too fast: ignored, the reference stays where it was.
@@ -288,6 +303,46 @@ func _on_guest_profile(peer_id: int, data: Variant) -> void:
 	_state.add_gold(_web.starting_gold_bonus(spec_id, progress))
 
 
+## A guest casts [param slot] toward [param aim]. Refused (a [code]cast_rejected[/code] event with
+## the cooldown left, 0 when the slot is not open) when the guest is unknown or not ready, its hero
+## is dead, the slot is locked, unknown or cooling down by more than [constant CAST_COOLDOWN_TOLERANCE],
+## or the host's caster says no (not in combat, rolling). Otherwise the guest hero's caster casts it
+## aimed at [param aim]. The result is logged: `[coop] cast peer=%d slot=%s ok=%s`.
+func _on_guest_cast(peer_id: int, slot: StringName, aim: Vector2) -> void:
+	if not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+		return
+	var guest: Dictionary = _guests[peer_id]
+	var hero: Hero = guest["hero"]
+	var caster: AbilityCaster = _caster_of(hero)
+	var ok := false
+	var cooldown_left := 0.0
+	if _is_sane(aim) and caster != null and is_instance_valid(hero) and hero.health().current > 0.0 and caster.is_unlocked(slot):
+		cooldown_left = caster.cooldown_left(slot)
+		if cooldown_left <= CAST_COOLDOWN_TOLERANCE:
+			caster.reduce_cooldown(slot, cooldown_left)
+			(guest["input"] as RemoteHeroInput).aim = aim
+			ok = caster.cast_slot(slot)
+			cooldown_left = caster.cooldown_left(slot) if ok else cooldown_left
+		if ok and hero.is_dashing():
+			guest["roll_until"] = _now_ms() + ROLL_GRACE_MS
+			guest["roll_speed"] = hero.dash_speed()
+	print("[coop] cast peer=%d slot=%s ok=%s" % [peer_id, slot, str(ok)])
+	if not ok and _ready_peers().has(peer_id):
+		_event.rpc_id(peer_id, &"cast_rejected", [slot, cooldown_left])
+
+
+func _caster_of(hero: Hero) -> AbilityCaster:
+	if not _caster_for.is_valid() or not is_instance_valid(hero):
+		return null
+	return _caster_for.call(hero) as AbilityCaster
+
+
+## A slot of guest [param peer_id] opened: it is told ([code]ability_unlocked(peer_id, slot)[/code]).
+func _on_guest_slot_unlocked(slot: StringName, peer_id: int) -> void:
+	if _ready_peers().has(peer_id):
+		_event.rpc_id(peer_id, &"ability_unlocked", [peer_id, slot])
+
+
 func _on_guest_ready(peer_id: int) -> void:
 	if not _guests.has(peer_id) or _guests[peer_id]["ready"]:
 		return  # Unknown, or already served: the guest repeats its call until a snapshot arrives.
@@ -328,6 +383,11 @@ func _on_guest_resync(peer_id: int) -> void:
 
 ## Sends one guest the path, the towers, the coins and the announced zones as they are now.
 func _send_world_to(peer_id: int) -> void:
+	var caster: AbilityCaster = _caster_of(hero_of(peer_id))
+	if caster != null:
+		for slot: StringName in AbilityCatalog.UNLOCK_SLOTS:
+			if caster.is_unlocked(slot):
+				_event.rpc_id(peer_id, &"ability_unlocked", [peer_id, slot])
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -352,6 +412,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	var hero: Hero = _guests[peer_id]["hero"]
 	_guests.erase(peer_id)
 	if is_instance_valid(hero):
+		guest_left.emit(hero)
 		_hero_peers.erase(hero)
 		_roster.remove(hero)
 		hero.queue_free()

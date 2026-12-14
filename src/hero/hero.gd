@@ -284,6 +284,11 @@ func clear_combat_state() -> void:
 	_still_time = 0.0
 
 
+## Speed of the current (or last) dash in pixels per second; 0 before any dash.
+func dash_speed() -> float:
+	return _dash_speed
+
+
 ## True while a [method dash] is in progress.
 func is_dashing() -> bool:
 	return _dash_left > 0.0

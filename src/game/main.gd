@@ -955,7 +955,9 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"enemy_types": _enemy_types,
 		"hero_factory": _make_guest_hero,
 		"web": _web,
+		"caster_for": caster_for,
 	}, players)
+	_coop_host.guest_left.connect(_on_guest_left)
 	return _coop_host
 
 
@@ -1013,6 +1015,8 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.
+	guest.set_caster(_caster)
 	guest.host_silent.connect(func() -> void: _on_coop_session_lost(CoopSession.MSG_HOST_LEFT))
 	guest.set_shots(_bullets, _field_rect, _hero_stats.bullet_radius)
 	guest.run_ended.connect(_on_guest_run_ended)
@@ -1119,11 +1123,17 @@ func caster_for(hero: Hero) -> AbilityCaster:
 ## After a won wave: opens, for every guest hero, the next slots whose wave count is reached
 ## (a guest has no cards yet, so it gets the "Nouvelle compétence" automatically).
 func _unlock_guest_abilities(_wave_number: int) -> void:
-	for caster: AbilityCaster in _guest_casters.values():
-		var slot: StringName = caster.next_locked_slot()
-		while slot != &"" and _state.waves_completed >= _ability_catalog.unlock_after_waves[AbilityCatalog.UNLOCK_SLOTS.find(slot)]:
-			caster.unlock(slot)
-			slot = caster.next_locked_slot()
+	for hero: Hero in _guest_casters.keys():
+		if is_instance_valid(hero):
+			(_guest_casters[hero] as AbilityCaster).unlock_due(_state.waves_completed, _ability_catalog.unlock_after_waves)
+
+
+## A guest left: its caster goes with its hero.
+func _on_guest_left(hero: Hero) -> void:
+	var caster: AbilityCaster = _guest_casters.get(hero) as AbilityCaster
+	_guest_casters.erase(hero)
+	if is_instance_valid(caster):
+		caster.queue_free()
 
 
 ## Shows the hero choice with the unlocked heroes and each one's level progress

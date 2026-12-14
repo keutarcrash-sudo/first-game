@@ -61,6 +61,7 @@ var _last_resync_ms: int = -RESYNC_MIN_MS
 var _resyncs := 0
 var _lost_emitted := false
 var _visual_bullets: Array[HeroBullet] = []
+var _caster: AbilityCaster
 
 
 func _init() -> void:
@@ -78,6 +79,15 @@ func setup(world_view: WorldView, local_hero: Hero, state: GameState, crystal: C
 	_hero.set_visual_only_shots(true)
 	_last_snapshot_ms = _now_ms()
 	_last_frame_ms = _last_snapshot_ms
+
+
+## Gives the guest the caster of its hero (prediction mode): it sends the casts to the host, and the
+## host's [code]cast_rejected[/code] and [code]ability_unlocked[/code] events correct it.
+func set_caster(caster: AbilityCaster) -> void:
+	_caster = caster
+	caster.set_predict(func(slot: StringName, aim: Vector2) -> void:
+		if _connected():
+			send_cast(slot, aim))
 
 
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.
@@ -239,6 +249,12 @@ func _on_event(event_name: StringName, args: Array) -> void:
 				_hero.set_dead_state(false)
 				_hero.cancel_dash()
 				_hero.set_remote_position(Vector2(float(args[1]), float(args[2])))
+		&"cast_rejected":
+			if args.size() >= 2 and is_instance_valid(_caster):
+				_caster.correct_cooldown(StringName(args[0]), float(args[1]))
+		&"ability_unlocked":
+			if args.size() >= 2 and int(args[0]) == _peer_id() and is_instance_valid(_caster):
+				_caster.unlock(StringName(args[1]))
 		&"world_reset":
 			if is_instance_valid(_view):
 				_view.clear_world()

@@ -5,7 +5,7 @@
 ##
 ## RPC handlers are final here: they forward to overridable hooks.
 ## [CoopHost] overrides [method _on_guest_input], [method _on_guest_ready],
-## [method _on_guest_resync] and [method _on_guest_profile]; the guest overrides [method _on_snapshot] and [method _on_event].
+## [method _on_guest_resync], [method _on_guest_profile] and [method _on_guest_cast]; the guest overrides [method _on_snapshot] and [method _on_event].
 class_name CoopNetBase
 extends Node
 
@@ -61,6 +61,14 @@ func _guest_profile(data: Dictionary) -> void:
 	_on_guest_profile(multiplayer.get_remote_sender_id(), data)
 
 
+## Guest to host, reliable: the guest casts the ability in [param slot] toward the world point
+## [param aim] (coop 2b). The host validates it and casts with the guest hero's caster, or answers
+## with a [code]cast_rejected[/code] event.
+@rpc("any_peer", "call_remote", "reliable")
+func _guest_cast(slot: StringName, aim: Vector2) -> void:
+	_on_guest_cast(multiplayer.get_remote_sender_id(), slot, aim)
+
+
 ## Guest side: sends the local hero state to the host.
 func send_input(pos: Vector2, aim: Vector2, moving: bool) -> void:
 	_guest_input.rpc_id(1, pos, aim, moving)
@@ -69,6 +77,11 @@ func send_input(pos: Vector2, aim: Vector2, moving: bool) -> void:
 ## Guest side: sends the saved progression of its hero to the host (see [method _guest_profile]).
 func send_profile(data: Dictionary) -> void:
 	_guest_profile.rpc_id(1, data)
+
+
+## Guest side: asks the host to cast [param slot] toward [param aim] (see [method _guest_cast]).
+func send_cast(slot: StringName, aim: Vector2) -> void:
+	_guest_cast.rpc_id(1, slot, aim)
 
 
 ## Guest side: tells the host the game is displayed and a full state is wanted.
@@ -108,4 +121,9 @@ func _on_guest_resync(_peer_id: int) -> void:
 
 ## Hook: a guest sent its saved progression (host). [param data] is untrusted. Default: ignored.
 func _on_guest_profile(_peer_id: int, _data: Variant) -> void:
+	pass
+
+
+## Hook: a guest casts an ability (host). [param slot] and [param aim] are untrusted. Default: ignored.
+func _on_guest_cast(_peer_id: int, _slot: StringName, _aim: Vector2) -> void:
 	pass
