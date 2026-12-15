@@ -36,10 +36,18 @@ const FRAME_GAP_MS := 1000
 const RESYNC_MIN_MS := 1000
 ## Radius of the visual bullets when none was given to [method set_shots].
 const DEFAULT_BULLET_RADIUS := 5.0
+## A batch dated more than this many milliseconds before the latest snapshot (or, by arrival time,
+## older than the usual delay by this much) is dropped: a tab back from the background.
+const FX_STALE_MS := 500
+## Most effect copies alive at once.
+const MAX_FX_NODES := 128
+## Extra pixels around an enemy's body where a left click designates it (see [method set_click_margin]).
+const DEFAULT_CLICK_MARGIN := 12.0
 ## When the list of visual bullets reaches this size, the freed ones are dropped from it.
 const MAX_TRACKED_BULLETS := 64
 
 var _view: WorldView
+var _click_margin: float = DEFAULT_CLICK_MARGIN
 var _hero: Hero
 var _state: GameState
 var _crystal: Crystal
@@ -50,6 +58,7 @@ var _bullet_radius: float = DEFAULT_BULLET_RADIUS
 var _since_send: float = 0.0
 var _got_snapshot := false
 var _since_ready := 0.0
+var _profile: Dictionary = {}
 var _since_log := 0.0
 var _banner: GuestBanner
 var _clock: Callable = Callable()
@@ -59,6 +68,21 @@ var _last_resync_ms: int = -RESYNC_MIN_MS
 var _resyncs := 0
 var _lost_emitted := false
 var _visual_bullets: Array[HeroBullet] = []
+var _caster: AbilityCaster
+var _fx_nodes: Dictionary = {}  # fx id -> visual copy
+var _fx_root: Node2D  # Enemies parent of the copies: always childless, so a copy can hurt nothing.
+var _fx_count := 0
+var _fx_applied := 0  # Effect entries (hits excluded) applied since the start (`fx=` in the log).
+var _hits_applied := 0  # Hit entries applied to a shown enemy (`hits=`).
+var _got_log_ms: Dictionary = {}  # kind -> msec of the last `[coop] got <kind>` line.
+var _casts_sent := 0  # Casts sent to the host (`casts=`).
+var _numbers: DamageNumbers  # Damage numbers fed by the host's `hit` entries (optional).
+var _gold_fx: GoldPickupFx  # Gold pickup effect fed by `coin_picked` (optional).
+var _impact: ImpactFeedback  # Shakes on heavy deaths (optional).
+var _shakes := 0
+var _host_t: int = -1  # Host clock of the latest snapshot.
+var _offsets: Array = []  # [arrival_ms, arrival - host clock] over the last WorldView.OFFSET_WINDOW_MS ms.
+var _min_offset: int = 1 << 60  # Smallest (arrival - host clock) over that window, ms.
 
 
 func _init() -> void:
@@ -76,6 +100,57 @@ func setup(world_view: WorldView, local_hero: Hero, state: GameState, crystal: C
 	_hero.set_visual_only_shots(true)
 	_last_snapshot_ms = _now_ms()
 	_last_frame_ms = _last_snapshot_ms
+
+
+## Gives the guest the caster of its hero (prediction mode): it sends the casts to the host, and the
+## host's [code]cast_rejected[/code] and [code]ability_unlocked[/code] events correct it.
+func set_caster(caster: AbilityCaster) -> void:
+	_caster = caster
+	caster.set_predict(func(slot: StringName, aim: Vector2) -> void:
+		if _connected():
+			_casts_sent += 1
+			send_cast(slot, aim))
+
+
+## Gives the guest the nodes the host's hits, deaths and pickups feed: the damage numbers, the gold
+## pickup effect and the impact feedback (each optional, null = not shown).
+func set_feedback(numbers: DamageNumbers, gold_fx: GoldPickupFx, impact: ImpactFeedback) -> void:
+	_numbers = numbers
+	_gold_fx = gold_fx
+	_impact = impact
+
+
+## How many shakes the heavy deaths asked for since the start.
+func shake_count() -> int:
+	return _shakes
+
+
+## Sets the margin around an enemy's body inside which a click designates it (the solo value of the
+## designation click margin).
+func set_click_margin(margin: float) -> void:
+	_click_margin = margin
+
+
+## Left click in combat on an enemy view: designates that enemy on the host (the last designation wins).
+## Not while the local hero is dead, nor outside combat; clicks the HUD consumed never arrive here.
+func _unhandled_input(event: InputEvent) -> void:
+	var click := event as InputEventMouseButton
+	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if not input_allowed() or not _connected() or not is_instance_valid(_view) or _state == null or _state.phase != GameState.Phase.COMBAT:
+		return
+	if designate_at(_view.to_local(_view.get_global_mouse_position())):
+		get_viewport().set_input_as_handled()
+
+
+## Designates the enemy shown at [param point] (the [WorldView]'s coordinates), if any. Returns whether
+## one was found (and the host told).
+func designate_at(point: Vector2) -> bool:
+	var id: int = _view.enemy_id_at(point, _click_margin)
+	if id == 0:
+		return false
+	send_designate(id)
+	return true
 
 
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.
@@ -102,6 +177,12 @@ func set_shots(bullets_parent: Node, arena_rect: Rect2, bullet_radius: float) ->
 	_bullet_radius = bullet_radius
 
 
+## Sets the saved progression of the local hero ([method SaveProgress.to_profile]); sent to the host
+## with every ready call (the host applies it once per peer, so repeating it is harmless).
+func set_profile(profile: Dictionary) -> void:
+	_profile = profile
+
+
 ## Tells the host the view is ready: it then resends the path, the towers and the coins and starts
 ## sending snapshots. The call is repeated every [constant READY_RETRY_INTERVAL] seconds until the
 ## first snapshot arrives, so the host's node may be created after the guest's.
@@ -109,6 +190,8 @@ func set_shots(bullets_parent: Node, arena_rect: Rect2, bullet_radius: float) ->
 func announce_ready() -> void:
 	_since_ready = 0.0
 	if _connected():
+		if not _profile.is_empty():
+			send_profile(_profile)  # Same reliable channel as ready: the host gets it first.
 		send_ready()
 
 
@@ -129,13 +212,18 @@ func _process(delta: float) -> void:
 	if _since_log >= LOG_INTERVAL:
 		_since_log = 0.0
 		_log_tick()
-	if not is_instance_valid(_hero) or not _connected():
+	if not input_allowed() or not _connected():
 		return
 	_since_send += delta
 	if _since_send < SEND_INTERVAL:
 		return
 	_since_send = 0.0
 	send_input(_hero.global_position, _hero.input().aim_point(), _hero.move_direction() != Vector2.ZERO)
+
+
+## False while the local hero is dead (or gone): nothing is sent to the host until it respawns.
+func input_allowed() -> bool:
+	return is_instance_valid(_hero) and not _hero.is_dead()
 
 
 func _now_ms() -> int:
@@ -169,6 +257,10 @@ func _resync(now_ms: int) -> void:
 		if is_instance_valid(bullet):
 			bullet.queue_free()
 	_visual_bullets.clear()
+	for fx: Node in _fx_nodes.values():
+		if is_instance_valid(fx):
+			fx.queue_free()
+	_fx_nodes.clear()
 	if _connected():
 		send_resync()
 
@@ -177,9 +269,19 @@ func _log_tick() -> void:
 	if not is_instance_valid(_view) or _state == null:
 		return
 	var counts: Dictionary = _view.counts()
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d" % [
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d fx=%d hits=%d casts=%d" % [
 		int(counts["heroes"]) + 1, int(counts["enemies"]), int(counts["coins"]),
-		int(counts["towers"]), int(_state.phase), _state.wave_number])
+		int(counts["towers"]), int(_state.phase), _state.wave_number, _fx_applied, _hits_applied, _casts_sent])
+
+
+## Logs `[coop] got fx` / `[coop] got hit` when such an entry was just applied, at most twice a second
+## per kind: the browser test takes its capture of the effect on that line (the `tick` line comes only
+## every 2 s, too late to catch an effect that lasts less than a second).
+func _log_got(kind: StringName) -> void:
+	var now: int = _now_ms()
+	if now - int(_got_log_ms.get(kind, -1000000)) >= 500:
+		_got_log_ms[kind] = now
+		print("[coop] got %s" % kind)
 
 
 func _connected() -> bool:
@@ -202,6 +304,8 @@ func _on_snapshot(data: Array) -> void:
 		_resync(now)
 	_got_snapshot = true
 	_last_snapshot_ms = now
+	_host_t = maxi(_host_t, snap.t)
+	_track_offset(now, now - snap.t)
 	_lost_emitted = false
 	if is_instance_valid(_banner):
 		_banner.set_connecting(false)
@@ -212,6 +316,126 @@ func _on_snapshot(data: Array) -> void:
 	_apply_hero(snap.heroes)
 
 
+## Keeps the smallest (arrival - host clock) of the last [constant WorldView.OFFSET_WINDOW_MS] ms (the same
+## sliding minimum as the interpolation's), so a drift in a long session cannot hide every effect.
+func _track_offset(now_ms: int, offset: int) -> void:
+	_offsets.append([now_ms, offset])
+	while _offsets.size() > 1 and now_ms - int(_offsets[0][0]) > WorldView.OFFSET_WINDOW_MS:
+		_offsets.pop_front()
+	var low: int = offset
+	for entry: Array in _offsets:
+		low = mini(low, int(entry[1]))
+	_min_offset = low
+
+
+## How many effects this guest has spawned since the start.
+func fx_count() -> int:
+	return _fx_count
+
+
+## An effects batch arrived: ignored when stale, else each entry goes to its kind
+## (unknown kinds and malformed entries are ignored).
+func _on_fx(batch: Array) -> void:
+	if batch.is_empty() or not (batch[0] is Array):
+		return
+	var header: Array = batch[0]
+	if header.size() < 2 or header[0] != &"t" or not (header[1] is Array) or (header[1] as Array).is_empty():
+		return
+	var t: int = int(header[1][0])
+	if _host_t >= 0 and _host_t - t > FX_STALE_MS:
+		return
+	if _min_offset < (1 << 60) and (_now_ms() - t) - _min_offset > FX_STALE_MS:
+		return
+	for i: int in range(1, batch.size()):
+		var entry: Variant = batch[i]
+		if entry is Array and (entry as Array).size() >= 2 and (entry as Array)[1] is Array:
+			if StringName(entry[0]) != &"hit":
+				_fx_applied += 1
+				_log_got(&"fx")
+			_apply_fx(StringName(entry[0]), entry[1])
+
+
+func _apply_fx(kind: StringName, args: Array) -> void:
+	match kind:
+		&"fx_spawn":
+			_fx_spawn(args)
+		&"fx_end":
+			if args.size() >= 3 and FxCodec.numbers(args, 3):
+				var node: Node = _fx_nodes.get(int(args[0]))
+				if is_instance_valid(node):
+					FxCodec.end(node, Vector2(float(args[1]), float(args[2])))
+				_fx_nodes.erase(int(args[0]))
+		&"tower_fx":
+			if args.size() >= 2 and args[0] is int and args[1] is Array and is_instance_valid(_view):
+				_view.on_tower_fx(int(args[0]), args[1])
+		&"hit":
+			_apply_hit(args)
+		&"enemy_died":
+			_apply_enemy_died(args)
+		&"coin_picked":
+			if args.size() >= 3 and FxCodec.numbers(args, 3) and is_instance_valid(_gold_fx):
+				_gold_fx.play(Vector2(float(args[0]), float(args[1])), int(args[2]))
+		_:
+			pass  # Unknown kinds are ignored.
+
+
+## [code]hit(enemy_id, amount, source, crit)[/code]: a damage number above the enemy and its hit
+## pose. A hit on an enemy this guest does not show is ignored.
+func _apply_hit(args: Array) -> void:
+	if args.size() < 4 or not (args[0] is int) or not FxCodec.numbers([args[1]], 1) or not is_instance_valid(_view):
+		return
+	var id: int = int(args[0])
+	if not _view.has_enemy(id):
+		return
+	_hits_applied += 1
+	_log_got(&"hit")
+	_view.play_enemy_hit(id)
+	if is_instance_valid(_numbers):
+		_numbers.report_at(id, _numbers.to_local(_view.to_global(_view.enemy_head(id))), float(args[1]), StringName(args[2]), bool(args[3]))
+
+
+## [code]enemy_died(enemy_id, x, y, type_id, heavy, facing)[/code]: the death animation of its type,
+## a shake when heavy, the pending damage sums shown, and the view removed at once.
+func _apply_enemy_died(args: Array) -> void:
+	if args.size() < 6 or not (args[0] is int) or not FxCodec.numbers(args.slice(1, 4), 3) or not is_instance_valid(_view):
+		return
+	var id: int = int(args[0])
+	var at := Vector2(float(args[1]), float(args[2]))
+	if is_instance_valid(_numbers):
+		var head: Vector2 = _view.enemy_head(id) if _view.has_enemy(id) else at
+		_numbers.flush_key(id, _numbers.to_local(_view.to_global(head)))
+	_view.spawn_death(int(args[3]), at, float(args[5]))
+	_view.remove_enemy(id)
+	if bool(args[4]):
+		_shakes += 1
+		if is_instance_valid(_impact):
+			_impact.shake(&"small")
+
+
+## [code]fx_spawn(fx_id, key, x, y, params...)[/code]: a visual copy under the bullets node.
+func _fx_spawn(args: Array) -> void:
+	if args.size() < 4 or not (args[0] is int) or not (args[1] is StringName or args[1] is String):
+		return
+	if _bullets_parent == null or not is_instance_valid(_bullets_parent):
+		return
+	if _fx_nodes.size() >= MAX_FX_NODES:
+		var alive: Dictionary = {}
+		for id: Variant in _fx_nodes:
+			if is_instance_valid(_fx_nodes[id]):
+				alive[id] = _fx_nodes[id]
+		_fx_nodes = alive
+		if _fx_nodes.size() >= MAX_FX_NODES:
+			return
+	if _fx_root == null:
+		_fx_root = Node2D.new()
+		_fx_root.name = "FxNoEnemies"
+		add_child(_fx_root)
+	var node: Node2D = FxCodec.spawn(StringName(args[1]), _bullets_parent, args.slice(2), _fx_root)
+	if node != null:
+		_fx_nodes[int(args[0])] = node
+		_fx_count += 1
+
+
 ## An event arrived: shots and the guest's own respawn are handled here, the end of the run is
 ## relayed, everything else goes to the view.
 func _on_event(event_name: StringName, args: Array) -> void:
@@ -220,8 +444,15 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_spawn_shot(args)
 		&"hero_respawned":
 			if args.size() >= 3 and int(args[0]) == _peer_id() and is_instance_valid(_hero):
+				_hero.set_dead_state(false)
 				_hero.cancel_dash()
 				_hero.set_remote_position(Vector2(float(args[1]), float(args[2])))
+		&"cast_rejected":
+			if args.size() >= 2 and is_instance_valid(_caster):
+				_caster.correct_cooldown(StringName(args[0]), float(args[1]))
+		&"ability_unlocked":
+			if args.size() >= 2 and int(args[0]) == _peer_id() and is_instance_valid(_caster):
+				_caster.unlock(StringName(args[1]))
 		&"world_reset":
 			if is_instance_valid(_view):
 				_view.clear_world()
@@ -290,6 +521,8 @@ func _apply_hero(rows: Array) -> void:
 			health.current = hp
 			health.max_hp = max_hp
 			health.changed.emit(hp, max_hp)
+		if hp <= 0.0:
+			_hero.set_dead_state(true)  # Alive again only on hero_respawned.
 		return
 
 

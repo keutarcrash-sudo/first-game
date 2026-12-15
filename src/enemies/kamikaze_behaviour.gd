@@ -74,7 +74,10 @@ func _on_impacted(center: Vector2) -> void:
 	if is_instance_valid(_crystal):
 		_crystal.take_damage(_crystal_damage)
 	var hero_hurt := false
-	for hero: Hero in _roster.all():  # One explosion hurts every hero in the circle.
+	var heroes: Array[Hero] = []
+	if _roster != null:
+		heroes = _roster.all()
+	for hero: Hero in heroes:  # One explosion hurts every hero in the circle.
 		if TelegraphZone.hits_body(center, _radius, hero.global_position, hero.body_radius()):
 			if hero.hurt(_hero_damage):
 				hero_hurt = true

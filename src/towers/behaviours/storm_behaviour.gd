@@ -83,6 +83,41 @@ func draw(canvas: CanvasItem) -> void:
 			canvas.draw_polyline(_to_local(shard), SHARD_COLOR, SHARD_WIDTH, true)
 
 
+## The bolt and its shards still visible (world points), else empty.
+func visual_state() -> Array:
+	if _bolt_left <= 0.0 or _bolt.size() < 2:
+		return []
+	var state: Array = []
+	TowerBehaviour.write_points(state, _bolt)
+	state.append(_shards.size())
+	for shard: PackedVector2Array in _shards:
+		TowerBehaviour.write_points(state, shard)
+	return state
+
+
+## Shows the bolt and shards of [param state] for [constant BOLT_SECONDS].
+func apply_visual_state(state: Array) -> void:
+	var read: Array = TowerBehaviour.read_points(state, 0)
+	_bolt = read[0]
+	_shards.clear()
+	var index: int = read[1]
+	var count: int = clampi(int(state[index]), 0, 16) if index < state.size() else 0
+	index += 1
+	for i: int in count:
+		read = TowerBehaviour.read_points(state, index)
+		_shards.append(read[0])
+		index = read[1]
+	_bolt_left = BOLT_SECONDS if _bolt.size() >= 2 else 0.0
+
+
+## Fades the bolt of a visual instance.
+func visual_tick(delta: float) -> bool:
+	if _bolt_left <= 0.0:
+		return false
+	_bolt_left -= delta
+	return true
+
+
 ## The bolt from the tower on [param first] and its bounces, then the shards of its kills.
 func _strike(first: Enemy, amp: Dictionary) -> void:
 	var factor: float = _ctx.modifiers.damage_multiplier() * (1.0 + float(amp["damage"])) \

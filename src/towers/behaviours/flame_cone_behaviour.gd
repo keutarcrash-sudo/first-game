@@ -121,6 +121,33 @@ func physics_tick(delta: float) -> void:
 	_tower.queue_redraw()
 
 
+## The cone while it fires (axis, half angle, reach), else empty.
+func visual_state() -> Array:
+	if not _active:
+		return []
+	return [_direction.x, _direction.y, _half_angle, _tower.attack_range]
+
+
+## The cone is a lasting state: repeated now and then, its end announced by an empty state.
+func visual_continuous() -> bool:
+	return true
+
+
+## Shows the cone of [param state], or hides it when empty.
+func apply_visual_state(state: Array) -> void:
+	_active = state.size() >= 4
+	if not _active:
+		return
+	_direction = Vector2(float(state[0]), float(state[1]))
+	_half_angle = float(state[2])
+	_tower.attack_range = float(state[3])
+
+
+## A visual cone flickers: redraw while it fires.
+func visual_tick(_delta: float) -> bool:
+	return _active
+
+
 ## The cone while it fires: a flickering outer fan and a brighter core (Dragon: a ring).
 func draw(canvas: CanvasItem) -> void:
 	if not _active:

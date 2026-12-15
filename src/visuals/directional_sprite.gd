@@ -89,6 +89,11 @@ func play(anim_name: StringName, restart: bool = false) -> void:
 	queue_redraw()
 
 
+## True when the sheet has the animation [param anim_name].
+func has_animation(anim_name: StringName) -> bool:
+	return _sheet != null and _sheet.has_animation(anim_name)
+
+
 ## Name of the current animation ([code]&""[/code] before the first play).
 func current() -> StringName:
 	return _current

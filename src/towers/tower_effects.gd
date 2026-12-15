@@ -351,6 +351,7 @@ func _show_hop(from: Vector2, to: Vector2) -> void:
 	var line := Line2D.new()
 	line.width = HOP_WIDTH
 	line.default_color = HOP_COLOR
+	line.set_meta(FxCodec.HOP_META, true)  # The coop host forwards it (FxCodec).
 	_enemies.get_parent().add_child(line)
 	line.points = PackedVector2Array([line.to_local(from), line.to_local(to)])
 	var tween: Tween = line.create_tween()

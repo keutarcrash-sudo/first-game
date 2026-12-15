@@ -62,6 +62,20 @@ func _run() -> String:
 	view.render_at(9000)
 	if not view.enemy_position(7).is_equal_approx(Vector2(100.0, 40.0)):
 		return "old snapshot ignored"
+	# Mouvement non linéaire avec une grande différence d'horloge : on interpole entre les
+	# instantanés voisins de l'instant de l'hôte, pas sur tout le tampon.
+	var curve: WorldView = _make()
+	curve.push_snapshot(_snap(0, [[7, 0, 0.0, 0.0, 1.0, 0]]), 10000)
+	curve.push_snapshot(_snap(50, [[7, 0, 100.0, 0.0, 1.0, 0]]), 10050)
+	curve.push_snapshot(_snap(100, [[7, 0, 100.0, 0.0, 1.0, 0]]), 10100)
+	curve.push_snapshot(_snap(150, [[7, 0, 100.0, 0.0, 1.0, 0]]), 10150)
+	curve.render_at(10200)  # Instant de l'hôte : 10200 - 10000 - 100 = 100.
+	if not curve.enemy_position(7).is_equal_approx(Vector2(100.0, 0.0)):
+		return "non-linear motion on the host clock: %s" % curve.enemy_position(7)
+	curve.render_at(10125)  # Instant de l'hôte 25 : à mi-chemin du premier segment.
+	if not curve.enemy_position(7).is_equal_approx(Vector2(50.0, 0.0)):
+		return "first segment on the host clock: %s" % curve.enemy_position(7)
+	curve.queue_free()
 	# Absent de 3 instantanés de suite : retiré.
 	view.push_snapshot(_snap(1100, []), 5100)
 	view.push_snapshot(_snap(1150, []), 5150)
@@ -103,6 +117,24 @@ func _run() -> String:
 	view.on_event(&"tower_removed", [4])
 	if view.counts()["towers"] != 0:
 		return "tower_removed"
+	# Effets de tour et liens.
+	view.on_tower_fx(777, [1.0, 2.0])  # Tour inconnue : ignorée sans erreur.
+	view.on_event(&"tower_placed", [5, "arrow", 100.0, 100.0, 1])
+	view.on_event(&"tower_placed", [6, "arrow", 200.0, 100.0, 1])
+	view.on_tower_fx(5, [1.0, 2.0])  # Tour connue sans comportement visuel : sans effet.
+	view.on_event(&"links_set", [[[5, 6]]])
+	if view.link_count() != 1:
+		return "links_set draws a link"
+	view.on_event(&"links_set", [[]])
+	if view.link_count() != 0:
+		return "links_set [] clears links"
+	view.on_event(&"links_set", [[[5, 6], [5, 99]]])
+	if view.link_count() != 1:
+		return "link to an unknown tower is skipped"
+	view.on_event(&"tower_removed", [6])
+	if view.link_count() != 0:
+		return "removing a tower drops its link"
+	view.on_event(&"tower_removed", [5])
 	# Zones.
 	view.on_event(&"zone_started", [9, 0.0, 0.0, 80.0, 2.0, 0])
 	if view.counts()["zones"] != 1:
@@ -176,4 +208,37 @@ func _run() -> String:
 		return "crystal reaches the last snapshot (%s)" % crystal.global_position
 	view2.free()
 	crystal.free()
+	# L'interpolation suit l'horloge `t` de l'hôte : une rafale reçue d'un coup ne fausse rien.
+	var view3: WorldView = _make()
+	view3.push_snapshot(_snap(0, [[7, 0, 0.0, 0.0, 1.0, 0]]), 1000)
+	view3.push_snapshot(_snap(50, [[7, 0, 100.0, 0.0, 1.0, 0]]), 1090)
+	view3.push_snapshot(_snap(100, [[7, 0, 200.0, 0.0, 1.0, 0]]), 1100)
+	view3.render_at(1175)  # décalage 1000 -> instant hôte 75 : à mi-chemin entre t=50 et t=100
+	if absf(view3.enemy_position(7).x - 150.0) > 0.5:
+		return "host clock interpolation (x=%s)" % view3.enemy_position(7).x
+	view3.free()
+	# Un ennemi avec le bit 16 affiche l'anneau « désigné ».
+	var view4: WorldView = _make()
+	view4.push_snapshot(_snap(0, [[7, 0, 0.0, 0.0, 1.0, WorldSnapshot.FLAG_DESIGNATED], [8, 0, 50.0, 0.0, 1.0, 0]]), 1000)
+	if not view4.enemy_designated(7) or view4.enemy_designated(8):
+		return "designated ring only on the flagged enemy"
+	if view4.enemy_id_at(Vector2(3.0, 0.0), 5.0) != 7 or view4.enemy_id_at(Vector2(52.0, 0.0), 5.0) != 8 or view4.enemy_id_at(Vector2(500.0, 0.0), 5.0) != 0:
+		return "enemy_id_at picks the enemy under the click"
+	view4.free()
+	# Le héros d'un pair nommé porte un NameTag à son nom et à la couleur de son rang ; pas le local.
+	var view5 := WorldView.new()
+	root.add_child(view5)
+	var players: Array[Dictionary] = [{"peer_id": 1, "name": "Hôte"}, {"peer_id": LOCAL_PEER, "name": "Moi"}, {"peer_id": OTHER_PEER, "name": "Zoé"}]
+	var colors: PackedColorArray = NetConfig.default_team_colors()
+	view5.setup(null, {}, {}, {}, LOCAL_PEER, players, colors)
+	view5.push_snapshot(_snap(0, [], [[1, 10.0, 10.0, 0.0, 0.0, 50.0, 100.0, 0], [OTHER_PEER, 20.0, 20.0, 0.0, 0.0, 25.0, 100.0, 0]]), 1000)
+	var tag3: NameTag = view5.hero_tag(OTHER_PEER)
+	if tag3 == null or tag3.player_name() != "Zoé" or tag3.color() != colors[2]:
+		return "hero view of Zoé has a NameTag in the rank-2 colour"
+	var tag1: NameTag = view5.hero_tag(1)
+	if tag1 == null or tag1.player_name() != "Hôte" or tag1.color() != colors[0]:
+		return "host hero tag rank 0"
+	if absf(tag3.health_ratio() - 0.25) > 0.001:
+		return "tag health from the snapshot: %f" % tag3.health_ratio()
+	view5.free()
 	return ""

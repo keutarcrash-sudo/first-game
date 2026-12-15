@@ -71,6 +71,27 @@ func physics_tick(delta: float) -> void:
 			NexusRules.apply_amp(enemy, amp)
 
 
+## The aura reach (the spiral is always there), as a lasting state.
+func visual_state() -> Array:
+	return [_tower.attack_range]
+
+
+## The spiral is a lasting state: repeated now and then.
+func visual_continuous() -> bool:
+	return true
+
+
+## Gives the visual spiral its reach.
+func apply_visual_state(state: Array) -> void:
+	_tower.attack_range = float(state[0]) if not state.is_empty() else 0.0
+
+
+## Turns the spiral of a visual instance.
+func visual_tick(delta: float) -> bool:
+	_time += delta
+	return _tower.attack_range > 0.0
+
+
 ## A few turning flame arms over the aura.
 func draw(canvas: CanvasItem) -> void:
 	var edge: float = _tower.attack_range

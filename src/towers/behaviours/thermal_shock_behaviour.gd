@@ -22,6 +22,7 @@ var _record: TowerRecord
 var _ctx: TowerBehaviour.TowerContext
 var _tick_left := 0.0
 var _ring_left := 0.0
+var _rings := 0  # Rings sent so far: makes two rings of the same size differ for the guests.
 
 
 ## See [method TowerBehaviour.setup].
@@ -69,6 +70,30 @@ func physics_tick(delta: float) -> void:
 	if _record.level >= TowerRecord.MAX_LEVEL:
 		_tick_left *= _ctx.modifiers.tier3_fire_rate_factor()  # « Surcharge ».
 	_ring_left = RING_SECONDS
+	_rings += 1
+
+
+## The ring while it is visible: its reach and its number, else empty.
+func visual_state() -> Array:
+	if _ring_left <= 0.0:
+		return []
+	return [_tower.attack_range, _rings]
+
+
+## Shows a new ring of [param state].
+func apply_visual_state(state: Array) -> void:
+	if state.size() < 2:
+		return
+	_tower.attack_range = float(state[0])
+	_ring_left = RING_SECONDS
+
+
+## Fades the ring of a visual instance.
+func visual_tick(delta: float) -> bool:
+	if _ring_left <= 0.0:
+		return false
+	_ring_left = maxf(_ring_left - delta, 0.0)
+	return true
 
 
 ## The shock ring of the last tick, growing to the aura edge, while it is visible.

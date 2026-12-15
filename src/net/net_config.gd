@@ -18,6 +18,20 @@ var code_alphabet: String
 var connect_timeout: float
 ## Game modes the host can pick: dictionaries with [code]id[/code] and [code]name[/code].
 var modes: Array[Dictionary] = []
+## Team colours, in the order of the sorted peer ids (host first): at least 3, one per player.
+var team_colors: PackedColorArray = PackedColorArray()
+
+
+## The 3 team colours used when [code]team_colors[/code] is missing from the file.
+static func default_team_colors() -> PackedColorArray:
+	return PackedColorArray([Color("#4aa3ff"), Color("#ff6b5a"), Color("#6fd36f")])
+
+
+## The colour of the player of rank [param index] (0 = host); a rank past the end gets the last colour.
+func team_color(index: int) -> Color:
+	if team_colors.is_empty():
+		return Color.WHITE
+	return team_colors[clampi(index, 0, team_colors.size() - 1)]
 
 
 ## Reads and validates the JSON file at [param path]. Returns [code]null[/code]
@@ -77,6 +91,19 @@ static func from_dict(data: Variant, source: String) -> NetConfig:
 			push_error("NetConfig: each 'modes' entry in '%s' needs a non-empty 'id' and 'name'." % source)
 			return null
 		config.modes.append({"id": mode_id, "name": mode_name})
+	config.team_colors = default_team_colors()
+	if dict.has("team_colors"):
+		var raw_colors: Variant = dict["team_colors"]
+		if not raw_colors is Array or (raw_colors as Array).size() != 3:
+			push_error("NetConfig: key 'team_colors' in '%s' must be an array of 3 colours." % source)
+			return null
+		var parsed: PackedColorArray = PackedColorArray()
+		for value: Variant in raw_colors:
+			if not value is String or not _is_hex_color(value):
+				push_error("NetConfig: each 'team_colors' entry in '%s' must be a '#rrggbb' string (got %s)." % [source, value])
+				return null
+			parsed.append(Color(value as String))
+		config.team_colors = parsed
 	config.signaling_url = dict["signaling_url"]
 	config.ice_servers = (servers as Array).duplicate(true)
 	config.max_players = roundi(players)
@@ -84,3 +111,7 @@ static func from_dict(data: Variant, source: String) -> NetConfig:
 	config.code_alphabet = dict["code_alphabet"]
 	config.connect_timeout = float(timeout)
 	return config
+
+
+static func _is_hex_color(text: String) -> bool:
+	return text.length() == 7 and text.begins_with("#") and text.substr(1).is_valid_hex_number()

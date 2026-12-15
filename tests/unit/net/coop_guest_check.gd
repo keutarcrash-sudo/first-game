@@ -20,6 +20,24 @@ class Dummy:
 		hits += 1
 
 
+## Records the pickups it is asked to play.
+class RecordingGoldFx:
+	extends GoldPickupFx
+	var played: Array = []
+
+	func play(world_position: Vector2, amount: int) -> void:
+		played.append([world_position, amount])
+
+
+## Records the shakes it is asked to play.
+class RecordingImpact:
+	extends ImpactFeedback
+	var shakes: Array[StringName] = []
+
+	func shake(kind: StringName) -> void:
+		shakes.append(kind)
+
+
 func _init() -> void:
 	_main()
 
@@ -176,12 +194,38 @@ func _run() -> String:
 	if hero.global_position.distance_to(Vector2(800.0, 600.0)) > 1.0:
 		return "own respawn teleports"
 
+	# A local hero at 0 HP in a snapshot dies on the guest: death clip, no input, no shot, until hero_respawned.
+	guest._on_snapshot(_snap(1200, GameState.Phase.COMBAT, 3, 90, 350.0, 0.0).to_wire())
+	if not hero.is_dead():
+		return "guest hero dies at 0 HP"
+	if guest.input_allowed():
+		return "no input sent while dead"
+	for child: Node in bullets.get_children():
+		child.queue_free()
+	await process_frame
+	for i: int in 60:
+		await physics_frame
+	if bullets.get_child_count() != 0:
+		return "no shot while dead"
+	guest._on_snapshot(_snap(1250, GameState.Phase.COMBAT, 3, 90, 350.0, 0.0).to_wire())  # Again: still just dead.
+	guest._on_event(&"hero_respawned", [LOCAL_PEER, 800.0, 600.0])
+	if hero.is_dead() or not guest.input_allowed():
+		return "alive and input restored after hero_respawned"
+	guest._on_snapshot(_snap(1300, GameState.Phase.COMBAT, 3, 90, 350.0, 50.0).to_wire())
+	for i: int in 60:
+		await physics_frame
+	if bullets.get_child_count() == 0:
+		return "shots restored after hero_respawned"
+
 	# run_ended is relayed.
 	var result: Array = []
 	guest.run_ended.connect(func(victory: bool, wave: int) -> void: result.assign([victory, wave]))
 	guest._on_event(&"run_ended", [false, 5])
 	if result != [false, 5]:
 		return "run_ended relayed"
+	var feedback: String = await _check_feedback()
+	if not feedback.is_empty():
+		return feedback
 	return await _check_link()
 
 
@@ -282,3 +326,88 @@ func _check_link() -> String:
 	if silent[0] != 1:
 		return "host_silent once after 15 s (got %d)" % silent[0]
 	return ""
+
+
+## Hits, deaths and pickups of the effects batch (coop 2b, task 7).
+func _check_feedback() -> String:
+	var stats: HeroStats = HeroStats.load_from_file(STATS_PATH)
+	var rules: ProcRules = ProcRules.load_from_file(PROCS_PATH)
+	var field := Rect2(Vector2.ZERO, stats.arena_size)
+	var bullets := Node2D.new()
+	root.add_child(bullets)
+	var hero := Hero.new()
+	root.add_child(hero)
+	hero.setup(stats, field, bullets, rules)
+	var crystal := Crystal.new()
+	root.add_child(crystal)
+	crystal.setup(DefenceStats.load_from_file(DEFENCE_PATH), 0.0)
+	var state := GameState.new(0)
+	var sheet: SpriteSheet = SpriteSheet.load_from_dir("res://assets/sprites/goblin")
+	if sheet == null:
+		return "feedback: sheet"
+	var view := WorldView.new()
+	root.add_child(view)
+	view.setup(null, {7: {"sheet": sheet, "height": 64.0}}.merged({}), {}, {}, LOCAL_PEER)
+	var guest := CoopGuest.new()
+	root.add_child(guest)
+	guest.setup(view, hero, state, crystal, LOCAL_PEER)
+	var model: DamageNumberModel = DamageNumberModel.load_from_file("res://assets/data/damage_numbers.json")
+	var numbers := DamageNumbers.new()
+	root.add_child(numbers)
+	numbers.setup(model, state)
+	var gold_fx := RecordingGoldFx.new()
+	root.add_child(gold_fx)
+	var impact := RecordingImpact.new()
+	root.add_child(impact)
+	guest.set_feedback(numbers, gold_fx, impact)
+	var snap := _snap(2000, GameState.Phase.COMBAT, 3, 90, 350.0, 50.0)
+	snap.enemies = [[7, 7, 200.0, 220.0, 1.0, 0]]
+	guest._on_snapshot(snap.to_wire())
+	if not view.has_enemy(7):
+		return "feedback: enemy shown"
+	var batch_t: int = 2000
+	var header: Array = [&"t", [batch_t]]
+
+	# A hit: a critical number of 12 above the enemy, and its hit pose.
+	guest._on_fx([header, [&"hit", [7, 12.0, &"hero", true]]])
+	var shown: Array[Dictionary] = model.numbers()
+	if shown.size() != 1 or shown[0]["text"] != "12!":
+		return "feedback: critical 12 shown"
+	if (shown[0]["position"] as Vector2).y >= 220.0:
+		return "feedback: number above the enemy"
+	if not (view._enemies[7] as EnemyView).is_hit_posing():
+		return "feedback: hit pose"
+	# A hit on an unknown enemy is ignored.
+	guest._on_fx([header, [&"hit", [99, 5.0, &"hero", false]]])
+	if model.numbers().size() != 1:
+		return "feedback: unknown enemy hit ignored"
+
+	# A heavy death: a DeathEffect at its position, a shake, the view gone at once.
+	var effects_before: int = _count_death_effects(view)
+	guest._on_fx([header, [&"enemy_died", [7, 210.0, 230.0, 7, true, 0.5]]])
+	if _count_death_effects(view) != effects_before + 1:
+		return "feedback: death effect"
+	for child: Node in view.get_children():
+		if child is DeathEffect and (child as DeathEffect).position != Vector2(210.0, 230.0):
+			return "feedback: death effect position"
+	if guest.shake_count() != 1 or impact.shakes != [&"small"]:
+		return "feedback: heavy shake"
+	if view.has_enemy(7):
+		return "feedback: view removed at once"
+	guest._on_fx([header, [&"enemy_died", [8, 10.0, 10.0, 7, false, 0.0]]])
+	if guest.shake_count() != 1:
+		return "feedback: light death does not shake"
+
+	# A pickup.
+	guest._on_fx([header, [&"coin_picked", [300.0, 310.0, 5]]])
+	if gold_fx.played != [[Vector2(300.0, 310.0), 5]]:
+		return "feedback: gold pickup"
+	return ""
+
+
+func _count_death_effects(view: Node) -> int:
+	var count := 0
+	for child: Node in view.get_children():
+		if child is DeathEffect:
+			count += 1
+	return count

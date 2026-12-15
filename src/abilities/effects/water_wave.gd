@@ -77,3 +77,21 @@ func _apply() -> void:
 		# After the damage: wet and push ignore an enemy the hit just killed.
 		enemy.apply_wet(_wet_duration)
 		enemy.push(away * _push_distance, _push_duration, _field_rect)
+
+
+## Coop host: what [method spawn_visual] needs (global x, y, direction x, y, range, half angle).
+func fx_params() -> Array:
+	return [global_position.x, global_position.y, _direction.x, _direction.y, _range, _half_angle]
+
+
+## Coop guest: a visual-only wave (the arc, no effect on anyone) under [param parent]. Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 6):
+		return null
+	var wave := WaterWave.new()
+	wave._direction = Vector2(float(params[2]), float(params[3]))
+	wave._range = float(params[4])
+	wave._half_angle = float(params[5])
+	wave._enemies = empty_enemies
+	wave._applied = true  # Nothing to apply: the host did.
+	return FxCodec.place(parent, wave, Vector2(float(params[0]), float(params[1])))

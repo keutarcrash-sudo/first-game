@@ -32,5 +32,34 @@ Lit `[coop] tick heroes= enemies= coins= towers= phase= wave=` (toutes les 2 s, 
 de l'hôte ajoute `guests=<pair>:<x>,<y>` : la position que l'hôte voit pour le héros de chaque invité).
 Phases : 0 combat, 1 construction, 2 choix de carte, 4 carte du monde. Vérifie : même passage de phase des
 deux côtés, héros invité qui avance quand l'invité maintient D, nombre d'ennemis identique à ±2, fin de vague
-simultanée. Captures : `production/qa/evidence/coop-etape2a-*.png` (échelle 2). Le clic « C'EST PARTI ! » de
+simultanée. Captures 2a : écrites dans `$OUT` (`coop-etape2a-*.png`), celles de `production/qa/evidence/` ne sont plus touchées par un relancement. Le clic « C'EST PARTI ! » de
 la carte du monde est en (1090, 830).
+
+### Étape 2b : compétences et effets (même scénario)
+
+La ligne `[coop] tick …` gagne en fin de ligne, hôte et invité, trois compteurs cumulés depuis le début :
+`fx=<n> hits=<n> casts=<n>`. Sens :
+
+| champ | hôte | invité |
+|---|---|---|
+| `fx` | entrées d'effets envoyées dans le canal `_fx` (hors coups) | entrées d'effets reçues et appliquées (hors coups) |
+| `hits` | entrées de coups envoyées (cumulées par ennemi et source dans un lot) | entrées de coups appliquées à un ennemi affiché |
+| `casts` | lancers de l'invité acceptés (`cast ... ok=true`) | lancers envoyés à l'hôte |
+
+La ligne de l'hôte porte aussi `designated=<id>` : l'identifiant réseau de l'ennemi actuellement désigné
+(le dernier désigné l'emporte, hôte compris), ou `-1` s'il n'y en a pas.
+L'hôte écrit en plus `[coop] cast peer=<n> slot=<emplacement> ok=<true|false>` à chaque lancer d'un invité, et
+l'invité écrit `[coop] got fx` / `[coop] got hit` (au plus deux fois par seconde par sorte) quand un effet ou un coup
+vient d'être appliqué : le script déclenche la capture sur cette ligne (la ligne `tick` n'arrive que toutes les 2 s).
+
+Le scénario vérifie : désignation (clic gauche de l'invité sur un ennemi, `designated` > 0 chez l'hôte),
+clic droit de l'invité (`cast ... slot=primary ok=true`, `casts` et `hits` de l'invité augmentent), clic droit de
+l'hôte (`fx` de l'invité augmente), compteurs d'ennemis à ±2 (comparés au relevé de l'invité le plus proche
+dans le temps, les deux lignes `tick` ayant des minuteurs indépendants).
+
+Les ennemis n'ont pas de position dans la console et le chemin change à chaque partie : `find_enemy.py` (Pillow + numpy)
+repère un gobelin vert sur une capture, le script clique dessus. Les effets durent moins d'une seconde alors qu'une
+capture Playwright en prend plusieurs avec le rendu logiciel : les captures 2b sont donc lues directement sur le canvas
+WebGL à l'image suivante du jeu (`requestAnimationFrame` enveloppé, `toDataURL`), pleine résolution (2560x1800, échelle 2).
+Captures : `production/qa/evidence/coop-etape2b-*.png` (lancer de l'invité, compétence de l'hôte vue par l'invité, chiffres
+de dégâts, pseudo et couleur des deux côtés, ennemi désigné vu des deux côtés).

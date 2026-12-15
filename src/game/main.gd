@@ -1,7 +1,7 @@
 ## Arena (stories 001-003): neon floor with visible arena bounds ([NeonFloor]), the hero,
 ## the crystal and the wave spawner. Loads the tuning data once and hands it
 ## to each part. When the crystal is destroyed the whole tree is paused, which
-## stops spawning, enemies, bullets and the hero, and the defeat screen opens
+## stops spawning, enemies, bullets and the heroes, and the defeat screen opens
 ## (story 007): its summary shows the crystals won this game; « Rejouer » reloads this scene.
 ## Arbre A: each won wave gives the played hero crystals ([SkillWeb], saved at once,
 ## « +N cristaux »); the hero's web nodes apply when the hero is chosen. The skill
@@ -18,6 +18,10 @@
 ## placed) -> Space -> the crystal travels the path while enemies attack ->
 ## it arrives: leftovers and towers are cleared, card choice, next build.
 extends Node2D
+
+## Co-op host: the ability of [param slot] was unlocked for the hero of a guest (waves 2, 4, 6).
+## The host tells that guest with it (coop 2b, task 4).
+signal guest_ability_unlocked(hero: Hero, slot: StringName)
 
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
@@ -109,11 +113,16 @@ var _shop_screen: ShopScreen
 var _treasure_screen: TreasureScreen
 var _rest_screen: RestScreen
 var _cheats: DebugCheats  # Mode test shortcuts, debug builds only (null otherwise).
+var _guest_casters: Dictionary = {}  # Hero of a guest -> its AbilityCaster (coop host only).
 var _coop_host: CoopHost  # Co-op host (étape 2a); null in solo and for a guest.
 var _hero_stats: HeroStats  # Kept to build the guests' heroes (coop only).
 var _hazards: Node2D  # The announced attacks layer, handed to the coop host.
 var _gold_field: GoldField  # The coins on the ground, handed to the coop host.
 var _tower_stats: TowerStats  # Kept to give the guest's view the tower looks (coop only).
+var _damage_numbers: DamageNumbers  # Floating damage numbers; null when disabled.
+var _gold_fx: GoldPickupFx
+var _designator: TargetDesignator  # The enemy designation (host clicks and, in co-op, the guests').
+var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
@@ -233,6 +242,7 @@ func _ready() -> void:
 	add_child(gold_fx)
 	gold_fx.setup(_hud, economy.gold_fx, _state)
 	gold_field.coin_collected.connect(gold_fx.play)
+	_gold_fx = gold_fx
 	_cycle.setup(_state, _spawner, economy, modifiers, curve, _crystal, _field_rect, _rng, gold_field)
 	# The path view is moved to index 0 so it is drawn under every child (crystal, Towers, ...).
 	_path_view = PathView.new()
@@ -270,6 +280,7 @@ func _ready() -> void:
 		add_child(damage_numbers)
 		damage_numbers.setup(damage_number_model, _state)
 		_spawner.set_damage_numbers(damage_numbers)
+		_damage_numbers = damage_numbers
 	# The styled cursor is optional too: a missing or invalid cursor.json (error already
 	# logged) leaves the system mouse cursor.
 	var cursor_art: CursorArt = CursorArt.load_from_file(CURSOR_PATH)
@@ -286,6 +297,7 @@ func _ready() -> void:
 		if _coop_host != null:
 			_coop_host.announce_path(path))
 	_cycle.wave_won.connect(_on_wave_won)
+	_cycle.wave_won.connect(_unlock_guest_abilities)
 	_spawner.wave_finished.connect(_on_wave_finished)
 	_hud.bind_enemy_types(enemy_types)
 	_hud.bind_world_run(_world_run)
@@ -305,6 +317,7 @@ func _ready() -> void:
 	_build_world_screens()
 	# Added after Enemies, so the mark is drawn over the enemies.
 	var designator := TargetDesignator.new()
+	_designator = designator
 	add_child(designator)
 	move_child(designator, _enemies.get_index() + 1)
 	designator.setup(_state, _enemies, towers)
@@ -381,6 +394,8 @@ func _ready() -> void:
 ## The lobby has a fixed name: its RPC path must be the same on every peer.
 func _setup_start_menu() -> void:
 	var net_config: NetConfig = NetConfig.load_from_file(NET_PATH)
+	if net_config != null:
+		_team_colors = net_config.team_colors
 	_start_menu = StartMenuScreen.new()
 	add_child(_start_menu)
 	_start_menu.set_coop_enabled(net_config != null)
@@ -948,7 +963,12 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"bullets_parent": _bullets,
 		"enemy_types": _enemy_types,
 		"hero_factory": _make_guest_hero,
+		"web": _web,
+		"caster_for": caster_for,
+		"designator": _designator,
+		"team_colors": _team_colors,
 	}, players)
+	_coop_host.guest_left.connect(_on_guest_left)
 	return _coop_host
 
 
@@ -989,12 +1009,14 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	if spec_sheet != null:
 		_hero.set_visual(spec_sheet, _visuals.height("hero"))
 	_hero.equip(spec, _modifiers, _rng)
+	# Same web effects as the host will give this hero (its speed must match the host's speed check).
+	_modifiers.apply_tree_effects(_web.effects_for(spec.id, _progress))
 	_hud.show_specialization(spec)
 	var view := WorldView.new()
 	view.name = "WorldView"
 	add_child(view)
 	move_child(view, _enemies.get_index())  # Under the bullets, the hero, the HUD.
-	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id)
+	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id, players, _team_colors)
 	view.set_crystal(_crystal)
 	view.path_changed.connect(_on_guest_path_changed)
 	var banner := GuestBanner.new()
@@ -1004,10 +1026,15 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	guest.set_click_margin(_tower_stats.designation_click_margin)
+	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
+	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.
+	guest.set_caster(_caster)
 	guest.host_silent.connect(func() -> void: _on_coop_session_lost(CoopSession.MSG_HOST_LEFT))
 	guest.set_shots(_bullets, _field_rect, _hero_stats.bullet_radius)
 	guest.run_ended.connect(_on_guest_run_ended)
 	_coop_guest = guest
+	guest.set_profile(_progress.to_profile(spec.id))
 	guest.announce_ready()
 	return guest
 
@@ -1035,7 +1062,7 @@ func _guest_hero_sheets(players: Array[Dictionary]) -> Dictionary:
 func _guest_tower_sheets() -> Dictionary:
 	var sheets: Dictionary = {}
 	for def: TowerDef in _tower_stats.defs() + _tower_stats.legendary_defs():
-		sheets[String(def.id)] = {"sheet": _sheet_for(def.sheet_path), "height": def.height_px}
+		sheets[String(def.id)] = {"sheet": _sheet_for(def.sheet_path), "height": def.height_px, "def": def}
 	return sheets
 
 
@@ -1071,8 +1098,55 @@ func _make_guest_hero(spec_id: String) -> Hero:
 	hero.setup(_hero_stats, _field_rect, _bullets, _rules)
 	var sheet: SpriteSheet = _sheet_for(_visuals.hero_sheet(spec.id))
 	hero.set_visual(sheet if sheet != null else _sheet_for(_visuals.hero_sheet("default")), _visuals.height("hero"))
-	hero.equip(spec, PlayerModifiers.new(_rules), _rng)
+	var modifiers := PlayerModifiers.new(_rules)
+	hero.equip(spec, modifiers, _rng)
+	_add_guest_caster(hero, spec, modifiers)
 	return hero
+
+
+## Gives the hero of a guest its own [AbilityCaster] (coop host): remote (no keyboard), "on screen"
+## abilities centred on that hero with the host's screen size, no shake or hit-stop on this
+## screen, its ultimate boosting the towers like the host's. Its A, E, R slots start locked and
+## open by themselves after the waves of [member AbilityCatalog.unlock_after_waves].
+func _add_guest_caster(hero: Hero, spec: SpecializationDef, modifiers: PlayerModifiers) -> void:
+	if _ability_catalog == null:
+		return
+	var caster := AbilityCaster.new()
+	add_child(caster)
+	caster.set_remote(true)
+	caster.set_local_feedback(false)
+	caster.set_view_rect_provider(func() -> Rect2:
+		var size: Vector2 = get_viewport().get_visible_rect().size
+		return Rect2(hero.global_position - size * 0.5, size))
+	caster.setup(_state, hero, _enemies, _bullets, _field_rect, modifiers, _rules)
+	caster.equip(_ability_catalog.for_spec(spec.id))
+	caster.ultimate_cast.connect(_placer.boost_near.bind(StringName(spec.id)))
+	caster.slot_unlocked.connect(func(slot: StringName) -> void: guest_ability_unlocked.emit(hero, slot))
+	_guest_casters[hero] = caster
+
+
+## The caster of [param hero]: the host's own for its hero, the guest's for a guest's hero
+## ([code]null[/code] for any other node, or in solo for a hero that is not the played one).
+func caster_for(hero: Hero) -> AbilityCaster:
+	if hero == _hero:
+		return _caster
+	return _guest_casters.get(hero) as AbilityCaster
+
+
+## After a won wave: opens, for every guest hero, the next slots whose wave count is reached
+## (a guest has no cards yet, so it gets the "Nouvelle compétence" automatically).
+func _unlock_guest_abilities(_wave_number: int) -> void:
+	for hero: Hero in _guest_casters.keys():
+		if is_instance_valid(hero):
+			(_guest_casters[hero] as AbilityCaster).unlock_due(_state.waves_completed, _ability_catalog.unlock_after_waves)
+
+
+## A guest left: its caster goes with its hero.
+func _on_guest_left(hero: Hero) -> void:
+	var caster: AbilityCaster = _guest_casters.get(hero) as AbilityCaster
+	_guest_casters.erase(hero)
+	if is_instance_valid(caster):
+		caster.queue_free()
 
 
 ## Shows the hero choice with the unlocked heroes and each one's level progress

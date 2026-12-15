@@ -7,6 +7,15 @@ const STATS_PATH := "res://assets/data/hero_stats.json"
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
 const CRYSTAL_AT := Vector2(100.0, 100.0)
+const SPECS_PATH := "res://assets/data/specializations.json"
+const ABILITIES_PATH := "res://assets/data/abilities.json"
+const CARDS_PATH := "res://assets/data/cards.json"
+const RARITIES_PATH := "res://assets/data/card_rarities.json"
+const TOWERS_PATH := "res://assets/data/towers.json"
+const WEB_PATH := "res://assets/data/skill_web.json"
+## Archer web nodes: from the start to the crystal max HP (+10), the starting gold (+15) and the
+## move speed (+3 %) nodes, each in a chain linked to the start.
+const PROFILE_NODES: Array[String] = ["ar_critique_1", "ar_critique_2", "ar_cadence_1", "ar_cadence_2", "ce_prix_tours", "ce_cristal_1", "ce_bourse_1", "ce_peau_dure", "ce_pas_leger"]
 
 
 ## Minimal guest: records what the host sends.
@@ -41,6 +50,7 @@ var _stats: HeroStats
 var _rules: ProcRules
 var _field: Rect2
 var _bullets: Node2D
+var _specs: SpecializationCatalog
 
 
 func _init() -> void:
@@ -64,10 +74,14 @@ func _wait_real(seconds: float) -> void:
 	await create_timer(seconds, true, false, true).timeout
 
 
-func _make_hero(_spec_id: String = "") -> Hero:
+func _make_hero(spec_id: String = "") -> Hero:
 	var hero := Hero.new()
 	_bullets.get_parent().add_child(hero)
 	hero.setup(_stats, _field, _bullets, _rules)
+	for spec: SpecializationDef in _specs.specs:
+		if spec.id == "archer":
+			hero.equip(spec, PlayerModifiers.new(_rules), RandomNumberGenerator.new())
+			hero.set_physics_process(false)  # Only the modifiers are wanted: no automatic shots.
 	return hero
 
 
@@ -89,6 +103,14 @@ func _run() -> String:
 	if _stats == null or defence == null or _rules == null:
 		return "load data"
 	_field = Rect2(Vector2.ZERO, _stats.arena_size)
+	var rarities: CardRarities = CardRarities.load_from_file(RARITIES_PATH)
+	var tower_stats: TowerStats = TowerStats.load_from_file(TOWERS_PATH)
+	_specs = SpecializationCatalog.load_from_file(SPECS_PATH, _rules)
+	var abilities: AbilityCatalog = AbilityCatalog.load_from_file(ABILITIES_PATH, _specs)
+	var cards: CardCatalog = CardCatalog.load_from_file(CARDS_PATH, _rules, _specs, rarities, abilities, tower_stats)
+	var web: SkillWeb = SkillWeb.load_from_file(WEB_PATH, cards, _specs, _rules, abilities)
+	if web == null:
+		return "load skill web"
 
 	var port := 0
 	var server := ENetMultiplayerPeer.new()
@@ -141,13 +163,18 @@ func _run() -> String:
 	var host := CoopHost.new()
 	host.name = CoopNetBase.NODE_NAME
 	host_branch.add_child(host)
-	var players: Array[Dictionary] = [{"peer_id": 1, "spec_id": "archer"}, {"peer_id": guest_id, "spec_id": "archer"}]
+	var players: Array[Dictionary] = [{"peer_id": 1, "name": "Hôte", "spec_id": "archer"}, {"peer_id": guest_id, "name": "Zoé", "spec_id": "archer"}]
 	var deaths: Array[int] = []
 	host.guest_hero_died.connect(func(peer: int) -> void: deaths.append(peer))
+	var designator := TargetDesignator.new()
+	host_branch.add_child(designator)
+	designator.setup(state, enemies, tower_stats)
+	var team_colors: PackedColorArray = NetConfig.default_team_colors()
 	host.setup({
+		"designator": designator, "team_colors": team_colors,
 		"roster": roster, "crystal": crystal, "state": state, "gold_field": gold_field,
 		"hero_factory": _make_hero, "enemies_parent": enemies, "towers_parent": towers,
-		"hazards": hazards, "bullets_parent": _bullets,
+		"hazards": hazards, "bullets_parent": _bullets, "web": web,
 	}, players)
 	var guest_hero: Hero = host.hero_of(guest_id)
 	if guest_hero == null or roster.all().size() != 2:
@@ -165,6 +192,9 @@ func _run() -> String:
 	await _wait(0.2)
 	if guest.count(&"world_reset") != 0 or guest.count(&"path_set") != 0:
 		return "resync ignored before ready"
+	var profile_failed: String = await _check_profile(host, guest, host_hero, guest_hero, crystal, state, web)
+	if not profile_failed.is_empty():
+		return profile_failed
 	# An input sent before ready (from the guest's solo start, on the host's hero) is ignored.
 	guest.send_input(host_hero.global_position, host_hero.global_position, false)
 	await _wait(0.1)
@@ -262,6 +292,7 @@ func _run() -> String:
 	bullet.configure(1.0, 700.0, 600.0, 8.0, Vector2.RIGHT, _field)
 	_bullets.add_child(bullet)
 	bullet.global_position = guest_hero.global_position
+	bullet.owner_peer = guest_id
 	var zone := TelegraphZone.new()
 	zone.setup(70.0, 5.0, state)
 	hazards.add_child(zone)
@@ -275,6 +306,29 @@ func _run() -> String:
 		return "zone_started: %s" % str(zone_event)
 	if guest.count(&"shot") < 1:
 		return "shot arrives on its own unreliable RPC"
+	# The source is the bullet's owner, not the nearest hero: a bullet of the guest fired 10 px from the host's hero.
+	if host_hero.net_peer_id != 1 or guest_hero.net_peer_id != guest_id:
+		return "heroes know their peer id"
+	var near := HeroBullet.new()
+	near.configure(1.0, 650.0, 600.0, 8.0, Vector2.LEFT, _field)
+	near.owner_peer = guest_id
+	_bullets.add_child(near)
+	near.global_position = host_hero.global_position + Vector2(10.0, 0.0)
+	await _wait(0.3)
+	var near_shot: Array = guest.last(&"shot")
+	if near_shot.size() != 9 or near_shot[0] != guest_id or near_shot[6] != 650.0:
+		return "shot source is the owner, not the nearest hero: %s" % str(near_shot)
+	var tower_bullet := HeroBullet.new()
+	tower_bullet.configure(1.0, 640.0, 600.0, 8.0, Vector2.LEFT, _field)
+	_bullets.add_child(tower_bullet)
+	tower_bullet.global_position = guest_hero.global_position
+	await _wait(0.3)
+	var tower_shot: Array = guest.last(&"shot")
+	if tower_shot.size() != 9 or tower_shot[0] != 0 or tower_shot[6] != 640.0:
+		return "a bullet without an owner is a tower's: %s" % str(tower_shot)
+	var design_failed: String = await _check_designation(host, guest, designator, enemies, defence, crystal, host_hero, guest_hero, team_colors)
+	if not design_failed.is_empty():
+		return design_failed
 	# A ready guest can resync: reset, path, coins, towers and the zone with its elapsed time.
 	gold_field.drop(Vector2(70.0, 80.0), 2)
 	await _wait(0.3)
@@ -339,6 +393,112 @@ func _run() -> String:
 	if guest.count(&"run_ended") != 2 or guest.last(&"run_ended") != [false, 4]:
 		return "late-ready guest gets the stored result: %s" % str(guest.last(&"run_ended"))
 	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
+
+
+## The guest designates an enemy (coop 2b): same effect as a host click, the last designation wins,
+## the snapshot carries bit 16 on it only, a dead enemy leaves no bit, an unknown id is ignored; the
+## guest's hero carries a name tag in its team colour, the host's own hero none.
+func _check_designation(host: CoopHost, guest: RecordingGuest, designator: TargetDesignator, enemies: Node2D, defence: DefenceStats, crystal: Crystal, host_hero: Hero, guest_hero: Hero, team_colors: PackedColorArray) -> String:
+	var e3 := Enemy.new()
+	e3.setup(defence, 100.0, Vector2(400.0, 300.0), crystal)
+	enemies.add_child(e3)
+	var e4 := Enemy.new()
+	e4.setup(defence, 100.0, Vector2(450.0, 300.0), crystal)
+	enemies.add_child(e4)
+	var id3: int = host._ids.id_of(e3)
+	var id4: int = host._ids.id_of(e4)
+	guest.send_designate(id3)
+	await _wait(0.3)
+	if designator.target() != e3:
+		return "guest designation reaches the designator"
+	var rows: Dictionary = _enemy_rows(guest)
+	if rows.is_empty() or not rows.has(id3) or (int(rows[id3][5]) & WorldSnapshot.FLAG_DESIGNATED) == 0:
+		return "snapshot has bit 16 on the designated enemy: %s" % str(rows.get(id3))
+	if (int(rows[id4][5]) & WorldSnapshot.FLAG_DESIGNATED) != 0:
+		return "other enemy has no bit 16"
+	designator.designate(e4)
+	await _wait(0.3)
+	rows = _enemy_rows(guest)
+	if designator.target() != e4 or (int(rows[id4][5]) & WorldSnapshot.FLAG_DESIGNATED) == 0 or (int(rows[id3][5]) & WorldSnapshot.FLAG_DESIGNATED) != 0:
+		return "the host designation after the guest's wins"
+	guest.send_designate(99999)
+	await _wait(0.2)
+	if designator.target() != e4:
+		return "unknown enemy id ignored"
+	guest.send_designate(id3)
+	await _wait(0.2)
+	if designator.target() != e3:
+		return "the guest designation after the host's wins"
+	e3.free()
+	await _wait(0.3)
+	rows = _enemy_rows(guest)
+	for id: int in rows:
+		if (int(rows[id][5]) & WorldSnapshot.FLAG_DESIGNATED) != 0:
+			return "dead designated enemy leaves no bit 16"
+	e4.queue_free()
+	await _wait(0.1)
+	var tag := _tag_of(guest_hero)
+	if tag == null or tag.player_name() != "Zoé" or tag.color() != team_colors[1]:
+		return "guest hero has a name tag in its team colour"
+	if _tag_of(host_hero) != null:
+		return "no name tag above the host's own hero"
+	guest_hero.health().current = guest_hero.health().max_hp * 0.5
+	await _wait(0.2)
+	if absf(tag.health_ratio() - guest_hero.health().current / guest_hero.health().max_hp) > 0.01:
+		return "name tag health follows the hero: %f" % tag.health_ratio()
+	guest_hero.health().current = guest_hero.health().max_hp
+	return ""
+
+
+func _tag_of(hero: Hero) -> NameTag:
+	for child: Node in hero.get_children():
+		if child is NameTag:
+			return child
+	return null
+
+
+func _enemy_rows(guest: RecordingGuest) -> Dictionary:
+	var rows: Dictionary = {}
+	if guest.snapshots.is_empty():
+		return rows
+	for row: Array in guest.snapshots[guest.snapshots.size() - 1].enemies:
+		rows[int(row[0])] = row
+	return rows
+
+
+## The guest's saved progression (coop 2b): applied once, before ready, only if well formed and for
+## the lobby's hero; the host's own hero is untouched.
+func _check_profile(host: CoopHost, guest: RecordingGuest, host_hero: Hero, guest_hero: Hero, crystal: Crystal, state: GameState, web: SkillWeb) -> String:
+	var max_hp_before: float = crystal.max_hp
+	var gold_before: int = state.gold
+	var speed_before: float = guest_hero.move_speed()
+	# Malformed profiles: not a dictionary, nodes not a list, an unknown node, another hero's profile.
+	host._on_guest_profile(host.guest_peers()[0], "abc")
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": "abc"})
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": ["no_such_node"]})
+	guest.send_profile({"spec_id": "maitre_feu", "earned": 200, "nodes": PROFILE_NODES})
+	guest.send_profile({"spec_id": "archer", "earned": "x", "nodes": PROFILE_NODES})
+	await _wait(0.3)
+	if guest_hero.modifiers().move_speed_factor() != 1.0 or crystal.max_hp != max_hp_before or state.gold != gold_before:
+		return "malformed profiles ignored"
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": PROFILE_NODES})
+	await _wait(0.3)
+	if absf(guest_hero.modifiers().move_speed_factor() - 1.03) > 0.0001 or guest_hero.move_speed() <= speed_before:
+		return "profile speed node applied to the guest hero: %f" % guest_hero.modifiers().move_speed_factor()
+	if host_hero.modifiers().move_speed_factor() != 1.0:
+		return "profile does not touch the host hero"
+	if absf(crystal.max_hp - (max_hp_before + 10.0)) > 0.001:
+		return "crystal max hp bonus added: %f -> %f" % [max_hp_before, crystal.max_hp]
+	if state.gold != gold_before + 15:
+		return "starting gold bonus added: %d -> %d" % [gold_before, state.gold]
+	# A second profile of the same peer is ignored.
+	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": PROFILE_NODES})
+	await _wait(0.3)
+	if crystal.max_hp != max_hp_before + 10.0 or state.gold != gold_before + 15:
+		return "second profile ignored"
+	if web.placed_ids("archer", SaveProgress.new()).size() != 1:
+		return "web sanity"
+	return ""
 
 
 ## The guest's connection drops: its hero leaves the roster and is freed.

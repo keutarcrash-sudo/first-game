@@ -6,6 +6,9 @@
 class_name Fireball
 extends Area2D
 
+## Emitted when the fireball explodes, at [param at] (coop host: [code]fx_end[/code]).
+signal exploded(at: Vector2)
+
 const COLOR := Color(1.0, 0.55, 0.1)
 const EXPLOSION_DURATION := 0.3  # Seconds the explosion circle takes to expand and fade.
 const ENEMY_LAYER := 2  # Bit value of physics layer 2, "enemies".
@@ -23,6 +26,7 @@ var _travelled := 0.0
 var _exploded := false
 var _explosion_time := 0.0
 var _impact: ImpactFeedback
+var _visual := false  # A guest's copy (coop): draws only, never hurts, never spawns a burst.
 
 
 ## Sets the fireball up from [param def] (values speed, range, radius, explosion_radius),
@@ -49,12 +53,14 @@ func set_impact(impact: ImpactFeedback) -> void:
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = ENEMY_LAYER
+	collision_mask = 0 if _visual else ENEMY_LAYER
 	var shape := CircleShape2D.new()
 	shape.radius = _radius
 	var collision := CollisionShape2D.new()
 	collision.shape = shape
 	add_child(collision)
+	if _visual:
+		return
 	body_entered.connect(_on_hit)
 	area_entered.connect(_on_hit)
 
@@ -70,7 +76,7 @@ func _physics_process(delta: float) -> void:
 	var step: Vector2 = _velocity * delta
 	position += step
 	_travelled += step.length()
-	if _travelled >= _range or not _field_rect.has_point(global_position):
+	if _travelled >= _range or (not _visual and not _field_rect.has_point(global_position)):
 		_explode()
 
 
@@ -99,7 +105,9 @@ func _explode() -> void:
 			clampf(global_position.x, _field_rect.position.x, _field_rect.end.x),
 			clampf(global_position.y, _field_rect.position.y, _field_rect.end.y))
 	_velocity = Vector2.ZERO
-	PopBurst.spawn(get_parent(), global_position, "POW !", COLOR, _explosion_radius)
+	exploded.emit(global_position)
+	if not _visual:  # A guest gets the host's PopBurst through the effects channel.
+		PopBurst.spawn(get_parent(), global_position, "POW !", COLOR, _explosion_radius)
 	if _impact != null:
 		_impact.shake(&"small")
 	if _enemies != null:
@@ -113,3 +121,32 @@ func _explode() -> void:
 			# After the damage: Enemy.apply_burn ignores an enemy the blast just killed.
 			enemy.apply_burn(_burn_duration, _burn_dps)
 	queue_redraw()
+
+
+## Coop host: what [method spawn_visual] needs (global x, y, velocity x, y, range, radius, explosion radius).
+func fx_params() -> Array:
+	return [global_position.x, global_position.y, _velocity.x, _velocity.y, _range, _radius, _explosion_radius]
+
+
+## Coop guest: a visual-only copy of a fireball under [param parent]; it ends on its range or on
+## [method fx_end]. [param empty_enemies] is the (childless) enemies parent. Null on bad [param params].
+static func spawn_visual(parent: Node, params: Array, empty_enemies: Node2D) -> Node2D:
+	if not FxCodec.numbers(params, 7):
+		return null
+	var fireball := Fireball.new()
+	fireball._visual = true
+	fireball._velocity = Vector2(float(params[2]), float(params[3]))
+	fireball._range = float(params[4])
+	fireball._radius = float(params[5])
+	fireball._explosion_radius = float(params[6])
+	fireball._enemies = empty_enemies
+	return FxCodec.place(parent, fireball, Vector2(float(params[0]), float(params[1])))
+
+
+## Coop guest: the host says the fireball ended at [param at]: explode there.
+func fx_end(at: Vector2) -> void:
+	if _exploded:
+		return
+	global_position = at
+	_travelled = 0.0  # The position is the host's: no overshoot correction.
+	_explode()

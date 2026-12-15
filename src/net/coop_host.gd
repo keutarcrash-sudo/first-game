@@ -17,6 +17,9 @@ extends CoopNetBase
 ## Emitted when the hero of guest [param peer_id] reached 0 HP (it respawns right after).
 signal guest_hero_died(peer_id: int)
 
+## Emitted when guest [param hero] left the game (before it is freed): its caster can go too.
+signal guest_left(hero: Hero)
+
 ## Seconds between two snapshots (20 per second).
 const SNAPSHOT_INTERVAL := 0.05
 ## A guest may move at most its speed times this, over the elapsed time.
@@ -30,23 +33,34 @@ const MAX_ELAPSED := 1.0
 const RESYNC_MIN_MS := 1000
 ## Minimum milliseconds between two position corrections sent to the same guest.
 const CORRECTION_MIN_MS := 250
+## A guest's cast is accepted when its cooldown has at most this many seconds left (latency, and the
+## host's game clock running slower than real time during hit-stops or low fps). The earliness is
+## charged back onto the next cooldown, so the average period never drops below the real cooldown.
+const CAST_COOLDOWN_TOLERANCE := 0.5
+## After a cast that makes a guest hero roll, its steps are checked against the roll's speed for
+## this many milliseconds (the guest's roll started a little before the host heard of it).
+const ROLL_GRACE_MS := 400
 ## Share of its HP a hero gets back when it respawns.
 const RESPAWN_FRACTION := 0.5
-## A new projectile this close to a hero (pixels) is attributed to it, else to a tower.
-const SHOT_SOURCE_RADIUS := 24.0
 ## Gap below the crystal where a hero respawns, added to the two radii.
 const RESPAWN_GAP := 10.0
 ## Seconds between two `[coop] tick` log lines (read by the browser test).
 const LOG_INTERVAL := 2.0
+## Most entries (other than hits) of one effects batch.
+const MAX_FX_ENTRIES := 256
+## Milliseconds between two repeats of a lasting tower state (a lost packet shows again).
+const TOWER_FX_REPEAT_MS := 1000
 ## Tolerance on a tower's life fraction before a change is announced.
 const TOWER_HP_STEP := 0.01
 
+var _caster_for: Callable = Callable()  # Callable(hero: Hero) -> AbilityCaster (the guests' casters)
 var _roster: HeroRoster
 var _crystal: Crystal
 var _state: GameState
 var _gold_field: GoldField
 var _hero_factory: Callable
 var _enemy_types: EnemyTypes
+var _web: SkillWeb
 var _enemies_parent: Node
 var _towers_parent: Node
 var _hazards_parent: Node
@@ -66,6 +80,18 @@ var _ended := false
 var _result_victory := false
 var _result_wave := 0
 var _clock: Callable = Callable()
+var _main: Node  # The enemies' parent: its direct children (PopBurst, ice hops) are forwarded too.
+var _placer: TowerPlacer  # Source of the links between towers (optional).
+var _links_sent: Array = []  # Last [id, id] pairs announced with links_set.
+var _tower_fx_sent: Dictionary = {}  # net id -> [last state sent, msec of that send].
+var _fx_batch: Array = []  # [kind, args] queued for the next snapshot (see queue_fx).
+var _designator: TargetDesignator  # Holds the designated enemy, the host's and the guests' alike (optional).
+var _team_colors: PackedColorArray = PackedColorArray()  # Colour of the rank-n player (peers sorted).
+var _tags: Dictionary = {}  # peer_id -> NameTag above that guest hero.
+var _fx_sent := 0  # Effect entries (hits excluded) sent since the start, for the `fx=` log field.
+var _hits_sent := 0  # Hit entries sent since the start (`hits=`).
+var _casts_ok := 0  # Guest casts accepted since the start (`casts=`).
+var _fx_hits: Array = []  # Raw [enemy_id, amount, source, crit], folded at send time.
 
 
 ## Wires the host to the running game. [param world] keys: [code]roster[/code] ([HeroRoster]),
@@ -73,7 +99,8 @@ var _clock: Callable = Callable()
 ## [code]hero_factory[/code] (Callable(spec_id: String) -> [Hero] already set up, equipped and in the
 ## tree; null skips that guest), [code]enemies_parent[/code], [code]towers_parent[/code],
 ## [code]hazards[/code] and [code]bullets_parent[/code] (the nodes whose children are watched),
-## [code]enemy_types[/code] ([EnemyTypes], optional). [code]spawner[/code] and [code]placer[/code]
+## [code]enemy_types[/code] ([EnemyTypes], optional), [code]web[/code] ([SkillWeb], optional: without
+## it the guests' profiles are ignored). [code]spawner[/code] and [code]placer[/code]
 ## are accepted for later steps. [param players] are [method LobbyState.players] entries
 ## ({peer_id, spec_id, ...}); every peer other than 1 gets a hero.
 func setup(world: Dictionary, players: Array[Dictionary]) -> void:
@@ -84,10 +111,20 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_gold_field = world.get("gold_field")
 	_hero_factory = world["hero_factory"]
 	_enemy_types = world.get("enemy_types")
+	_caster_for = world.get("caster_for", Callable())
+	_web = world.get("web") as SkillWeb
 	_enemies_parent = world.get("enemies_parent")
 	_towers_parent = world.get("towers_parent")
 	_hazards_parent = world.get("hazards")
 	_bullets_parent = world.get("bullets_parent")
+	_placer = world.get("placer") as TowerPlacer
+	_designator = world.get("designator") as TargetDesignator
+	var colors: Variant = world.get("team_colors")
+	_team_colors = colors if colors is PackedColorArray else NetConfig.default_team_colors()
+	var ranks: Array[int] = []
+	for player: Dictionary in players:
+		ranks.append(int(player["peer_id"]))
+	ranks.sort()
 	if _enemy_types != null:
 		var index := 0
 		for type: Dictionary in _enemy_types.all():
@@ -111,17 +148,29 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		slot += 1
 		hero.global_position = _respawn_position(hero, slot)
 		input.aim = hero.global_position
-		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS}
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "profiled": false, "spec_id": str(player.get("spec_id", "")), "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS, "roll_until": 0, "roll_speed": 0.0}
 		_watch_hero(hero, peer_id)
+		var tag := NameTag.new()
+		tag.name = "NameTag"
+		tag.position = Vector2(0.0, -hero.body_radius() - 30.0)
+		tag.setup(str(player.get("name", "")), _team_colors[clampi(ranks.find(peer_id), 0, _team_colors.size() - 1)])
+		hero.add_child(tag)
+		_tags[peer_id] = tag
+		var caster: AbilityCaster = _caster_of(hero)
+		if caster != null:
+			caster.slot_unlocked.connect(_on_guest_slot_unlocked.bind(peer_id))
 	_crystal.destroyed.connect(_on_crystal_destroyed)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	if _gold_field != null:
 		_gold_field.coin_added.connect(_on_coin_added)
 		_gold_field.coin_removed.connect(_on_coin_removed)
+		_gold_field.coin_collected.connect(_on_coin_collected)
 	_watch(_enemies_parent, _on_enemy_entered, Callable())
 	_watch(_towers_parent, _on_tower_entered, _on_tower_exiting)
 	_watch(_hazards_parent, _on_zone_entered, _on_zone_exiting)
 	_watch(_bullets_parent, _on_bullet_entered, Callable())
+	_main = _enemies_parent.get_parent() if _enemies_parent != null else null
+	_watch(_main, _on_main_child_entered, Callable())
 
 
 ## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used for the snapshot
@@ -186,13 +235,20 @@ func send_snapshot() -> void:
 	if _ended or not _has_peers():
 		return
 	_refresh_towers()
-	var wire: Array = build_snapshot().to_wire()
-	for peer_id: int in _ready_peers():
+	var snap: WorldSnapshot = build_snapshot()
+	var wire: Array = snap.to_wire()
+	var peers: Array[int] = _ready_peers()
+	for peer_id: int in peers:
 		_snapshot.rpc_id(peer_id, wire)
+	var fx: Array = _take_fx(snap.t)
+	if not fx.is_empty():
+		for peer_id: int in peers:
+			_fx.rpc_id(peer_id, fx)
 
 
 func _process(delta: float) -> void:
 	_log_elapsed += delta
+	_update_tags()
 	if _log_elapsed >= LOG_INTERVAL:
 		_log_elapsed = 0.0
 		_log_tick()
@@ -205,6 +261,15 @@ func _process(delta: float) -> void:
 		# Keep the cadence, but never try to catch up on a long pause.
 		_last_snapshot_ms = now if now - _last_snapshot_ms >= 2 * interval_ms else _last_snapshot_ms + interval_ms
 		send_snapshot()
+
+
+func _update_tags() -> void:
+	for peer_id: int in _tags:
+		var tag: NameTag = _tags[peer_id]
+		var hero: Hero = _guests[peer_id]["hero"] if _guests.has(peer_id) else null
+		if is_instance_valid(tag) and is_instance_valid(hero):
+			var health: HeroHealth = hero.health()
+			tag.set_health(health.current / maxf(health.max_hp, 1.0))
 
 
 func _now_ms() -> int:
@@ -232,6 +297,8 @@ func _on_guest_input(peer_id: int, pos: Vector2, aim: Vector2, moving: bool) -> 
 	if not guest["fresh"]:
 		var elapsed: float = clampf(float(now - int(guest["last_ms"])) / 1000.0, MIN_ELAPSED, MAX_ELAPSED)
 		var allowed: float = hero.move_speed() * SPEED_TOLERANCE * elapsed
+		if hero.is_dashing() or now < int(guest["roll_until"]):
+			allowed = maxf(allowed, float(guest["roll_speed"]) * SPEED_TOLERANCE * elapsed)  # Rolling: faster.
 		var from: Vector2 = guest["last_pos"]
 		if from.distance_to(after) > allowed:
 			hero.global_position = before  # Too fast: ignored, the reference stays where it was.
@@ -259,6 +326,95 @@ func _correct(peer_id: int, guest: Dictionary, at: Vector2, now: int) -> void:
 
 static func _is_sane(v: Vector2) -> bool:
 	return is_finite(v.x) and is_finite(v.y)
+
+
+## The guest's saved progression for its hero (coop 2b). Applied once per guest and only before it
+## is ready: the guest sends it (reliable) before its first ready, and both go through the same
+## ordered channel, so it arrives first; a profile that arrives after the ready (or a second one)
+## is ignored. The host recomputes everything with its own [SkillWeb] ([method SaveProgress.from_profile]):
+## the hero's modifiers get the web effects, and the crystal max HP and the starting gold get the
+## bonuses added on top of the host's own (common effects add up). A malformed profile, or one for
+## another hero than the lobby's, is ignored: the guest's hero gets no bonus.
+func _on_guest_profile(peer_id: int, data: Variant) -> void:
+	if _web == null or not _guests.has(peer_id):
+		return
+	var guest: Dictionary = _guests[peer_id]
+	if guest["profiled"] or guest["ready"]:
+		return
+	var hero: Hero = guest["hero"]
+	if not is_instance_valid(hero) or hero.modifiers() == null:
+		return
+	var spec_id: String = guest["spec_id"]
+	var progress: SaveProgress = SaveProgress.from_profile(data, spec_id, _web)
+	if progress == null:
+		return
+	guest["profiled"] = true
+	hero.modifiers().apply_tree_effects(_web.effects_for(spec_id, progress))
+	_crystal.add_max_hp(_web.crystal_max_hp_bonus(spec_id, progress))
+	_state.add_gold(_web.starting_gold_bonus(spec_id, progress))
+
+
+## A guest casts [param slot] toward [param aim]. Refused (a [code]cast_rejected[/code] event with
+## the cooldown left, 0 when the slot is not open) when the guest is unknown or not ready, its hero
+## is dead, the slot is locked, unknown or cooling down by more than [constant CAST_COOLDOWN_TOLERANCE],
+## or the host's caster says no (not in combat, rolling). Otherwise the guest hero's caster casts it
+## aimed at [param aim]. The result is logged: `[coop] cast peer=%d slot=%s ok=%s`.
+func _on_guest_cast(peer_id: int, slot: StringName, aim: Vector2) -> void:
+	if not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+		return
+	var guest: Dictionary = _guests[peer_id]
+	var hero: Hero = guest["hero"]
+	var caster: AbilityCaster = _caster_of(hero)
+	var ok := false
+	var cooldown_left := 0.0
+	if _is_sane(aim) and caster != null and is_instance_valid(hero) and hero.health().current > 0.0 and caster.is_unlocked(slot):
+		cooldown_left = caster.cooldown_left(slot)
+		if cooldown_left <= CAST_COOLDOWN_TOLERANCE:
+			# An early cast is allowed (latency) but its earliness is charged back onto the new
+			# cooldown, so the average period never drops below the real cooldown.
+			var early: float = cooldown_left
+			caster.correct_cooldown(slot, 0.0)
+			(guest["input"] as RemoteHeroInput).aim = aim
+			ok = caster.cast_slot(slot)
+			if ok:
+				caster.correct_cooldown(slot, caster.cooldown_left(slot) + early)
+				cooldown_left = caster.cooldown_left(slot)
+			else:
+				caster.correct_cooldown(slot, early)  # A failed cast leaves the cooldown as it was.
+		if ok and hero.is_dashing():
+			guest["roll_until"] = _now_ms() + ROLL_GRACE_MS
+			guest["roll_speed"] = hero.dash_speed()
+	if ok:
+		_casts_ok += 1
+	print("[coop] cast peer=%d slot=%s ok=%s" % [peer_id, slot, str(ok)])
+	if not ok and _ready_peers().has(peer_id):
+		_event.rpc_id(peer_id, &"cast_rejected", [slot, cooldown_left])
+
+
+## A ready guest designates the enemy [param enemy_id] during combat: same effect as a click of the
+## host (the last designation wins). An unknown or dead enemy is ignored.
+func _on_guest_designate(peer_id: int, enemy_id: int) -> void:
+	if _designator == null or not _guests.has(peer_id) or not _guests[peer_id]["ready"] or _state.phase != GameState.Phase.COMBAT:
+		return
+	if enemy_id <= 0 or _enemies_parent == null:
+		return
+	for child: Node in _enemies_parent.get_children():
+		var enemy := child as Enemy
+		if enemy != null and NetIds.peek(enemy) == enemy_id:
+			_designator.designate(enemy)
+			return
+
+
+func _caster_of(hero: Hero) -> AbilityCaster:
+	if not _caster_for.is_valid() or not is_instance_valid(hero):
+		return null
+	return _caster_for.call(hero) as AbilityCaster
+
+
+## A slot of guest [param peer_id] opened: it is told ([code]ability_unlocked(peer_id, slot)[/code]).
+func _on_guest_slot_unlocked(slot: StringName, peer_id: int) -> void:
+	if _ready_peers().has(peer_id):
+		_event.rpc_id(peer_id, &"ability_unlocked", [peer_id, slot])
 
 
 func _on_guest_ready(peer_id: int) -> void:
@@ -301,6 +457,11 @@ func _on_guest_resync(peer_id: int) -> void:
 
 ## Sends one guest the path, the towers, the coins and the announced zones as they are now.
 func _send_world_to(peer_id: int) -> void:
+	var caster: AbilityCaster = _caster_of(hero_of(peer_id))
+	if caster != null:
+		for slot: StringName in AbilityCatalog.UNLOCK_SLOTS:
+			if caster.is_unlocked(slot):
+				_event.rpc_id(peer_id, &"ability_unlocked", [peer_id, slot])
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -309,6 +470,8 @@ func _send_world_to(peer_id: int) -> void:
 		if is_instance_valid(tower) and tower.record() != null:
 			var key: Array = _tower_key(tower)
 			_event.rpc_id(peer_id, &"tower_changed", [id, key[0], tower.life_fraction(), key[2]])
+	if not _links_sent.is_empty():
+		_event.rpc_id(peer_id, &"links_set", [_links_sent])
 	for id: int in _coins:
 		var coin: Array = _coins[id]
 		_event.rpc_id(peer_id, &"coin_dropped", [id, coin[0], coin[1], coin[2]])
@@ -324,7 +487,9 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		return
 	var hero: Hero = _guests[peer_id]["hero"]
 	_guests.erase(peer_id)
+	_tags.erase(peer_id)
 	if is_instance_valid(hero):
+		guest_left.emit(hero)
 		_hero_peers.erase(hero)
 		_roster.remove(hero)
 		hero.queue_free()
@@ -340,16 +505,21 @@ func _log_tick() -> void:
 		var hero: Hero = _guests[peer_id]["hero"]
 		if is_instance_valid(hero):
 			guest_pos.append("%d:%d,%d" % [peer_id, roundi(hero.global_position.x), roundi(hero.global_position.y)])
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s" % [
+	var designated := -1
+	if _designator != null and is_instance_valid(_designator.target()):
+		designated = NetIds.peek(_designator.target())
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s fx=%d hits=%d casts=%d designated=%d" % [
 		_roster.all().size(),
 		_enemies_parent.get_child_count() if _enemies_parent != null else 0,
-		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number, ";".join(guest_pos)])
+		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number, ";".join(guest_pos),
+		_fx_sent, _hits_sent, _casts_ok, designated])
 
 
 # --- Heroes and the provisional death rule -----------------------------------------------------------
 
 func _watch_hero(hero: Hero, peer_id: int) -> void:
 	_hero_peers[hero] = peer_id
+	hero.net_peer_id = peer_id
 	hero.died.connect(_on_hero_died.bind(hero, peer_id))
 
 
@@ -407,13 +577,25 @@ func _hero_row(hero: Hero, peer_id: int) -> Array:
 
 func _enemy_row(enemy: Enemy) -> Array:
 	var type_id: int = int(_type_index.get(str(enemy.get_meta(&"type_id", "")), 0))
-	var flags: int = WorldSnapshot.flags_for(enemy.has_state(&"burning"), enemy.has_state(&"wet"), enemy.has_state(&"frozen"), enemy.has_state(&"marked"), false)
+	var flags: int = WorldSnapshot.flags_for(enemy.has_state(&"burning"), enemy.has_state(&"wet"), enemy.has_state(&"frozen"), enemy.has_state(&"marked"), _designator != null and _designator.target() == enemy)
 	return [_ids.id_of(enemy), type_id, enemy.global_position.x, enemy.global_position.y, enemy.hp_ratio(), flags]
 
 
 func _on_enemy_entered(node: Node) -> void:
-	if node is Enemy:
-		_ids.id_of(node)
+	var enemy := node as Enemy
+	if enemy == null:
+		return
+	var id: int = _ids.id_of(enemy)
+	enemy.damaged.connect(func(amount: float, source: StringName, crit: bool) -> void: queue_hit(id, amount, source, crit))
+	enemy.died_heavy.connect(func() -> void: enemy.set_meta(&"net_heavy", true))
+	# died_with_state comes after died and died_heavy: the heavy flag is known by then.
+	enemy.died_with_state.connect(func(at: Vector2, _burning: bool, _frozen: bool) -> void:
+		var type_id: int = int(_type_index.get(str(enemy.get_meta(&"type_id", "")), 0))
+		queue_fx(&"enemy_died", [id, at.x, at.y, type_id, bool(enemy.get_meta(&"net_heavy", false)), enemy.facing_angle()]))
+
+
+func _on_coin_collected(at: Vector2, amount: int) -> void:
+	queue_fx(&"coin_picked", [at.x, at.y, amount])
 
 
 # --- Coins ------------------------------------------------------------------------------------------
@@ -452,6 +634,7 @@ func _on_tower_exiting(node: Node) -> void:
 	var id: int = NetIds.peek(node)
 	if id != 0 and _towers.erase(id):
 		_tower_sent.erase(id)
+		_tower_fx_sent.erase(id)
 		_send_event(&"tower_removed", [id])
 
 
@@ -468,6 +651,66 @@ func _refresh_towers() -> void:
 		if key != _tower_sent.get(id):
 			_tower_sent[id] = key
 			_send_event(&"tower_changed", [id, key[0], tower.life_fraction(), key[2]])
+	_refresh_links()
+	_refresh_tower_fx()
+
+
+## Announces the links between towers (reliable, [code]links_set(pairs)[/code]) when they changed.
+func _refresh_links() -> void:
+	if _placer == null:
+		return
+	var pairs: Array = _link_pairs()
+	if pairs != _links_sent:
+		_links_sent = pairs
+		_send_event(&"links_set", [pairs])
+
+
+## The links as sorted [net id, net id] pairs (towers of a wreck have none).
+func _link_pairs() -> Array:
+	var net_of: Dictionary = {}  # Record id -> net id.
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		if is_instance_valid(tower) and tower.record() != null:
+			net_of[tower.record().id] = id
+	var seen: Dictionary = {}
+	var pairs: Array = []
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		if not is_instance_valid(tower) or tower.record() == null:
+			continue
+		for entry: Dictionary in _placer.links_of(tower.record()):
+			var partner: int = int(net_of.get(int(entry["partner"]), 0))
+			if partner == 0:
+				continue
+			var pair: Array = [mini(id, partner), maxi(id, partner)]
+			if not seen.has(pair):
+				seen[pair] = true
+				pairs.append(pair)
+	pairs.sort()
+	return pairs
+
+
+## Queues [code]tower_fx(tower_id, state)[/code] when what a tower draws on its own canvas
+## changed; a lasting state (cone, spiral) is repeated every second and its end announced.
+func _refresh_tower_fx() -> void:
+	var now: int = _now_ms()
+	for id: int in _towers:
+		var tower: Tower = _towers[id]
+		if not is_instance_valid(tower):
+			continue
+		var behaviour: TowerBehaviour = tower.behaviour()
+		if behaviour == null:
+			continue
+		var state: Array = behaviour.visual_state()
+		var last: Array = _tower_fx_sent.get(id, [[], 0])
+		var continuous: bool = behaviour.visual_continuous()
+		if state.is_empty():
+			if continuous and not (last[0] as Array).is_empty():
+				queue_fx(&"tower_fx", [id, state])
+			_tower_fx_sent[id] = [state, now]
+		elif state != last[0] or (continuous and now - int(last[1]) >= TOWER_FX_REPEAT_MS):
+			queue_fx(&"tower_fx", [id, state])
+			_tower_fx_sent[id] = [state, now]
 
 
 # --- Announced zones --------------------------------------------------------------------------------
@@ -475,11 +718,16 @@ func _refresh_towers() -> void:
 func _on_zone_entered(node: Node) -> void:
 	if node is TelegraphZone:
 		_announce_zone.call_deferred(node as TelegraphZone)
+	else:
+		_on_fx_node_entered(node)
 
 
 func _announce_zone(zone: TelegraphZone) -> void:
-	if not is_instance_valid(zone) or not zone.is_inside_tree() or zone.color() != TelegraphZone.OUTLINE_COLOR:
-		return  # Friendly (cyan) zones are not shown to the guests.
+	if not is_instance_valid(zone) or not zone.is_inside_tree():
+		return
+	if zone.color() != TelegraphZone.OUTLINE_COLOR:
+		_announce_fx(zone)  # Friendly (cyan) zones travel on the effects channel.
+		return
 	var id: int = _ids.id_of(zone)
 	var follow: Node2D = zone.follow_target()
 	var follow_id: int = NetIds.peek(follow) if is_instance_valid(follow) else 0
@@ -498,6 +746,8 @@ func _on_zone_exiting(node: Node) -> void:
 func _on_bullet_entered(node: Node) -> void:
 	if node is HeroBullet:
 		_announce_shot.call_deferred(node as HeroBullet)
+	else:
+		_on_fx_node_entered(node)
 
 
 func _announce_shot(bullet: HeroBullet) -> void:
@@ -508,16 +758,81 @@ func _announce_shot(bullet: HeroBullet) -> void:
 	if speed <= 0.0:
 		return
 	var at: Vector2 = bullet.global_position
-	var source := 0  # 0 = a tower (or a ricochet, which starts away from every hero).
-	var best: float = SHOT_SOURCE_RADIUS
-	for hero: Hero in _roster.all():
-		var d: float = hero.global_position.distance_to(at)
-		if _hero_peers.has(hero) and d <= best:
-			best = d
-			source = int(_hero_peers[hero])
+	var source: int = bullet.owner_peer  # 0 = a tower (or unknown).
 	var dir: Vector2 = velocity / speed
 	for peer_id: int in _ready_peers():
 		_shot.rpc_id(peer_id, [source, "bullet", at.x, at.y, dir.x, dir.y, speed, bullet.max_range(), bullet.color()])
+
+
+# --- Effects channel (coop 2b) ----------------------------------------------------------------------
+
+## Queues the effect [param kind] with [param args] for the next snapshot's [code]_fx[/code] batch
+## (sent to the ready guests only, then cleared). Kinds the guest does not know are ignored by it.
+## Dropped when no guest is ready or the batch is full.
+func queue_fx(kind: StringName, args: Array) -> void:
+	if _fx_batch.size() >= MAX_FX_ENTRIES or not _has_peers():
+		return
+	_fx_batch.append([kind, args])
+
+
+## Queues one hit for the guests' damage numbers; hits of the same enemy and source in one batch
+## are summed ([method FxCodec.aggregate_hits]).
+func queue_hit(enemy_id: int, amount: float, source: StringName, crit: bool) -> void:
+	if _fx_hits.size() < MAX_FX_ENTRIES * 4 and _has_peers():
+		_fx_hits.append([enemy_id, amount, source, crit])
+
+
+## Takes the pending batch (header [code][&"t", [t]][/code] first), or [code][][/code] when empty.
+func _take_fx(t: int) -> Array:
+	var entries: Array = []
+	for hit: Array in FxCodec.aggregate_hits(_fx_hits):
+		entries.append([&"hit", hit])
+	_hits_sent += entries.size()
+	_fx_sent += _fx_batch.size()
+	_fx_hits.clear()
+	var batch: Array = entries + _fx_batch  # Hits first: a death in the same batch still finds its enemy.
+	_fx_batch = []
+	if batch.is_empty():
+		return []
+	batch.push_front([&"t", [t]])
+	return batch
+
+
+func _on_main_child_entered(node: Node) -> void:
+	_on_fx_node_entered(node)
+
+
+func _on_fx_node_entered(node: Node) -> void:
+	if FxCodec.key_of(node) != &"" or node is Line2D:
+		_announce_fx.call_deferred(node)
+
+
+## Sends [code]fx_spawn[/code] for a transmitted effect (its parameters are read now, after the
+## code that created it placed it) and watches its end when the guest's copy must end with it.
+func _announce_fx(node: Node) -> void:
+	if not is_instance_valid(node) or not node.is_inside_tree():
+		return
+	var key: StringName = FxCodec.key_of(node)
+	if key == &"":
+		return  # Also a Line2D that is not an ice hop.
+	var params: Array = FxCodec.params_of(node)
+	if params.size() < 2:
+		return
+	var id: int = _ids.id_of(node)
+	queue_fx(&"fx_spawn", [id, key] + params)
+	match key:
+		&"fireball":
+			(node as Fireball).exploded.connect(_on_fireball_exploded.bind(id))
+		&"arrow":
+			node.tree_exiting.connect(_on_arrow_exiting.bind(node as Node2D, id))
+
+
+func _on_fireball_exploded(at: Vector2, id: int) -> void:
+	queue_fx(&"fx_end", [id, at.x, at.y])
+
+
+func _on_arrow_exiting(arrow: Node2D, id: int) -> void:
+	queue_fx(&"fx_end", [id, arrow.global_position.x, arrow.global_position.y])
 
 
 # --- Plumbing ---------------------------------------------------------------------------------------

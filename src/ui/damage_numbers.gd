@@ -53,9 +53,15 @@ func _draw() -> void:
 ## Reports [param amount] damage really removed from [param enemy] (after Combustion).
 ## [param source]: &"hero", &"cannon", &"burn", &"area" or &"tower_dot"; [param crit] shows it in yellow with « ! ».
 func report(enemy: Node2D, amount: float, source: StringName, crit: bool) -> void:
+	report_at(enemy.get_instance_id(), _head_position(enemy), amount, source, crit)
+
+
+## Same as [method report] for an enemy known only by [param key] (any unique number) and its
+## [param head] position in this node's space: the co-op guest shows the host's hits this way.
+func report_at(key: int, head: Vector2, amount: float, source: StringName, crit: bool) -> void:
 	if _model == null or not _model.enabled or amount <= 0.0:
 		return
-	_model.report(enemy.get_instance_id(), _head_position(enemy), amount, source, crit, _now())
+	_model.report(key, head, amount, source, crit, _now())
 
 
 ## [param enemy] dies: its pending burn or area sum is shown now instead of being lost.
@@ -63,6 +69,13 @@ func flush(enemy: Node2D) -> void:
 	if _model == null or not _model.enabled:
 		return
 	_model.flush(enemy.get_instance_id(), _head_position(enemy), _now())
+
+
+## The enemy known by [param key] died at [param head] (this node's space): same as [method flush].
+func flush_key(key: int, head: Vector2) -> void:
+	if _model == null or not _model.enabled:
+		return
+	_model.flush(key, head, _now())
 
 
 ## Just above the enemy's body, in this node's space.

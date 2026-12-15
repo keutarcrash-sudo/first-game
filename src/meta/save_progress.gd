@@ -74,6 +74,36 @@ func to_data() -> Dictionary:
 	}
 
 
+## Co-op: the progression of the hero [param spec_id] as the profile a guest sends to the host:
+## [code]{"spec_id", "earned", "nodes"}[/code] (the crystals to spend stay on the guest's side).
+func to_profile(spec_id: String) -> Dictionary:
+	var entry: HeroProgress = hero(spec_id)
+	return {"spec_id": spec_id, "earned": entry.earned, "nodes": Array(entry.nodes)}
+
+
+## Co-op: reads a profile built by [method to_profile] that came over the network, checking it
+## against [param web] ([method from_data]: unknown or unlinked nodes are dropped). Returns
+## [code]null[/code] when [param data] is not a well-formed profile of [param spec_id] (unknown or
+## repeated node included) or places more nodes than its level allows.
+static func from_profile(data: Variant, spec_id: String, web: SkillWeb) -> SaveProgress:
+	if not data is Dictionary:
+		return null
+	var dict: Dictionary = data
+	var earned: Variant = dict.get("earned")
+	var nodes: Variant = dict.get("nodes")
+	if str(dict.get("spec_id", "")) != spec_id or not dict.get("spec_id") is String or not _is_count(earned) or not nodes is Array:
+		return null
+	var ids: Array = nodes
+	for id: Variant in ids:
+		if not id is String or web.node(id) == null or ids.count(id) > 1:
+			return null
+	if ids.size() > web.slots_for(int(earned)):
+		return null
+	var entry: Dictionary = {"crystals": 0, "earned": int(earned), "nodes": ids}
+	var progress: SaveProgress = from_data({"version": WEB_VERSION, "heroes": {spec_id: entry}}, "co-op profile", web)
+	return progress
+
+
 ## Format 2: reads the progression at [param path] (see [method from_data]).
 ## A missing file gives an empty progression silently; an unreadable file gives
 ## an empty progression and a warning, never an error.

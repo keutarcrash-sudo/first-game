@@ -21,6 +21,9 @@ signal died_by_tower(position: Vector2)
 ## tower (the opposite of [signal died_by_tower]): a hero kill (arbre B2, Adrénaline).
 signal died_by_hero(position: Vector2)
 
+## Emitted for every hit, with the damage really removed (the amount the damage numbers show).
+signal damaged(amount: float, source: StringName, crit: bool)
+
 const COLOR := Color(1.0, 0.35, 0.3)  # Disc colour, only used when no sprite sheet was given.
 const DAMAGED_DARKEN := 0.55  # Colour brightness at 0 HP, scaled up to 1 at full HP.
 const ENEMY_LAYER := 2  # Bit value of physics layer 2, "enemies".
@@ -748,6 +751,8 @@ func _damage(amount: float, show_hit: bool, heavy: bool = false, burn_tick: bool
 	_hp -= amount
 	if is_instance_valid(_damage_numbers):
 		_damage_numbers.report(self, amount, source, crit)
+	if amount > 0.0:
+		damaged.emit(amount, source, crit)
 	if _hp <= 0.0:
 		var was_burning: bool = burn_tick or _burn_left > 0.0
 		if _kamikaze != null:

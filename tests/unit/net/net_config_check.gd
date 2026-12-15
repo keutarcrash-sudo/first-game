@@ -47,6 +47,26 @@ func _run() -> String:
 	data["modes"] = [{"id": "dictat"}]
 	if NetConfig.from_dict(data, "mem") != null:
 		return "mode without name rejected"
+	if config.team_colors.size() != 3:
+		return "real net.json has 3 team colors"
+	data = _valid()
+	data.erase("team_colors")
+	var fallback: NetConfig = NetConfig.from_dict(data, "mem")
+	if fallback == null or fallback.team_colors.size() != 3 or fallback.team_colors != NetConfig.default_team_colors():
+		return "missing team_colors gives the 3 defaults"
+	data = _valid()
+	data["team_colors"] = ["#ff0000", "rouge", "#0000ff"]
+	if NetConfig.from_dict(data, "mem") != null:
+		return "'rouge' rejected"
+	data = _valid()
+	data["team_colors"] = ["#ff0000", "#00ff00"]
+	if NetConfig.from_dict(data, "mem") != null:
+		return "2 team colors rejected"
+	data = _valid()
+	data["team_colors"] = ["#ff0000", "#00ff00", "#0000ff"]
+	var custom: NetConfig = NetConfig.from_dict(data, "mem")
+	if custom == null or custom.team_colors[0] != Color("#ff0000") or custom.team_color(2) != Color("#0000ff") or custom.team_color(5) != Color("#0000ff"):
+		return "custom team colors parsed, index clamped"
 	if NetConfig.from_dict("nope", "mem") != null:
 		return "non-dict rejected"
 	return ""

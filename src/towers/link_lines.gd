@@ -33,6 +33,11 @@ func show_links(segments: Array[Dictionary], labels: Array[Dictionary]) -> void:
 	queue_redraw()
 
 
+## Number of line segments shown.
+func segment_count() -> int:
+	return _segments.size()
+
+
 func _ready() -> void:
 	set_process(not _labels.is_empty())
 

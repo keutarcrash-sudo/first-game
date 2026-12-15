@@ -22,7 +22,7 @@
 ## [method boost_near] boosts the placed towers near the hero for [member TowerStats.ult_boost_duration]
 ## seconds (an outline in the hero's colour); their direct hits read it through
 ## [member TowerBehaviour.TowerContext.ult_effect_of]; all boosts end when the phase leaves COMBAT.
-## Towers T3: each placed tower gets the hero of [method set_heroes] to revive it once wrecked; a
+## Towers T3: each placed tower gets the heroes of [method set_heroes] to revive it once wrecked; a
 ## wreck has no links, gives no amplifier bonus and gets no ultimate boost (a running one ends).
 class_name TowerPlacer
 extends Node2D

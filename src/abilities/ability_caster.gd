@@ -9,6 +9,10 @@ signal cooldowns_changed
 ## Emitted after a successful cast of the ultimate (slot [code]&"r"[/code]) with the hero's
 ## position at that moment (towers T2d: the towers near it are boosted).
 signal ultimate_cast(position: Vector2)
+## Emitted after every successful cast, with its slot (coop: the host logs and counts them).
+signal cast_done(slot: StringName)
+## Emitted when [method unlock] opens a slot (coop: the host tells the guest whose hero this is).
+signal slot_unlocked(slot: StringName)
 
 const ACTIONS := {
 	&"primary": &"ability_primary",
@@ -51,6 +55,10 @@ var _wet_dash_done: Dictionary = {}  # { enemy instance id: true } already soake
 var _eye_left := 0.0  # Seconds of Œil du chasseur remaining; 0 = not active.
 var _impact: ImpactFeedback  # Optional: shake and hit-stop for fireball and meteor.
 var _eye_ring: Node2D  # Yellow outline around the hero while the eye is active.
+var _remote := false  # True: no keyboard, casts come from [method cast_slot] (coop host, guest's hero).
+var _local_feedback := true  # False: no screen shake, hit-stop or screen flash (not this screen's hero).
+var _predict_sender := Callable()  # Callable(slot, aim): coop guest, the host does the real cast.
+var _view_rect_provider := Callable()  # Callable() -> Rect2 in world space; invalid = the camera's rectangle.
 
 
 ## Gives the caster what the abilities need: [param bullets] is where projectiles are
@@ -69,6 +77,80 @@ func setup(state: GameState, hero: Hero, enemies: Node2D, bullets: Node2D, field
 ## Gives the caster the feedback node handed to the explosions (fireball, meteor). Optional.
 func set_impact(impact: ImpactFeedback) -> void:
 	_impact = impact
+
+
+## Makes this caster remote ([param enabled] true): it no longer listens to the keyboard, casts
+## only through [method cast_slot]. Off by default (solo).
+func set_remote(enabled: bool) -> void:
+	_remote = enabled
+
+
+## Turns the screen shake, the hit-stop and the tidal wave's screen flash on or off. On by
+## default; off for a caster whose hero is not the one this screen plays (coop).
+func set_local_feedback(enabled: bool) -> void:
+	_local_feedback = enabled
+
+
+## Sets where "on screen" abilities (Œil du chasseur, Raz-de-marée) look:
+## [param provider] is a [code]Callable() -> Rect2[/code] in world coordinates. An invalid
+## Callable (the default) uses the rectangle the camera shows.
+func set_view_rect_provider(provider: Callable) -> void:
+	_view_rect_provider = provider
+
+
+## Puts this caster in prediction mode (coop guest): a cast that is allowed starts the cooldown and,
+## for a roll ([code]dash_*[/code]), makes the hero roll at once, but the effect itself is not made:
+## [param sender], a [code]Callable(slot: StringName, aim: Vector2)[/code], asks the host to cast it.
+## An invalid Callable (the default) turns it off.
+func set_predict(sender: Callable) -> void:
+	_predict_sender = sender
+
+
+## Sets the cooldown left of [param slot] to [param seconds] (the host's word, after a refused cast).
+func correct_cooldown(slot: StringName, seconds: float) -> void:
+	if not _abilities.has(slot):
+		return
+	_cooldowns[slot] = maxf(seconds, 0.0)
+	_cooldown_totals[slot] = maxf(float(_cooldown_totals.get(slot, 0.0)), _cooldowns[slot])
+	cooldowns_changed.emit()
+
+
+## Casts the ability in [param slot] the way its key does: false (nothing happens, no cooldown)
+## outside COMBAT, while the hero is dashing, when the slot is empty, locked or cooling down;
+## true after the cast, the cooldown started and [signal cast_done] emitted.
+func cast_slot(slot: StringName) -> bool:
+	if _state == null or _state.phase != GameState.Phase.COMBAT:
+		return false
+	if _hero != null and _hero.is_dashing():
+		return false  # No cast, no cooldown while jumping.
+	if _hero != null and _hero.is_dead():
+		return false  # A dead hero casts nothing (a coop guest predicts no cast or roll either).
+	var def: AbilityDef = ability(slot)
+	if def == null or not is_unlocked(slot) or cooldown_left(slot) > 0.0:
+		return false
+	if _predict_sender.is_valid():
+		if def.type.begins_with("dash_") and _hero != null:
+			_hero.dash(_dash_direction(), float(def.values["distance"]), float(def.values["duration"]))
+		_predict_sender.call(slot, _hero.input().aim_point() if _hero != null else Vector2.ZERO)
+	else:
+		_cast(def)
+	var factor: float = _modifiers.ability_cooldown_factor(def.id) * _modifiers.ability_cooldown_global_factor()
+	_cooldowns[slot] = def.cooldown * maxf(factor, PlayerModifiers.MIN_COOLDOWN_FACTOR)
+	_cooldown_totals[slot] = _cooldowns[slot]
+	cooldowns_changed.emit()
+	if slot == &"r" and _hero != null and not _predict_sender.is_valid():  # Predicting: the host's caster boosts.
+		ultimate_cast.emit(_hero.global_position)
+	cast_done.emit(slot)
+	return true
+
+
+## Opens, in order, the next locked slots among A, E, R whose wave count is reached:
+## [param thresholds] are the waves to have completed for A, E, R ([member AbilityCatalog.unlock_after_waves]).
+func unlock_due(waves_completed: int, thresholds: Array) -> void:
+	var slot: StringName = next_locked_slot()
+	while slot != &"" and waves_completed >= int(thresholds[AbilityCatalog.UNLOCK_SLOTS.find(slot)]):
+		unlock(slot)
+		slot = next_locked_slot()
 
 
 ## Sets the abilities of the chosen specialization, [code]{ slot: AbilityDef }[/code].
@@ -96,6 +178,7 @@ func unlock(slot: StringName) -> void:
 		return
 	_unlocked[slot] = true
 	cooldowns_changed.emit()
+	slot_unlocked.emit(slot)
 
 
 ## Takes [param seconds] off the cooldown running in [param slot], never below 0 (Batterie,
@@ -160,24 +243,13 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _state == null or _state.phase != GameState.Phase.COMBAT:
+	if _remote or _state == null or _state.phase != GameState.Phase.COMBAT:
 		return
 	for slot: StringName in ACTIONS:
 		if not event.is_action_pressed(ACTIONS[slot]):
 			continue
-		if _hero != null and _hero.is_dashing():
-			return  # No cast, no cooldown, input not consumed while jumping.
-		var def: AbilityDef = ability(slot)
-		if def == null or not is_unlocked(slot) or cooldown_left(slot) > 0.0:
-			return
-		_cast(def)
-		var factor: float = _modifiers.ability_cooldown_factor(def.id) * _modifiers.ability_cooldown_global_factor()
-		_cooldowns[slot] = def.cooldown * maxf(factor, PlayerModifiers.MIN_COOLDOWN_FACTOR)
-		_cooldown_totals[slot] = _cooldowns[slot]
-		get_viewport().set_input_as_handled()
-		cooldowns_changed.emit()
-		if slot == &"r" and _hero != null:
-			ultimate_cast.emit(_hero.global_position)
+		if cast_slot(slot):
+			get_viewport().set_input_as_handled()
 		return
 
 
@@ -427,7 +499,7 @@ func _cast_fireball(def: AbilityDef) -> void:
 	var burn_dps: float = weapon.burn_damage_per_second() if weapon != null else 0.0
 	var fireball := Fireball.new()
 	fireball.setup(def, _direction_to_mouse(), _field_rect, _enemies, float(def.values["damage"]) * _modifiers.hero_damage_multiplier(), burn_duration, burn_dps)
-	fireball.set_impact(_impact)
+	fireball.set_impact(_impact if _local_feedback else null)
 	_bullets.add_child(fireball)
 	fireball.global_position = _hero.global_position
 
@@ -455,14 +527,21 @@ func _cast_piercing_arrow(def: AbilityDef) -> void:
 	_burst(_hero.global_position + direction * BURST_ARROW_OFFSET, "TCHAK !", ARCHER_BURST_COLOR, BURST_RADIUS, &"small")
 
 
+## The world rectangle "on screen" abilities look at: the provider's, else the camera's.
+func _view_rect() -> Rect2:
+	if _view_rect_provider.is_valid():
+		return _view_rect_provider.call()
+	var viewport := get_viewport()
+	return viewport.get_canvas_transform().affine_inverse() * viewport.get_visible_rect()
+
+
 ## Enemies alive inside the rectangle the camera shows now (the viewport rectangle
 ## brought back to world space by the inverse canvas transform).
 func _enemies_on_screen() -> Array[Enemy]:
 	var result: Array[Enemy] = []
 	if _enemies == null or not is_inside_tree():
 		return result
-	var viewport := get_viewport()
-	var screen_rect: Rect2 = viewport.get_canvas_transform().affine_inverse() * viewport.get_visible_rect()
+	var screen_rect: Rect2 = _view_rect()
 	for child: Node in _enemies.get_children():
 		var enemy := child as Enemy
 		if enemy != null and not enemy.is_queued_for_deletion() and screen_rect.has_point(enemy.global_position):
@@ -524,7 +603,7 @@ func _cast_meteor(def: AbilityDef) -> void:
 	var burn_dps: float = weapon.burn_damage_per_second() if weapon != null else 0.0
 	var meteor := Meteor.new()
 	meteor.setup(_state, radius, float(def.values["delay"]), float(def.values["damage"]) * _modifiers.hero_damage_multiplier(), burn_duration, burn_dps, _enemies)
-	meteor.set_impact(_impact)
+	meteor.set_impact(_impact if _local_feedback else null)
 	_bullets.add_child(meteor)
 	meteor.global_position = _target_point(float(def.values["max_range"]), radius)
 
@@ -537,7 +616,8 @@ func _cast_tidal_wave(def: AbilityDef) -> void:
 	for enemy: Enemy in _enemies_on_screen():
 		enemy.apply_wet(wet_duration)
 		enemy.force_freeze(freeze_duration)
-	_flash_screen()
+	if _local_feedback:
+		_flash_screen()
 	_burst(_hero.global_position, "SPLOOSH !", WATER_BURST_COLOR, BURST_BIG_RADIUS, &"big", true)
 
 
@@ -561,7 +641,7 @@ func _flash_screen() -> void:
 ## ([param shake_kind], empty = none) and triggers a hit-stop ([param stop]).
 func _burst(at: Vector2, word: String, color: Color, radius: float, shake_kind: StringName = &"", stop: bool = false) -> void:
 	PopBurst.spawn(_bullets, at, word, color, radius)
-	if _impact == null:
+	if _impact == null or not _local_feedback:
 		return
 	if shake_kind != &"":
 		_impact.shake(shake_kind)
