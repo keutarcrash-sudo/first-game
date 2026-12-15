@@ -127,15 +127,15 @@ func setup(stats: DefenceStats, hp: float, start_position: Vector2, crystal: Cry
 ## ("contact" = the plain goblin rules, no component). [param hazards_parent] receives the
 ## announced attacks and [param state] makes them vanish when the phase leaves COMBAT; [param field_rect] and [param rng] are used by the artillery only.
 ## Call after [method setup] and before adding the enemy to the tree.
-func setup_type(type: Dictionary, hero: Hero, impact: ImpactFeedback, hazards_parent: Node, state: GameState, field_rect: Rect2 = Rect2(), rng: RandomNumberGenerator = null) -> void:
+func setup_type(type: Dictionary, roster: HeroRoster, impact: ImpactFeedback, hazards_parent: Node, state: GameState, field_rect: Rect2 = Rect2(), rng: RandomNumberGenerator = null) -> void:
 	_hp *= float(type["hp_mult"])
 	_max_hp = _hp
 	_speed *= float(type["speed_mult"])
 	match type["behaviour"]:
 		"kamikaze":
-			_kamikaze = KamikazeBehaviour.new(type, _crystal, hero, impact, hazards_parent, state)
+			_kamikaze = KamikazeBehaviour.new(type, _crystal, roster, impact, hazards_parent, state)
 		"artillery":
-			_artillery = ArtilleryBehaviour.new(type, _crystal, hero, impact, hazards_parent, state, field_rect, rng)
+			_artillery = ArtilleryBehaviour.new(type, _crystal, roster, impact, hazards_parent, state, field_rect, rng)
 		"saboteur":
 			_saboteur = SaboteurBehaviour.new(type)
 
@@ -389,6 +389,13 @@ func _update_visual(target: Vector2) -> void:
 ## that clicks and hover must use. Never smaller than [method radius].
 func hit_radius() -> float:
 	return maxf(_radius, _visual_height * _hit_radius_ratio)
+
+
+## Hit points as a fraction of the maximum, 0 to 1 (coop snapshot).
+func hp_ratio() -> float:
+	if _max_hp <= 0.0:
+		return 0.0
+	return clampf(_hp / _max_hp, 0.0, 1.0)
 
 
 ## Body radius in pixels.

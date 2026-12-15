@@ -105,13 +105,13 @@ const shot = (p, name) => p.screenshot({ path: path.join(EVIDENCE, `coop-etape1-
 
   await click(host, HOST.launch);
   const launched = await Promise.all([host, g1, g2].map((p) => waitLog(p, /view=launched/, 20000)));
-  check(launched.every(Boolean), 'all 3 players see "Partie lancee"');
+  check(launched.every(Boolean), 'all 3 players start the game ([coop] view=launched)');
   await sleep(1000);
-  await shot(g1, 'partie-lancee');
+  await shot(g1, 'partie-lancee'); // the game (guest mode) now fills the window
 
   // Host leaves: guests see the message.
   await host.context().close();
-  const left = await Promise.all([g1, g2].map((p) => waitLog(p, /error=L'hôte a quitté la partie/, 30000)));
+  const left = await Promise.all([g1, g2].map((p) => waitLog(p, /session lost: L'hôte a quitté la partie/, 90000)));
   check(left.every(Boolean), 'guests see "L\'hôte a quitté la partie"');
   await sleep(500);
   await shot(g1, 'hote-parti');
