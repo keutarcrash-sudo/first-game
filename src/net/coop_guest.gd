@@ -182,6 +182,8 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 		_held_offer = []
 	if phase != GameState.Phase.CARD_CHOICE and _card_screen != null:
 		_card_screen.visible = false
+		if phase != GameState.Phase.PLACE:
+			_set_treasure_open(false)
 	if phase != GameState.Phase.PLACE and _treasure_screen != null:
 		_treasure_screen.visible = false
 		_set_treasure_open(false)
@@ -252,6 +254,7 @@ func _on_cards_offered(args: Array) -> void:
 		return
 	_held_offer = []
 	_card_screen.show_cards(cards, int(args[1]), bool(args[2]))
+	_set_treasure_open(true)  # His own screen is open: « L'hôte prépare la suite… » stays hidden.
 
 
 func _show_held_offer() -> void:
@@ -269,6 +272,7 @@ func _on_card_taken(args: Array) -> void:
 		return
 	if _card_screen != null:
 		_card_screen.visible = false
+		_set_treasure_open(false)
 	if _treasure_screen != null:  # A plan taken at the treasure comes back as a card.
 		_treasure_screen.visible = false
 		_set_treasure_open(false)
