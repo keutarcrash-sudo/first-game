@@ -7,7 +7,7 @@ GODOT=/chemin/vers/godot OUT=/dossier/temporaire tools/coop_test/run.sh [scénar
 ```
 
 Scénarios : `three_browsers` (défaut, salon à 3 joueurs, `THREE_BROWSERS OK`), `wave_together`
-(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`) et `between_waves` (cagnotte, cartes par joueur, trésor, mort qui coûte, `BETWEEN WAVES OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
+(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`) et `between_waves` (cagnotte, cartes par joueur, trésor, mort qui coûte, fin de partie (F9, export debug) et écran de fin de l'invité avec « Arbre » / retour, `BETWEEN WAVES OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
 dans `$OUT`.
 
 Pour l'export seulement, `run.sh` remplace `signaling_url` de `assets/data/net.json` par

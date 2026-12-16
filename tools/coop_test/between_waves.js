@@ -23,6 +23,8 @@ const MAP_GO = [1090, 830]; // "C'EST PARTI !" on the world map
 // Card screen (3 cards in a row, reroll button under them), measured on the 1280x900 viewport.
 const CARD = [[331, 446], [640, 446], [948, 446]];
 const REROLL = [640, 677];
+const END_TREE = [505, 582]; // « Arbre » on the end screen
+const TREE_BACK = [1148, 856]; // « Retour » of the skill web screen
 const TREASURE = [[365, 485], [640, 485], [913, 485]]; // the three rewards of the treasure screen
 
 
@@ -227,7 +229,6 @@ const grabBoth = (a, an, b, bn) => Promise.all([grab(a, an), grab(b, bn)]);
   await sleep(4000);
   await host.keyboard.press('F8');
   await sleep(300);
-  await grab(host, 'hote-f8-diag');
   const died = await waitLogFast(host, /respawn peer=2/, 20000);
   check(died, 'host logs "[coop] respawn peer=2 gold=.. crystal_hp=.."');
   if (died) {
@@ -237,6 +238,17 @@ const grabBoth = (a, an, b, bn) => Promise.all([grab(a, an), grab(b, bn)]);
     await sleep(6000);
     check(last(host).gold < potBeforeDeath && last(guest).gold === last(host).gold, 'the pot paid, the same on both screens');
   }
+  // ---- The run ends: F9 (mode test) destroys the crystal on the host, the guest sees his end screen ------------
+  await host.keyboard.press('F9');
+    await sleep(5000); // the screen is there and its level bar has finished filling
+  await grab(guest, 'invite-ecran-de-fin');
+  await grab(host, 'hote-ecran-de-fin');
+  await click(guest, END_TREE);
+  await sleep(1500);
+  await grab(guest, 'invite-ecran-de-fin-arbre');
+  await click(guest, TREE_BACK);
+  await sleep(1500);
+  await grab(guest, 'invite-ecran-de-fin-retour');
   await browser.close();
   console.log(failures === 0 ? 'BETWEEN WAVES OK' : `BETWEEN WAVES FAIL (${failures})`);
   process.exit(failures === 0 ? 0 : 1);
