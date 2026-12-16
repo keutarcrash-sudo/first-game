@@ -194,6 +194,19 @@ func reduce_cooldown(slot: StringName, seconds: float) -> void:
 	cooldowns_changed.emit()
 
 
+## Restarts every unlocked slot at its full cooldown, cards included (a hero's return in coop:
+## its abilities come back in recharge). A locked slot stays at 0. Emits [signal cooldowns_changed].
+func start_all_cooldowns() -> void:
+	for slot: StringName in _abilities:
+		if not is_unlocked(slot):
+			continue
+		var def: AbilityDef = _abilities[slot]
+		var factor: float = _modifiers.ability_cooldown_factor(def.id) * _modifiers.ability_cooldown_global_factor()
+		_cooldowns[slot] = def.cooldown * maxf(factor, PlayerModifiers.MIN_COOLDOWN_FACTOR)
+		_cooldown_totals[slot] = _cooldowns[slot]
+	cooldowns_changed.emit()
+
+
 ## The first of A, E, R that exists and is still locked; [code]&""[/code] when none.
 func next_locked_slot() -> StringName:
 	for slot: StringName in AbilityCatalog.UNLOCK_SLOTS:

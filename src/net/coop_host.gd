@@ -17,6 +17,10 @@ extends CoopNetBase
 ## Emitted when the hero of guest [param peer_id] reached 0 HP (it respawns right after).
 signal guest_hero_died(peer_id: int)
 
+## Emitted when the hero of [param peer_id] (the host's own included) came back at the crystal and
+## the team paid for it: [param gold] from the pot and [param crystal_hp] hit points of the crystal.
+signal respawn_paid(peer_id: int, gold: int, crystal_hp: float)
+
 ## Emitted when guest [param hero] left the game (before it is freed): its caster can go too.
 signal guest_left(hero: Hero)
 
@@ -77,6 +81,9 @@ var _last_path: PackedVector2Array = PackedVector2Array()
 var _last_snapshot_ms: int = -1
 var _log_elapsed := 0.0
 var _ended := false
+var _rules: CoopRules  # Prices and waits of the co-op (optional: without it a return is free).
+var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
+var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
 var _result_wave := 0
 var _clock: Callable = Callable()
@@ -113,6 +120,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_enemy_types = world.get("enemy_types")
 	_caster_for = world.get("caster_for", Callable())
 	_web = world.get("web") as SkillWeb
+	_rules = world.get("rules") as CoopRules
 	_enemies_parent = world.get("enemies_parent")
 	_towers_parent = world.get("towers_parent")
 	_hazards_parent = world.get("hazards")
@@ -124,6 +132,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	var ranks: Array[int] = []
 	for player: Dictionary in players:
 		ranks.append(int(player["peer_id"]))
+		_names[int(player["peer_id"])] = str(player.get("name", ""))
 	ranks.sort()
 	if _enemy_types != null:
 		var index := 0
@@ -187,11 +196,22 @@ func guest_peers() -> Array[int]:
 	return result
 
 
+## The pseudo of [param peer_id] as given at the lobby (empty when unknown).
+func name_of(peer_id: int) -> String:
+	return str(_names.get(peer_id, ""))
+
+
 ## The hero of guest [param peer_id], or null.
 func hero_of(peer_id: int) -> Hero:
 	if not _guests.has(peer_id):
 		return null
 	return _guests[peer_id]["hero"] as Hero
+
+
+## How many heroes died so far in this game (the whole team, the host included): each death
+## moves the price of the next return one step up.
+func deaths() -> int:
+	return _deaths
 
 
 ## Tells the guests the crystal path of the wave being prepared (kept to be resent to a guest that
@@ -532,7 +552,19 @@ func _on_hero_died(hero: Hero, peer_id: int) -> void:
 func _respawn(hero: Hero, peer_id: int) -> void:
 	if not is_instance_valid(hero) or _ended:
 		return
+	var paid: Dictionary = _pay_for_return()
+	if _ended:
+		return  # The crystal could not pay: defeat, nobody comes back.
 	hero.revive(RESPAWN_FRACTION)
+	var caster: AbilityCaster = _caster_of(hero)
+	if caster != null:
+		caster.start_all_cooldowns()
+	if not paid.is_empty():
+		var gold: int = paid["gold"]
+		var crystal_hp: float = paid["crystal_hp"]
+		print("[coop] respawn peer=%d gold=%d crystal_hp=%.1f" % [peer_id, gold, crystal_hp])
+		respawn_paid.emit(peer_id, gold, crystal_hp)
+		_send_event(&"respawn_paid", [peer_id, gold, crystal_hp])
 	var at: Vector2 = _respawn_position(hero, 0)
 	hero.global_position = at
 	if _guests.has(peer_id):
@@ -540,6 +572,20 @@ func _respawn(hero: Hero, peer_id: int) -> void:
 		guest["last_pos"] = at
 		guest["last_ms"] = _now_ms()
 	_send_event(&"hero_respawned", [peer_id, at.x, at.y])
+
+
+## Takes the price of the next return: the pot pays what it can, the crystal the rest (its damage
+## factor ignored). Returns {gold, crystal_hp}, empty when there are no rules. May end the run.
+func _pay_for_return() -> Dictionary:
+	if _rules == null:
+		return {}
+	var pot: int = _state.gold
+	var price: int = RespawnCost.price(_deaths, pot, _rules)
+	_deaths += 1
+	var paid: Dictionary = RespawnCost.split(price, pot, _rules)
+	_state.spend_gold(int(paid["gold"]))
+	_crystal.pay_hp(float(paid["crystal_hp"]))
+	return paid
 
 
 func _respawn_position(hero: Hero, slot: int) -> Vector2:

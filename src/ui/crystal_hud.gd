@@ -65,6 +65,7 @@ const BANNER_FADE_SECONDS := 0.2
 var _hp_bar: HeroHealthBar
 var _info_label: Label
 var _gold_bounce_tween: Tween
+var _pot_label := false  # Co-op: « CAGNOTTE » instead of « Or ».
 var _prompt_label: Label
 var _state: GameState
 var _build_box: HBoxContainer
@@ -369,6 +370,13 @@ func set_guest_mode(enabled: bool) -> void:
 		_refresh_info()
 
 
+## Co-op: the gold line reads « CAGNOTTE » (the team's pot) instead of « Or ». Off by default (solo unchanged).
+func set_pot_label(coop: bool) -> void:
+	_pot_label = coop
+	if _state != null:
+		_refresh_info()
+
+
 ## Shows the crystal's hit points and keeps them up to date. Call after the crystal's setup.
 func bind(crystal: Crystal) -> void:
 	_on_health_changed(crystal.current_hp, crystal.max_hp)
@@ -511,7 +519,7 @@ func _refresh_info() -> void:
 		_ability_bar.visible = _state.phase == GameState.Phase.COMBAT and not _guest_mode
 	if _stats_panel != null:
 		_stats_panel.visible = _stats_visible() and not _guest_mode
-	_info_label.text = "%s · Or %d · %s" % [_wave_text(), _state.gold, phase_name]
+	_info_label.text = "%s · %s %d · %s" % [_wave_text(), "CAGNOTTE" if _pot_label else "Or", _state.gold, phase_name]
 	var prompt: String = "Construction — Espace : lancer la vague %d" % (_state.waves_completed + 1)
 	if _wave_preview != "":
 		prompt = _wave_preview

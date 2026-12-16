@@ -13,6 +13,15 @@ extends Node
 const NODE_NAME := &"CoopNet"
 
 
+## The banner shown on every screen when a hero comes back: « Pseudo revient : −N or », plus
+## « · −M PV cristal » when the crystal paid ([param crystal_hp] is rounded for display).
+static func respawn_text(player_name: String, gold: int, crystal_hp: float) -> String:
+	var text: String = "%s revient : −%d or" % [player_name, gold]
+	if crystal_hp > 0.0:
+		text += " · −%d PV cristal" % roundi(crystal_hp)
+	return text
+
+
 ## Host to guests, 20 times a second: [method WorldSnapshot.to_wire] of the world.
 @rpc("authority", "call_remote", "unreliable_ordered")
 func _snapshot(data: Array) -> void:

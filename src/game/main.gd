@@ -41,6 +41,7 @@ const ENEMY_TYPES_PATH := "res://assets/data/enemy_types.json"
 const IMPACT_PATH := "res://assets/data/impact.json"
 const WORLD_MAP_PATH := "res://assets/data/world_map.json"
 const ITEMS_PATH := "res://assets/data/items.json"
+const COOP_RULES_PATH := "res://assets/data/coop.json"
 const ABILITY_BAR_PATH := "res://assets/data/ability_bar.json"
 const DAMAGE_NUMBERS_PATH := "res://assets/data/damage_numbers.json"
 const CURSOR_PATH := "res://assets/data/cursor.json"
@@ -124,6 +125,7 @@ var _gold_fx: GoldPickupFx
 var _designator: TargetDesignator  # The enemy designation (host clicks and, in co-op, the guests').
 var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
+var _coop_rules: CoopRules  # Loaded the first time a co-op host starts (never in solo).
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
 @onready var _towers: Node2D = $Towers
@@ -442,7 +444,8 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 			if spec.id == my_spec_id:
 				_start_menu.visible = false
 				_on_spec_chosen(spec)
-				start_coop_host(players)
+				if start_coop_host(players) == null:
+					_abort_coop("Règles de la coop illisibles : la partie ne peut pas démarrer", "Main: the co-op rules could not be loaded (%s)." % COOP_RULES_PATH)
 				return
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: unknown hero '%s' for the co-op host." % my_spec_id)
 	elif start_coop_guest(my_peer_id, my_spec_id, players) == null:
@@ -460,6 +463,11 @@ func _abort_coop(message: String, log_message: String) -> void:
 	_lobby.visible = false
 	get_tree().paused = true
 	_death_screen.open_guest(message, -1)
+
+
+## A hero came back at the crystal and the team paid: the banner of the host's screen.
+func _on_respawn_paid(peer_id: int, gold: int, crystal_hp: float) -> void:
+	_hud.show_banner(CoopNetBase.respawn_text(_coop_host.name_of(peer_id), gold, crystal_hp))
 
 
 ## The co-op link ended during the game (the host left, or the connection dropped): a guest sees the
@@ -948,6 +956,10 @@ func _on_crystals_given() -> void:
 func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	if _coop_host != null or _hero_stats == null:
 		return _coop_host
+	if _coop_rules == null:
+		_coop_rules = CoopRules.load_from(COOP_RULES_PATH)
+	if _coop_rules == null:
+		return null
 	_coop_host = CoopHost.new()
 	add_child(_coop_host)
 	_coop_host.setup({
@@ -967,8 +979,11 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"caster_for": caster_for,
 		"designator": _designator,
 		"team_colors": _team_colors,
+		"rules": _coop_rules,
 	}, players)
 	_coop_host.guest_left.connect(_on_guest_left)
+	_coop_host.respawn_paid.connect(_on_respawn_paid)
+	_hud.set_pot_label(true)
 	return _coop_host
 
 
@@ -1004,6 +1019,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		_cheats.queue_free()
 		_cheats = null
 	_hud.set_guest_mode(true)
+	_hud.set_pot_label(true)
 	# The local hero: its weapon, shots visual only (set by the guest node), abilities not equipped.
 	var spec_sheet: SpriteSheet = _sheet_for(_visuals.hero_sheet(spec.id))
 	if spec_sheet != null:
@@ -1026,6 +1042,8 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	guest.set_players(players)
+	guest.respawn_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.

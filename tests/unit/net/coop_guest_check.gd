@@ -194,6 +194,16 @@ func _run() -> String:
 	if hero.global_position.distance_to(Vector2(800.0, 600.0)) > 1.0:
 		return "own respawn teleports"
 
+	# respawn_paid: the banner text on every screen, with the crystal part only when it paid.
+	var banners: Array[String] = []
+	guest.respawn_announced.connect(func(text: String) -> void: banners.append(text))
+	guest.set_players([{"peer_id": OTHER_PEER, "name": "Zoé"}] as Array[Dictionary])
+	guest._on_event(&"respawn_paid", [OTHER_PEER, 40, 0.0])
+	guest._on_event(&"respawn_paid", [OTHER_PEER, 12, 7.5])
+	guest._on_event(&"respawn_paid", [OTHER_PEER])  # Malformed: ignored.
+	if banners != ["Zoé revient : −40 or", "Zoé revient : −12 or · −8 PV cristal"]:
+		return "respawn banners: %s" % str(banners)
+
 	# A local hero at 0 HP in a snapshot dies on the guest: death clip, no input, no shot, until hero_respawned.
 	guest._on_snapshot(_snap(1200, GameState.Phase.COMBAT, 3, 90, 350.0, 0.0).to_wire())
 	if not hero.is_dead():

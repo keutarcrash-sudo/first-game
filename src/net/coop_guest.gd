@@ -13,6 +13,9 @@ extends CoopNetBase
 ## The run is over (the crystal fell). Relayed from the host's [code]run_ended[/code] event.
 signal run_ended(victory: bool, wave_number: int)
 
+## A hero came back at the crystal and the team paid for it: [param text] is the banner to show.
+signal respawn_announced(text: String)
+
 ## The host has been silent for [constant LOST_MS]: it most likely left (or its tab sleeps).
 signal host_silent
 
@@ -69,6 +72,7 @@ var _resyncs := 0
 var _lost_emitted := false
 var _visual_bullets: Array[HeroBullet] = []
 var _caster: AbilityCaster
+var _names: Dictionary = {}  # peer_id -> pseudo (from the lobby's players)
 var _fx_nodes: Dictionary = {}  # fx id -> visual copy
 var _fx_root: Node2D  # Enemies parent of the copies: always childless, so a copy can hurt nothing.
 var _fx_count := 0
@@ -151,6 +155,12 @@ func designate_at(point: Vector2) -> bool:
 		return false
 	send_designate(id)
 	return true
+
+
+## Gives the guest the pseudos of the players ([method LobbyState.players] entries), for the banners.
+func set_players(players: Array[Dictionary]) -> void:
+	for player: Dictionary in players:
+		_names[int(player["peer_id"])] = str(player.get("name", ""))
 
 
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.
@@ -447,6 +457,8 @@ func _on_event(event_name: StringName, args: Array) -> void:
 				_hero.set_dead_state(false)
 				_hero.cancel_dash()
 				_hero.set_remote_position(Vector2(float(args[1]), float(args[2])))
+		&"respawn_paid":
+			_on_respawn_paid(args)
 		&"cast_rejected":
 			if args.size() >= 2 and is_instance_valid(_caster):
 				_caster.correct_cooldown(StringName(args[0]), float(args[1]))
@@ -524,6 +536,17 @@ func _apply_hero(rows: Array) -> void:
 		if hp <= 0.0:
 			_hero.set_dead_state(true)  # Alive again only on hero_respawned.
 		return
+
+
+## [code]respawn_paid(peer_id, gold, crystal_hp)[/code]: the banner, and this guest's own abilities
+## restart their cooldowns when it is its hero that came back.
+func _on_respawn_paid(args: Array) -> void:
+	if args.size() < 3:
+		return
+	var peer_id: int = int(args[0])
+	if peer_id == _peer_id() and is_instance_valid(_caster):
+		_caster.start_all_cooldowns()
+	respawn_announced.emit(respawn_text(str(_names.get(peer_id, "")), int(args[1]), float(args[2])))
 
 
 ## [code]shot(peer_or_0, kind, x, y, dir_x, dir_y, speed, range, color)[/code]: a visual bullet,

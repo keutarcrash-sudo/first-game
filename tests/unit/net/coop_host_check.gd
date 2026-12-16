@@ -13,6 +13,7 @@ const CARDS_PATH := "res://assets/data/cards.json"
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
 const TOWERS_PATH := "res://assets/data/towers.json"
 const WEB_PATH := "res://assets/data/skill_web.json"
+const COOP_PATH := "res://assets/data/coop.json"
 ## Archer web nodes: from the start to the crystal max HP (+10), the starting gold (+15) and the
 ## move speed (+3 %) nodes, each in a chain linked to the start.
 const PROFILE_NODES: Array[String] = ["ar_critique_1", "ar_critique_2", "ar_cadence_1", "ar_cadence_2", "ce_prix_tours", "ce_cristal_1", "ce_bourse_1", "ce_peau_dure", "ce_pas_leger"]
@@ -170,7 +171,24 @@ func _run() -> String:
 	host_branch.add_child(designator)
 	designator.setup(state, enemies, tower_stats)
 	var team_colors: PackedColorArray = NetConfig.default_team_colors()
+	var coop_rules: CoopRules = CoopRules.load_from(COOP_PATH)
+	if coop_rules == null or abilities == null:
+		return "load coop rules"
+	var casters: Dictionary = {}  # Hero -> AbilityCaster, made on first use
+	var caster_for: Callable = func(hero: Hero) -> AbilityCaster:
+		if not casters.has(hero):
+			var caster := AbilityCaster.new()
+			host_branch.add_child(caster)
+			caster.setup(state, hero, enemies, _bullets, _field, PlayerModifiers.new(_rules), _rules)
+			caster.set_remote(true)
+			caster.set_local_feedback(false)
+			caster.equip(abilities.for_spec("archer"))
+			casters[hero] = caster
+		return casters[hero]
+	var pays: Array = []
+	host.respawn_paid.connect(func(peer: int, gold: int, crystal_hp: float) -> void: pays.append([peer, gold, crystal_hp]))
 	host.setup({
+		"rules": coop_rules, "caster_for": caster_for,
 		"designator": designator, "team_colors": team_colors,
 		"roster": roster, "crystal": crystal, "state": state, "gold_field": gold_field,
 		"hero_factory": _make_hero, "enemies_parent": enemies, "towers_parent": towers,
@@ -378,6 +396,11 @@ func _run() -> String:
 	if guest.count(&"run_ended") != 0:
 		return "a hero death does not end the run"
 
+	# A death costs the team (coop 3): the pot pays first, the crystal only bleeds for what is missing.
+	var pay_failed: String = await _check_death_cost(host, guest, state, crystal, guest_hero, host_hero, casters, pays, guest_id, coop_rules)
+	if not pay_failed.is_empty():
+		return pay_failed
+
 	# The crystal falling ends the run.
 	state.wave_number = 4
 	crystal.take_damage(1000000.0)
@@ -387,10 +410,11 @@ func _run() -> String:
 		return "run_ended: %s" % str(ended)
 	# A guest that becomes ready later gets the stored result, not the current wave.
 	state.wave_number = 9
+	var ends_before: int = guest.count(&"run_ended")
 	host._guests[guest_id]["ready"] = false
 	guest.send_ready()
 	await _wait(0.3)
-	if guest.count(&"run_ended") != 2 or guest.last(&"run_ended") != [false, 4]:
+	if guest.count(&"run_ended") != ends_before + 1 or guest.last(&"run_ended") != [false, 4]:
 		return "late-ready guest gets the stored result: %s" % str(guest.last(&"run_ended"))
 	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
 
@@ -498,6 +522,89 @@ func _check_profile(host: CoopHost, guest: RecordingGuest, host_hero: Hero, gues
 		return "second profile ignored"
 	if web.placed_ids("archer", SaveProgress.new()).size() != 1:
 		return "web sanity"
+	return ""
+
+
+## The cost of a death: price from the pot, crystal bleeding for the rest (ignoring its damage
+## factor), the cooldowns restarted, a single defeat, nobody back after it.
+func _check_death_cost(host: CoopHost, guest: RecordingGuest, state: GameState, crystal: Crystal, guest_hero: Hero, host_hero: Hero, casters: Dictionary, pays: Array, guest_id: int, rules: CoopRules) -> String:
+	if host.deaths() != 1:
+		return "deaths counts the first death: %d" % host.deaths()
+	if pays.is_empty() or pays[0][0] != guest_id or pays[0][2] != 0.0:
+		return "first death paid by the pot alone: %s" % str(pays)
+	var pot_before: int = int(pays[0][1]) + state.gold  # The profile may have added gold.
+	if pays[0][1] != RespawnCost.price(0, pot_before, rules):
+		return "first death priced on the pot: %s of %d" % [str(pays[0]), pot_before]
+	# Reset the scene: death number 0 again, a pot of 200.
+	host._deaths = 0
+	pays.clear()
+	state.gold = 200
+	crystal.set_damage_factor(0.5)
+	var crystal_before: float = crystal.current_hp
+	var guest_caster: AbilityCaster = casters[guest_hero]
+	guest_caster.unlock(&"r")
+	guest_caster.correct_cooldown(&"r", 0.0)
+	var log_before: int = guest.count(&"respawn_paid")
+	await _wait(1.5)  # The hit invulnerability of the first death is over.
+	guest_hero.hurt(1000.0)
+	await _wait(0.4)
+	if state.gold != 160 or crystal.current_hp != crystal_before:
+		return "pot pays 40, crystal untouched: gold %d crystal %f" % [state.gold, crystal.current_hp]
+	if pays != [[guest_id, 40, 0.0]] or guest.last(&"respawn_paid") != [guest_id, 40, 0.0] or guest.count(&"respawn_paid") != log_before + 1:
+		return "respawn_paid: %s / %s" % [str(pays), str(guest.last(&"respawn_paid"))]
+	if guest_caster.cooldown_left(&"r") <= 0.0:
+		return "the returning hero's abilities recharge"
+	if guest_hero.is_dead():
+		return "paid return revives"
+	# Second death of the game (the host's hero): 35 % of 160.
+	await _wait(1.5)
+	host_hero.hurt(1000.0)
+	await _wait(0.4)
+	if state.gold != 104 or pays.back() != [1, 56, 0.0]:
+		return "second death -56: gold %d %s" % [state.gold, str(pays.back())]
+	if host.deaths() != 2:
+		return "deaths counts two"
+	# An empty pot: the crystal bleeds, at 0.5 HP per gold, the damage factor ignored.
+	state.gold = 0
+	await _wait(1.5)
+	guest_hero.hurt(1000.0)
+	await _wait(0.4)
+	var expected: float = rules.respawn_min_gold * rules.crystal_hp_per_gold
+	if pays.back() != [guest_id, 0, expected] or absf(crystal_before - crystal.current_hp - expected) > 0.001:
+		return "empty pot: crystal pays %f (got %f)" % [expected, crystal_before - crystal.current_hp]
+	# Pot 4 and crystal at 3 HP: the pot empties, the crystal falls once, nobody returns.
+	state.gold = 4
+	crystal.current_hp = 3.0
+	state.wave_number = 4
+	var destroyed: Array[int] = [0]
+	crystal.destroyed.connect(func() -> void: destroyed[0] += 1)
+	var respawns: int = guest.count(&"hero_respawned")
+	var ends: int = guest.count(&"run_ended")
+	await _wait(1.5)
+	guest_hero.hurt(1000.0)
+	await _wait(0.4)
+	if state.gold != 0 or destroyed[0] != 1 or guest.count(&"run_ended") != ends + 1:
+		return "defeat once: gold %d destroyed %d" % [state.gold, destroyed[0]]
+	if guest.count(&"hero_respawned") != respawns or not guest_hero.is_dead():
+		return "nobody returns after the defeat"
+	# Two heroes down in the same frame, crystal at 6 HP, empty pot: the first pays 7.5 and loses; the
+	# second does not return. (The run is declared open again for the case.)
+	host._ended = false
+	crystal.current_hp = 6.0
+	state.gold = 0
+	guest_hero.revive(1.0)
+	host_hero.revive(1.0)
+	await _wait(1.5)  # The hit invulnerability is over.
+	respawns = guest.count(&"hero_respawned")
+	ends = guest.count(&"run_ended")
+	destroyed[0] = 0
+	host_hero.hurt(1000.0)
+	guest_hero.hurt(1000.0)
+	await _wait(0.4)
+	if destroyed[0] != 1 or guest.count(&"run_ended") != ends + 1:
+		return "same-frame deaths: one defeat (%d)" % destroyed[0]
+	if guest.count(&"hero_respawned") != respawns or not guest_hero.is_dead() or not host_hero.is_dead():
+		return "same-frame deaths: nobody returns"
 	return ""
 
 

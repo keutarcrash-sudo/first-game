@@ -122,6 +122,22 @@ func _run() -> String:
 		return "remote dash does not move"
 	hero.cancel_dash()
 
+	# A respawn restarts every unlocked slot's cooldown at its full value; a locked slot stays at 0.
+	caster.correct_cooldown(&"r", 0.0)
+	caster.correct_cooldown(&"a", 0.0)
+	var changes: Array[int] = [0]
+	caster.cooldowns_changed.connect(func() -> void: changes[0] += 1)
+	caster.start_all_cooldowns()
+	if changes[0] < 1:
+		return "start_all_cooldowns emits cooldowns_changed"
+	for slot: StringName in [&"r", &"a"]:
+		if caster.cooldown_left(slot) <= 0.0 or absf(caster.cooldown_total(slot) - caster.cooldown_left(slot)) > 0.001:
+			return "start_all_cooldowns: %s at full cooldown" % slot
+	if caster.is_unlocked(&"e") or caster.cooldown_left(&"e") != 0.0:
+		return "start_all_cooldowns leaves a locked slot at 0"
+	caster.correct_cooldown(&"r", 0.0)
+	caster.correct_cooldown(&"a", 0.0)
+
 	# Prediction mode (coop guest): the sender is called, nothing else happens (no ultimate boost).
 	var sent: Array = []
 	var ultimates: Array[Vector2] = []

@@ -120,9 +120,22 @@ func set_damage_factor(factor: float) -> void:
 
 ## Removes [param amount] × the damage factor hit points. Ignored once the crystal is destroyed.
 func take_damage(amount: float) -> void:
+	_lose_hp(amount * _damage_factor)
+
+
+## Pays [param amount] hit points as the price of a hero's return (coop): unlike
+## [method take_damage] the damage factor does not apply. Reaching 0 destroys the crystal
+## as a hit would. A non-positive amount or a destroyed crystal is ignored.
+func pay_hp(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	_lose_hp(amount)
+
+
+func _lose_hp(amount: float) -> void:
 	if current_hp <= 0.0:
 		return
-	current_hp = maxf(current_hp - amount * _damage_factor, 0.0)
+	current_hp = maxf(current_hp - amount, 0.0)
 	health_changed.emit(current_hp, max_hp)
 	if current_hp <= 0.0:
 		stop()
