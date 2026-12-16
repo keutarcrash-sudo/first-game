@@ -7,6 +7,18 @@ extends SceneTree
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
 const COOP_PATH := "res://assets/data/coop.json"
+const ITEMS_PATH := "res://assets/data/items.json"
+const RARITIES_PATH := "res://assets/data/card_rarities.json"
+const SPECS_PATH := "res://assets/data/specializations.json"
+const ABILITIES_PATH := "res://assets/data/abilities.json"
+
+
+## A shop screen that draws nothing (the check has no tree).
+class StubShop:
+	extends ShopScreen
+
+	func refresh(_gold: int, _crystal_full: bool) -> void:
+		pass
 
 
 func _init() -> void:
@@ -108,8 +120,67 @@ func _run() -> String:
 	if not host_mods.team_owns_item("tresor") or host_mods.crystal_damage_factor() >= 1.0 or not guest_mods.owns_item("tresor") or host_mods.owns_item("tresor"):
 		return "item: team effect on the host, ownership for the evolutions, item on the guest"
 	var wired: String = _check_wiring(main, stats, procs)
+	if wired.is_empty():
+		wired = _check_rest_and_shop(main, procs, host_hero, guest_hero, host_mods, guest_mods)
 	main.free()
 	return wired
+
+
+## The rest heals every hero of the team by the fraction of its own maximum; the shop gives to the host.
+func _check_rest_and_shop(main: Node, procs: ProcRules, host_hero: Hero, guest_hero: Hero, host_mods: PlayerModifiers, guest_mods: PlayerModifiers) -> String:
+	var rarities: CardRarities = CardRarities.load_from_file(RARITIES_PATH)
+	var specs: SpecializationCatalog = SpecializationCatalog.load_from_file(SPECS_PATH, procs)
+	var abilities: AbilityCatalog = AbilityCatalog.load_from_file(ABILITIES_PATH, specs)
+	var items: ItemCatalog = ItemCatalog.load_from_file(ITEMS_PATH, rarities, specs, procs, abilities)
+	if items == null:
+		return "load items"
+	var roster := HeroRoster.new()
+	roster.add(host_hero)
+	roster.add(guest_hero)
+	var state := GameState.new(100)
+	state.begin_map()
+	state.begin_place()
+	var coop_host := CoopHost.new()
+	main.set("_roster", roster)
+	main.set("_state", state)
+	main.set("_item_catalog", items)
+	main.set("_coop_host", coop_host)
+	guest_hero.health().add_max(60.0)
+	var fraction: float = items.rest_hero_heal_fraction
+	host_hero.health().current = 10.0
+	guest_hero.health().current = 10.0
+	if main.call("_heroes_full"):
+		return "the rest sees hurt heroes"
+	main.call("_on_rest_hero_chosen")
+	var host_max: float = host_hero.health().max_hp
+	var guest_max: float = guest_hero.health().max_hp
+	if absf(host_hero.health().current - minf(10.0 + host_max * fraction, host_max)) > 0.01:
+		return "the rest heals the host's hero: %f" % host_hero.health().current
+	if absf(guest_hero.health().current - minf(10.0 + guest_max * fraction, guest_max)) > 0.01:
+		return "the rest heals the guest's hero by its own maximum: %f" % guest_hero.health().current
+	if state.phase != GameState.Phase.BUILD:
+		return "the rest ends the place"
+	host_hero.health().current = host_max
+	guest_hero.health().current = guest_max - 1.0
+	if main.call("_heroes_full"):
+		return "one hurt hero: the rest is not full"
+	guest_hero.health().current = guest_max
+	if not main.call("_heroes_full"):
+		return "every hero full: the rest is full"
+	# The shop is the host's: the item goes to his hero, paid by the pot.
+	var shop := StubShop.new()
+	main.set("_shop_screen", shop)
+	main.set("_crystal", Crystal.new())
+	state.add_gold(1000)
+	var item: ItemDef = items.all()[0]
+	var gold_before: int = state.gold
+	main.call("_on_item_bought", item)
+	if not host_mods.owns_item(item.id) or guest_mods.owns_item(item.id) or state.gold >= gold_before:
+		return "a purchase goes to the host's hero and the pot pays"
+	main.set("_coop_host", null)
+	coop_host.free()
+	shop.free()
+	return ""
 
 
 ## Regeneration of a guest hero over a simulated wave, then a guest that leaves: its freed hero

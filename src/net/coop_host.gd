@@ -28,6 +28,21 @@ signal card_round_done
 ## his offer, the caller applies it and closes his screen.
 signal host_choice_expired(card_id: String)
 
+## Emitted once when every awaited player has taken his treasure (or was decided for, or left).
+signal treasure_round_done
+
+## Emitted when the host's own treasure pick was not made in time: [param id] is the first of his
+## offer (an item id, or the plan's), the caller applies it and closes his screen.
+signal host_treasure_expired(id: String)
+
+## Emitted when the treasure of guest [param peer_id] had nothing to offer and [param gold] went to
+## the pot instead (the caller shows the banner).
+signal treasure_fallback(peer_id: int, gold: int)
+
+## Emitted after a reroll of a guest: the pot changed, so the host's own reroll button must be
+## refreshed (the other guests are told here).
+signal pot_spent_in_round
+
 ## Emitted each time the awaited players change; [param pending] are their peer ids (1 = the host).
 signal card_round_waiting(pending: Array[int])
 
@@ -104,7 +119,12 @@ var _tower_fx_sent: Dictionary = {}  # net id -> [last state sent, msec of that 
 var _card_pool_factory: Callable = Callable()  # Callable(hero, spec_id, progress: SaveProgress) -> CardPool
 var _unlock_card: Callable = Callable()  # Callable(hero) -> CardDef: « Nouvelle compétence » when due, else null.
 var _apply_card: Callable = Callable()  # Callable(hero, card): applies a card taken by a guest.
-var _round := ChoiceRound.new()  # The wait for the cards of the players.
+var _item_pool_factory: Callable = Callable()  # Callable(hero, spec_id) -> ItemPool
+var _treasure_offer: Callable = Callable()  # Callable(hero, ItemPool, CardPool) -> {items: Array[ItemDef], plan: CardDef or null}
+var _apply_item: Callable = Callable()  # Callable(hero, item): applies an item taken by a guest.
+var _treasure_fallback_gold := 0
+var _round_kind: StringName = &"card"  # What the round waits for: &"card" or &"treasure".
+var _round := ChoiceRound.new()  # The wait for the choices of the players (cards, then treasure).
 var _round_active := false
 var _round_deadline_ms := 0
 var _host_offer: Array[CardDef] = []  # What the host's own screen shows.
@@ -141,6 +161,10 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_card_pool_factory = world.get("card_pool_factory", Callable())
 	_unlock_card = world.get("unlock_card", Callable())
 	_apply_card = world.get("apply_card", Callable())
+	_item_pool_factory = world.get("item_pool_factory", Callable())
+	_treasure_offer = world.get("treasure_offer", Callable())
+	_apply_item = world.get("apply_item", Callable())
+	_treasure_fallback_gold = int(world.get("treasure_fallback_gold", 0))
 	_enemies_parent = world.get("enemies_parent")
 	_towers_parent = world.get("towers_parent")
 	_hazards_parent = world.get("hazards")
@@ -177,7 +201,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		slot += 1
 		hero.global_position = _respawn_position(hero, slot)
 		input.aim = hero.global_position
-		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "profiled": false, "spec_id": str(player.get("spec_id", "")), "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS, "roll_until": 0, "roll_speed": 0.0, "pool": _make_pool(hero, str(player.get("spec_id", "")), SaveProgress.new()), "offer": []}
+		_guests[peer_id] = {"hero": hero, "input": input, "last_ms": _now_ms(), "last_pos": hero.global_position, "moving": false, "fresh": true, "ready": false, "profiled": false, "spec_id": str(player.get("spec_id", "")), "slot": slot, "resync_ms": -RESYNC_MIN_MS, "correct_ms": -CORRECTION_MIN_MS, "roll_until": 0, "roll_speed": 0.0, "pool": _make_pool(hero, str(player.get("spec_id", "")), SaveProgress.new()), "offer": [], "items": _make_item_pool(hero, str(player.get("spec_id", ""))), "t_items": [], "t_plan": null}
 		_watch_hero(hero, peer_id)
 		var tag := NameTag.new()
 		tag.name = "NameTag"
@@ -564,6 +588,12 @@ func _log_tick() -> void:
 
 # --- The card of each player (coop 3) -------------------------------------------------------------------
 
+func _make_item_pool(hero: Hero, spec_id: String) -> ItemPool:
+	if not _item_pool_factory.is_valid():
+		return null
+	return _item_pool_factory.call(hero, spec_id) as ItemPool
+
+
 func _make_pool(hero: Hero, spec_id: String, progress: SaveProgress) -> CardPool:
 	if not _card_pool_factory.is_valid():
 		return null
@@ -594,18 +624,24 @@ func begin_card_round(host_offer: Array[CardDef]) -> void:
 			continue
 		peers.append(peer_id)
 		offers[peer_id] = _ids_of(offer)
-	_round.begin(peers, offers)
-	_round_active = true
-	_round_deadline_ms = 0 if _rules == null else _now_ms() + roundi(_rules.choice_timeout_seconds * 1000.0)
+	_start_round(&"card", peers, offers)
 	for peer_id: int in peers:
 		if peer_id != 1:
 			_send_offer(peer_id)
 	_after_round_change()
 
 
+## Starts waiting for [param peers] (each with its [param offers] ids) for a round of [param kind].
+func _start_round(kind: StringName, peers: Array[int], offers: Dictionary) -> void:
+	_round_kind = kind
+	_round.begin(peers, offers)
+	_round_active = true
+	_round_deadline_ms = 0 if _rules == null else _now_ms() + roundi(_rules.choice_timeout_seconds * 1000.0)
+
+
 ## The host chose [param card_id] from his offer (the caller applied it). Ignored when he is not awaited.
 func host_chose(card_id: String) -> void:
-	if _round_active and _round.resolve(1, card_id):
+	if _round_active and _round_kind == &"card" and _round.resolve(1, card_id):
 		_after_round_change()
 
 
@@ -613,6 +649,17 @@ func host_chose(card_id: String) -> void:
 func host_rerolled(offer: Array[CardDef]) -> void:
 	_host_offer = offer.duplicate()
 	_round.set_offer(1, _ids_of(offer))
+	_refresh_other_offers(1)
+
+
+## The pot changed with a reroll: every other awaited guest gets his offer again (same cards, his
+## new [code]can_reroll[/code]).
+func _refresh_other_offers(except_peer: int) -> void:
+	if not _round_active or _round_kind != &"card":
+		return
+	for peer_id: int in _round.pending():
+		if peer_id != 1 and peer_id != except_peer and _guests.has(peer_id):
+			_send_offer(peer_id)
 
 
 func _unlock_card_of(guest: Dictionary) -> CardDef:
@@ -641,11 +688,16 @@ func _on_guest_choice(peer_id: int, kind: StringName, payload: Array) -> void:
 
 
 func _accept_choice(peer_id: int, kind: StringName, payload: Array) -> bool:
-	if not _round_active or _state.phase != GameState.Phase.CARD_CHOICE or not _guests.has(peer_id):
+	var phase: GameState.Phase = GameState.Phase.CARD_CHOICE if _round_kind == &"card" else GameState.Phase.PLACE
+	if not _round_active or _state.phase != phase or not _guests.has(peer_id):
 		return false
 	var guest: Dictionary = _guests[peer_id]
 	if not guest["ready"] or not _round.pending().has(peer_id):
 		return false
+	if _round_kind == &"treasure":
+		if (kind != &"treasure_item" and kind != &"treasure_plan") or payload.size() != 1 or not payload[0] is String:
+			return false
+		return _take_treasure(peer_id, kind, str(payload[0]))
 	match kind:
 		&"card":
 			if payload.size() != 1 or not payload[0] is String:
@@ -683,6 +735,8 @@ func _reroll(peer_id: int) -> bool:
 	guest["offer"] = offer
 	_round.set_offer(peer_id, _ids_of(offer))
 	_send_offer(peer_id)
+	_refresh_other_offers(peer_id)
+	pot_spent_in_round.emit()
 	return true
 
 
@@ -694,7 +748,12 @@ func _expire_round() -> void:
 		if card_id.is_empty():
 			continue
 		print("[coop] choice peer=%d kind=timeout ok=true" % peer_id)
-		if peer_id == 1:
+		if _round_kind == &"treasure":
+			if peer_id == 1:
+				host_treasure_expired.emit(card_id)
+			elif _guests.has(peer_id):
+				_apply_treasure_to_guest(peer_id, card_id)
+		elif peer_id == 1:
 			host_choice_expired.emit(card_id)
 		elif _guests.has(peer_id):
 			_apply_to_guest(peer_id, card_id)
@@ -710,7 +769,107 @@ func _after_round_change() -> void:
 	_send_event(&"waiting", [pending])
 	if _round.is_done():
 		_round_active = false
-		card_round_done.emit()
+		if _round_kind == &"treasure":
+			treasure_round_done.emit()
+		else:
+			card_round_done.emit()
+
+
+# --- The treasure of each player (coop 3) ---------------------------------------------------------------
+
+## Starts the treasure of every player: each ready guest gets an offer drawn from his own item pool
+## (plus a « Plans » card sometimes) and is told ([code]treasure_offered[/code]); a guest with nothing
+## to take gives [member _treasure_fallback_gold] to the pot and is not awaited ([signal treasure_fallback]).
+## [param host_offer] are the ids of what the host's own screen shows (empty: he is not awaited).
+## The wait ends with [signal treasure_round_done], after [member CoopRules.choice_timeout_seconds] at most.
+func begin_treasure_round(host_offer: Array) -> void:
+	var peers: Array[int] = []
+	var offers: Dictionary = {}
+	if not host_offer.is_empty():
+		peers.append(1)
+		offers[1] = host_offer.duplicate()
+	for peer_id: int in _ready_peers():
+		var guest: Dictionary = _guests[peer_id]
+		var drawn: Dictionary = _draw_treasure(guest)
+		var items: Array[ItemDef] = drawn["items"]
+		var plan: CardDef = drawn["plan"]
+		guest["t_items"] = items
+		guest["t_plan"] = plan
+		if items.is_empty() and plan == null:
+			_state.add_gold(_treasure_fallback_gold)
+			treasure_fallback.emit(peer_id, _treasure_fallback_gold)
+			continue
+		var ids: Array = []
+		for item: ItemDef in items:
+			ids.append(item.id)
+		if plan != null:
+			ids.append(plan.id)
+		peers.append(peer_id)
+		offers[peer_id] = ids
+	_start_round(&"treasure", peers, offers)
+	for peer_id: int in peers:
+		if peer_id != 1:
+			var guest: Dictionary = _guests[peer_id]
+			var plan: CardDef = guest["t_plan"]
+			var item_ids: Array = []
+			for item: ItemDef in guest["t_items"]:
+				item_ids.append(item.id)
+			_event.rpc_id(peer_id, &"treasure_offered", [item_ids, "" if plan == null else plan.id])
+	_after_round_change()
+
+
+func _draw_treasure(guest: Dictionary) -> Dictionary:
+	var empty := {"items": [] as Array[ItemDef], "plan": null}
+	var pool: ItemPool = guest["items"]
+	if pool == null or not _treasure_offer.is_valid():
+		return empty
+	var drawn: Variant = _treasure_offer.call(guest["hero"], pool, guest["pool"])
+	return drawn if drawn is Dictionary else empty
+
+
+## The host took [param id] (an item id, or the plan's) from his offer (the caller applied it).
+## Ignored when he is not awaited.
+func host_chose_treasure(id: String) -> void:
+	if _round_active and _round_kind == &"treasure" and _round.resolve(1, id):
+		_after_round_change()
+
+
+## Resolves a guest's treasure pick: the id must be in his own offer and of the kind he says.
+func _take_treasure(peer_id: int, kind: StringName, id: String) -> bool:
+	var guest: Dictionary = _guests[peer_id]
+	var plan: CardDef = guest["t_plan"]
+	if kind == &"treasure_plan" and (plan == null or plan.id != id):
+		return false
+	if kind == &"treasure_item" and _item_of(guest, id) == null:
+		return false
+	if not _round.resolve(peer_id, id):
+		return false
+	_apply_treasure_to_guest(peer_id, id)
+	_after_round_change()
+	return true
+
+
+static func _item_of(guest: Dictionary, id: String) -> ItemDef:
+	for item: ItemDef in guest["t_items"]:
+		if item.id == id:
+			return item
+	return null
+
+
+## Gives [param id] (an item of his offer, or his plan) to the hero of [param peer_id] and tells everyone.
+## A plan is announced as a card taken, like a card of the choice.
+func _apply_treasure_to_guest(peer_id: int, id: String) -> void:
+	var guest: Dictionary = _guests[peer_id]
+	var item: ItemDef = _item_of(guest, id)
+	var plan: CardDef = guest["t_plan"]
+	if item != null:
+		if _apply_item.is_valid():
+			_apply_item.call(guest["hero"], item)
+		_send_event(&"item_taken", [peer_id, id])
+	elif plan != null and plan.id == id:
+		if _apply_card.is_valid():
+			_apply_card.call(guest["hero"], plan)
+		_send_event(&"card_taken", [peer_id, id])
 
 
 # --- Heroes and the provisional death rule -----------------------------------------------------------

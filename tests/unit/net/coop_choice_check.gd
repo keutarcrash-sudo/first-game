@@ -15,6 +15,7 @@ const RARITIES_PATH := "res://assets/data/card_rarities.json"
 const TOWERS_PATH := "res://assets/data/towers.json"
 const WEB_PATH := "res://assets/data/skill_web.json"
 const COOP_PATH := "res://assets/data/coop.json"
+const ITEMS_PATH := "res://assets/data/items.json"
 const CRYSTAL_AT := Vector2(100.0, 100.0)
 const UNLOCK_PREFIX := "unlock_ability_"
 
@@ -121,7 +122,8 @@ func _run() -> String:
 	var catalog: CardCatalog = CardCatalog.load_from_file(CARDS_PATH, _rules, _specs, rarities, _abilities, tower_stats)
 	var web: SkillWeb = SkillWeb.load_from_file(WEB_PATH, catalog, _specs, _rules, _abilities)
 	var coop_rules: CoopRules = CoopRules.load_from(COOP_PATH)
-	if web == null or coop_rules == null:
+	var items: ItemCatalog = ItemCatalog.load_from_file(ITEMS_PATH, rarities, _specs, _rules, _abilities)
+	if web == null or coop_rules == null or items == null:
 		return "load catalogs"
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 12345
@@ -202,6 +204,19 @@ func _run() -> String:
 		else:
 			hero.modifiers().take(card)
 
+	var item_pool_factory: Callable = func(hero: Hero, spec_id: String) -> ItemPool:
+		return ItemPool.new(items, hero.modifiers(), rng, spec_id, rarities)
+	var treasure_knobs := {"empty": false, "plan": null}  # What the next draw gives (a test knob).
+	var treasure_offer: Callable = func(hero: Hero, pool: ItemPool, card_pool: CardPool) -> Dictionary:
+		if treasure_knobs["empty"] and hero != host_hero:
+			return {"items": [] as Array[ItemDef], "plan": null}
+		var slots: int = items.treasure_slots + hero.modifiers().treasure_choices_bonus()
+		return {"items": pool.draw(slots, _state.waves_completed + 1), "plan": treasure_knobs["plan"] if hero != host_hero else null}
+	var applied_items: Array = []  # [hero, item id]
+	var apply_item: Callable = func(hero: Hero, item: ItemDef) -> void:
+		applied_items.append([hero, item.id])
+		hero.modifiers().take_item(item)
+
 	var host := CoopHost.new()
 	host.name = CoopNetBase.NODE_NAME
 	host_branch.add_child(host)
@@ -212,6 +227,8 @@ func _run() -> String:
 		"hazards": hazards, "bullets_parent": _bullets, "web": web, "rules": coop_rules,
 		"caster_for": func(hero: Hero) -> AbilityCaster: return _casters.get(hero) as AbilityCaster,
 		"card_pool_factory": pool_factory, "unlock_card": unlock_card, "apply_card": apply_card,
+		"item_pool_factory": item_pool_factory, "treasure_offer": treasure_offer, "apply_item": apply_item,
+		"treasure_fallback_gold": items.treasure_fallback_gold,
 	}, players)
 	var guest_hero: Hero = host.hero_of(guest_id)
 	var caster: AbilityCaster = _casters[guest_hero]
@@ -221,6 +238,14 @@ func _run() -> String:
 		_state.begin_map())
 	var expired: Array[String] = []
 	host.host_choice_expired.connect(func(id: String) -> void: expired.append(id))
+	var treasure_done: Array[int] = [0]
+	host.treasure_round_done.connect(func() -> void:
+		treasure_done[0] += 1
+		_state.begin_build())
+	var treasure_expired: Array[String] = []
+	host.host_treasure_expired.connect(func(id: String) -> void: treasure_expired.append(id))
+	var fallbacks: Array = []
+	host.treasure_fallback.connect(func(peer_id: int, gold: int) -> void: fallbacks.append([peer_id, gold]))
 	var host_pool: CardPool = pool_factory.call(host_hero, "archer", SaveProgress.new())
 	guest.send_ready()
 	await _wait(0.4)
@@ -362,16 +387,168 @@ func _run() -> String:
 	if applied.size() != applied_before + 1 or int(taken4[0]) != guest_id or taken4[1] != offer4[0]:
 		return "the guest's first card is applied: %s" % str(taken4)
 
-	# --- Round 5: the host chose, the guest leaves: the wait ends.
+	# --- Round 5: a reroll refreshes the other pending players (the pot changed for everyone).
+	_state.gold = 100
+	_state.begin_card_choice()
+	host_pool.begin_choice()
+	host.begin_card_round(host_offer)
+	await _wait(0.3)
+	var before_reroll: Array = guest.last(&"cards_offered")
+	if not bool(before_reroll[2]):
+		return "the guest can reroll with 100 in the pot"
+	var offers_before: int = guest.count(&"cards_offered")
+	_state.spend_gold(95)
+	host.host_rerolled(host_offer)
+	await _wait(0.3)
+	var after_reroll: Array = guest.last(&"cards_offered")
+	if guest.count(&"cards_offered") != offers_before + 1 or after_reroll[0] != before_reroll[0] or bool(after_reroll[2]):
+		return "the host's reroll refreshes the guest's can_reroll: %s" % str(after_reroll)
+	var refresh_count: Array[int] = [0]
+	host.pot_spent_in_round.connect(func() -> void: refresh_count[0] += 1)
+	_state.gold = 100
+	guest.send_choice(&"reroll", [])
+	await _wait(0.3)
+	if refresh_count[0] != 1:
+		return "a guest's reroll tells the host to refresh his own button: %d" % refresh_count[0]
+	host.host_chose(host_offer[0].id)
+	guest.send_choice(&"card", [(guest.last(&"cards_offered")[0] as Array)[0]])
+	await _wait(0.3)
+	if done_count[0] != 5:
+		return "round 5 done: %d" % done_count[0]
+
+	# --- Treasure 1: each player has his own offer; only a valid pick counts; BUILD when all chose.
+	var host_items: ItemPool = item_pool_factory.call(host_hero, "archer")
+	_state.waves_completed = 3
+	_state.begin_map()
+	_state.begin_place()
+	var host_ids: Array = []
+	for item: ItemDef in host_items.draw(items.treasure_slots, 4):
+		host_ids.append(item.id)
+	host.begin_treasure_round(host_ids)
+	await _wait(0.3)
+	if guest.count(&"treasure_offered") != 1:
+		return "one treasure_offered: %d" % guest.count(&"treasure_offered")
+	var toffer: Array = guest.last(&"treasure_offered")
+	var titem_ids: Array = toffer[0]
+	if titem_ids.size() != items.treasure_slots or toffer[1] != "":
+		return "treasure offer of the slots, no plan: %s" % str(toffer)
+	for id: Variant in titem_ids:
+		var item: ItemDef = items.get_item(str(id))
+		if item == null or (not item.requires_spec.is_empty() and item.requires_spec != "archer"):
+			return "treasure ids are items of the guest's spec: %s" % str(id)
+	if guest.last(&"waiting") != [[1, guest_id]]:
+		return "treasure waiting both: %s" % str(guest.last(&"waiting"))
+	var outside: String = ""
+	for item: ItemDef in items.all():
+		if not titem_ids.has(item.id):
+			outside = item.id
+			break
+	guest.send_choice(&"treasure_item", [outside])
+	guest.send_choice(&"treasure_plan", [titem_ids[0]])
+	guest.send_choice(&"card", [titem_ids[0]])
+	guest.send_choice(&"treasure_item", [])
+	await _wait(0.3)
+	if guest.count(&"item_taken") != 0 or not applied_items.is_empty():
+		return "an id outside the offer, a wrong kind or an empty payload is ignored"
+	var tpick: String = titem_ids[1]
+	guest.send_choice(&"treasure_item", [tpick])
+	await _wait(0.3)
+	var item_taken: Array = guest.last(&"item_taken")
+	if item_taken.size() != 2 or int(item_taken[0]) != guest_id or item_taken[1] != tpick:
+		return "item_taken(guest, id): %s" % str(item_taken)
+	if not guest_hero.modifiers().owns_item(tpick) or host_hero.modifiers().owns_item(tpick):
+		return "the item goes to the guest's hero only"
+	guest.send_choice(&"treasure_item", [titem_ids[2]])
+	await _wait(0.3)
+	if guest.count(&"item_taken") != 1 or guest_hero.modifiers().owns_item(titem_ids[2]):
+		return "a second treasure choice is ignored"
+	if _state.phase != GameState.Phase.PLACE or treasure_done[0] != 0 or guest.last(&"waiting") != [[1]]:
+		return "the phase waits for the host"
+	host.host_chose_treasure(host_ids[0])
+	await _wait(0.2)
+	if treasure_done[0] != 1 or _state.phase != GameState.Phase.BUILD:
+		return "treasure round done once the host chose: %d" % treasure_done[0]
+	host.host_chose_treasure(host_ids[0])
+	if treasure_done[0] != 1:
+		return "a second host treasure choice does nothing"
+	guest.send_choice(&"treasure_item", [titem_ids[2]])
+	await _wait(0.2)
+	if guest.count(&"item_taken") != 1:
+		return "a treasure choice outside PLACE is ignored"
+
+	# --- Treasure 2: a plan; the guest takes it (sent as his card), the plan is his, not the host's.
+	var guest_cards: CardPool = pool_factory.call(guest_hero, "archer", SaveProgress.new())
+	var plans: Array[CardDef] = guest_cards.plans_left()
+	if plans.is_empty():
+		return "a plan exists in the catalog"
+	treasure_knobs["plan"] = plans[0]
+	_state.begin_map()
+	_state.begin_place()
+	host.begin_treasure_round([])
+	await _wait(0.3)
+	toffer = guest.last(&"treasure_offered")
+	if toffer[1] != plans[0].id or (toffer[0] as Array).size() > items.treasure_slots:
+		return "the plan is offered: %s" % str(toffer)
+	if treasure_done[0] != 1:
+		return "the guest is awaited for the plan"
+	var cards_taken_before: int = guest.count(&"card_taken")
+	guest.send_choice(&"treasure_item", [plans[0].id])
+	await _wait(0.2)
+	if guest.count(&"card_taken") != cards_taken_before:
+		return "a plan sent as an item is ignored"
+	guest.send_choice(&"treasure_plan", [plans[0].id])
+	await _wait(0.3)
+	var plan_taken: Array = guest.last(&"card_taken")
+	if guest.count(&"card_taken") != cards_taken_before + 1 or plan_taken != [guest_id, plans[0].id]:
+		return "the plan comes back as card_taken: %s" % str(plan_taken)
+	if guest_hero.modifiers().stacks_of(plans[0].id) != 1 or host_hero.modifiers().stacks_of(plans[0].id) != 0:
+		return "the plan goes to the guest's hero (the team unlock is main's apply)"
+	if treasure_done[0] != 2 or _state.phase != GameState.Phase.BUILD:
+		return "nobody else is awaited: the host's offer was empty: %d" % treasure_done[0]
+	treasure_knobs["plan"] = null
+
+	# --- Treasure 3: an empty offer gives gold once and is not awaited.
+	treasure_knobs["empty"] = true
+	_state.gold = 10
+	_state.begin_map()
+	_state.begin_place()
+	var offered_before: int = guest.count(&"treasure_offered")
+	host.begin_treasure_round(host_ids)
+	await _wait(0.3)
+	if fallbacks != [[guest_id, items.treasure_fallback_gold]] or _state.gold != 10 + items.treasure_fallback_gold:
+		return "the empty guest gets the fallback gold once: %s gold %d" % [str(fallbacks), _state.gold]
+	if guest.count(&"treasure_offered") != offered_before or guest.last(&"waiting") != [[1]]:
+		return "the empty guest is not awaited and gets no screen: %s" % str(guest.last(&"waiting"))
+	host.host_chose_treasure(host_ids[0])
+	await _wait(0.2)
+	if treasure_done[0] != 3:
+		return "treasure 3 done: %d" % treasure_done[0]
+	treasure_knobs["empty"] = false
+
+	# --- Treasure 4: nobody chose and the delay passes: the first of each offer, the host's included.
+	_state.begin_map()
+	_state.begin_place()
+	host.begin_treasure_round(host_ids)
+	await _wait(0.3)
+	var first_guest_item: String = (guest.last(&"treasure_offered")[0] as Array)[0]
+	_fake_ms += int(coop_rules.choice_timeout_seconds * 1000.0) + 2000
+	await _wait(0.4)
+	if treasure_done[0] != 4 or treasure_expired != [host_ids[0]]:
+		return "the delay ends the treasure: %d %s" % [treasure_done[0], str(treasure_expired)]
+	var expired_taken: Array = guest.last(&"item_taken")
+	if int(expired_taken[0]) != guest_id or expired_taken[1] != first_guest_item or not guest_hero.modifiers().owns_item(first_guest_item):
+		return "the guest's first item is applied: %s" % str(expired_taken)
+
+	# --- Round 6: the host chose, the guest leaves: the wait ends.
 	_state.begin_card_choice()
 	host_pool.begin_choice()
 	host.begin_card_round(host_offer)
 	await _wait(0.3)
 	host.host_chose(host_offer[0].id)
-	if done_count[0] != 4:
+	if done_count[0] != 5:
 		return "the guest is still awaited"
 	server.disconnect_peer(guest_id)
 	await _wait(0.5)
-	if done_count[0] != 5 or _state.phase != GameState.Phase.MAP:
+	if done_count[0] != 6 or _state.phase != GameState.Phase.MAP:
 		return "a guest who leaves ends the wait: %d" % done_count[0]
 	return ""

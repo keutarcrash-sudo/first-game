@@ -525,6 +525,8 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 func _ability_unlocked_check(spec_id: String, caster: AbilityCaster) -> Callable:
 	var abilities: Dictionary = _ability_catalog.for_spec(spec_id)
 	return func(ability_id: String) -> bool:
+		if caster == null:
+			return false
 		for slot: StringName in abilities:
 			if (abilities[slot] as AbilityDef).id == ability_id:
 				return caster.is_unlocked(slot)
@@ -585,9 +587,20 @@ func _on_reroll_requested() -> void:
 		_coop_host.host_rerolled(_host_offer)
 
 
+## Co-op host: a reroll of a guest changed the pot, so his own offer is shown again with the new
+## state of the reroll button.
+func _refresh_host_offer() -> void:
+	if _state.phase != GameState.Phase.CARD_CHOICE or not _card_screen.visible or _host_offer.is_empty():
+		return
+	var cost: int = _card_pool.reroll_cost()
+	_card_screen.show_cards(_host_offer, cost, _state.gold >= cost, _card_pool.can_draw(_choice_wave()))
+
+
 ## The "Nouvelle compétence" card when the next locked ability (A, E, R) is due
 ## (étape 3b: [member AbilityCatalog.unlock_after_waves]); [code]null[/code] otherwise.
 func _unlock_card_if_due(caster: AbilityCaster) -> CardDef:
+	if caster == null:
+		return null
 	var slot: StringName = caster.next_locked_slot()
 	if slot == &"":
 		return null
@@ -800,30 +813,51 @@ func _on_place_chosen(index: int) -> void:
 		_open_treasure()
 	else:
 		var health: HeroHealth = _hero.health()
-		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, health.current >= health.max_hp, _crystal_full(), _world_run.choices_before_last_move() > 1)
+		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, _heroes_full(), _crystal_full(), _world_run.choices_before_last_move() > 1)
 
 
 ## Free items to pick one from; none left: the fallback gold and its banner instead.
 ## While a « Plans » card is still to be obtained, one may take the place of an
-## item (towers T2a §8bis: at most one plan per treasure).
+## item (towers T2a §8bis: at most one plan per treasure). In co-op every player has his own
+## offer ([method CoopHost.begin_treasure_round]); the place ends once everyone chose.
 func _open_treasure() -> void:
-	var slots: int = _item_catalog.treasure_slots + _modifiers.treasure_choices_bonus()  # Fouineur (arbre B1).
-	var items: Array[ItemDef] = _item_pool.draw(slots, _choice_wave())
-	var plan: CardDef = _treasure_plan()
-	if plan != null and items.size() >= slots:
-		items.pop_back()
-	if items.is_empty() and plan == null:
+	var drawn: Dictionary = _draw_treasure(_modifiers, _item_pool, _card_pool)
+	var items: Array[ItemDef] = drawn["items"]
+	var plan: CardDef = drawn["plan"]
+	var nothing: bool = items.is_empty() and plan == null
+	if nothing:
 		_state.add_gold(_item_catalog.treasure_fallback_gold)
 		_hud.show_banner(TREASURE_GOLD_BANNER % _item_catalog.treasure_fallback_gold)
-		_end_place()
+	else:
+		_treasure_screen.open(items, plan)
+	if _coop_host == null:
+		if nothing:
+			_end_place()
 		return
-	_treasure_screen.open(items, plan)
+	var ids: Array = []
+	for item: ItemDef in items:
+		ids.append(item.id)
+	if plan != null:
+		ids.append(plan.id)
+	_coop_host.begin_treasure_round(ids)  # Ends the place (treasure_round_done) once everyone chose.
+
+
+## What a treasure offers to a hero with these [param modifiers]: [code]{items, plan}[/code], the
+## items drawn from [param item_pool] (slots + the Fouineur bonus) and a plan of [param card_pool] that
+## takes the place of the last item.
+func _draw_treasure(modifiers: PlayerModifiers, item_pool: ItemPool, card_pool: CardPool) -> Dictionary:
+	var slots: int = _item_catalog.treasure_slots + modifiers.treasure_choices_bonus()  # Fouineur (arbre B1).
+	var items: Array[ItemDef] = item_pool.draw(slots, _choice_wave())
+	var plan: CardDef = _treasure_plan(card_pool)
+	if plan != null and items.size() >= slots:
+		items.pop_back()
+	return {"items": items, "plan": plan}
 
 
 ## A « Plans » card still to be obtained, picked at random, with the chance
 ## [member CardCatalog.treasure_plan_chance]; [code]null[/code] otherwise.
-func _treasure_plan() -> CardDef:
-	var plans: Array[CardDef] = _card_pool.plans_left()
+func _treasure_plan(card_pool: CardPool) -> CardDef:
+	var plans: Array[CardDef] = card_pool.plans_left()
 	if plans.is_empty() or _rng.randf() >= _catalog.treasure_plan_chance:
 		return null
 	return plans[_rng.randi_range(0, plans.size() - 1)]
@@ -849,20 +883,68 @@ func _on_repair_requested() -> void:
 
 func _on_treasure_item_chosen(item: ItemDef) -> void:
 	_modifiers.take_item(item)
-	_end_place()
+	if _coop_host != null:
+		_coop_host.host_chose_treasure(item.id)  # The place ends when every player chose.
+	else:
+		_end_place()
 
 
 ## A plan taken at the treasure is taken as its card: the tower is unlocked and the
 ## card is never drawn again ([method CardPool.plans_left], max_stacks 1).
 func _on_treasure_plan_chosen(plan: CardDef) -> void:
 	_modifiers.take(plan)
+	if _coop_host != null:
+		_coop_host.host_chose_treasure(plan.id)
+	else:
+		_end_place()
+
+
+## Co-op host: his treasure pick was not made in time, the first of his offer is taken.
+func _on_host_treasure_expired(id: String) -> void:
+	_treasure_screen.visible = false
+	var item: ItemDef = _item_catalog.get_item(id)
+	if item != null:
+		_modifiers.take_item(item)
+		return
+	var plan: CardDef = _catalog.get_card(id)
+	if plan != null:
+		_modifiers.take(plan)
+
+
+## Co-op host: everyone took his treasure.
+func _on_treasure_round_done() -> void:
+	_waiting_label.visible = false
+	_treasure_screen.visible = false
 	_end_place()
 
 
+## Co-op host: a guest's treasure had nothing to give, the pot got the fallback gold.
+func _on_treasure_fallback(peer_id: int, gold: int) -> void:
+	_hud.show_banner("%s : %s" % [_coop_host.name_of(peer_id), TREASURE_GOLD_BANNER % gold])
+
+
+## « Soigner » : the hero is healed; in co-op every hero of the team is, by the same fraction of
+## its own maximum.
 func _on_rest_hero_chosen() -> void:
-	var health: HeroHealth = _hero.health()
-	health.heal(health.max_hp * _item_catalog.rest_hero_heal_fraction)
+	for hero: Hero in _healed_heroes():
+		var health: HeroHealth = hero.health()
+		health.heal(health.max_hp * _item_catalog.rest_hero_heal_fraction)
 	_end_place()
+
+
+## The heroes a rest heals: the played hero in solo, the whole roster in co-op.
+func _healed_heroes() -> Array[Hero]:
+	if _coop_host == null or _roster == null:
+		return [_hero]
+	return _roster.all()
+
+
+## True when no hero the rest would heal is hurt.
+func _heroes_full() -> bool:
+	for hero: Hero in _healed_heroes():
+		if hero.health().current < hero.health().max_hp:
+			return false
+	return true
 
 
 func _on_rest_crystal_chosen() -> void:
@@ -1069,8 +1151,15 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"team_colors": _team_colors,
 		"rules": _coop_rules,
 		"card_pool_factory": _make_guest_card_pool,
-		"unlock_card": func(hero: Hero) -> CardDef: return _unlock_card_if_due(caster_for(hero)),
+		"unlock_card": func(hero: Hero) -> CardDef:
+			var caster: AbilityCaster = caster_for(hero)
+			return _unlock_card_if_due(caster) if caster != null else null,
 		"apply_card": apply_guest_card,
+		"item_pool_factory": _make_guest_item_pool,
+		"treasure_offer": func(hero: Hero, items: ItemPool, cards: CardPool) -> Dictionary:
+			return _draw_treasure(hero.modifiers(), items, cards),
+		"apply_item": apply_guest_item,
+		"treasure_fallback_gold": _item_catalog.treasure_fallback_gold,
 	}, players)
 	_waiting_label = Label.new()
 	_waiting_label.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1085,6 +1174,10 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	_coop_host.card_round_done.connect(_on_card_round_done)
 	_coop_host.card_round_waiting.connect(_on_card_round_waiting)
 	_coop_host.host_choice_expired.connect(_on_host_choice_expired)
+	_coop_host.treasure_round_done.connect(_on_treasure_round_done)
+	_coop_host.host_treasure_expired.connect(_on_host_treasure_expired)
+	_coop_host.treasure_fallback.connect(_on_treasure_fallback)
+	_coop_host.pot_spent_in_round.connect(_refresh_host_offer)
 	_coop_host.guest_left.connect(_on_guest_left)
 	_coop_host.respawn_paid.connect(_on_respawn_paid)
 	_hud.set_pot_label(true)
@@ -1119,6 +1212,9 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	for card_signal: Signal in [_card_screen.card_chosen, _card_screen.reroll_requested]:  # The guest's screen talks to the host.
 		for connection: Dictionary in card_signal.get_connections():
 			card_signal.disconnect(connection["callable"])
+	for treasure_signal: Signal in [_treasure_screen.item_chosen, _treasure_screen.plan_chosen]:  # Same for the treasure.
+		for connection: Dictionary in treasure_signal.get_connections():
+			treasure_signal.disconnect(connection["callable"])
 	_placer.visible = false
 	_placer.set_process(false)
 	_placer.set_process_unhandled_input(false)
@@ -1158,6 +1254,8 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	guest.set_card_screen(_card_screen, _catalog, func(card_id: String) -> CardDef:
 		return _unlock_card_of(_caster, StringName(card_id.trim_prefix(UNLOCK_CARD_PREFIX))) if card_id.begins_with(UNLOCK_CARD_PREFIX) else null)
 	guest.card_received.connect(func(card: CardDef) -> void: _take_card(card, _modifiers))
+	guest.set_treasure_screen(_treasure_screen, _item_catalog, _catalog)
+	guest.item_received.connect(func(item: ItemDef) -> void: _modifiers.take_item(item))
 	guest.host_silent.connect(func() -> void: _on_coop_session_lost(CoopSession.MSG_HOST_LEFT))
 	guest.set_shots(_bullets, _field_rect, _hero_stats.bullet_radius)
 	guest.run_ended.connect(_on_guest_run_ended)
@@ -1276,10 +1374,15 @@ func _make_guest_card_pool(hero: Hero, spec_id: String, progress: SaveProgress) 
 	return pool
 
 
+## The item pool of the guest [param hero] (coop host): its own modifiers decide what it already owns.
+func _make_guest_item_pool(hero: Hero, spec_id: String) -> ItemPool:
+	return ItemPool.new(_item_catalog, hero.modifiers(), _rng, spec_id, _rarities)
+
+
 ## Gives the hero of a guest its own [AbilityCaster] (coop host): remote (no keyboard), "on screen"
 ## abilities centred on that hero with the host's screen size, no shake or hit-stop on this
-## screen, its ultimate boosting the towers like the host's. Its A, E, R slots start locked and
-## open by themselves after the waves of [member AbilityCatalog.unlock_after_waves].
+## screen, its ultimate boosting the towers like the host's. Its A, E, R slots start locked: the
+## « Nouvelle compétence » card of its card choice opens them ([method apply_guest_card]).
 func _add_guest_caster(hero: Hero, spec: SpecializationDef, modifiers: PlayerModifiers) -> void:
 	if _ability_catalog == null:
 		return

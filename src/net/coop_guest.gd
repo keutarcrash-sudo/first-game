@@ -19,6 +19,9 @@ signal respawn_announced(text: String)
 ## The host confirmed the card of this guest: the caller gives it to the local hero (unlock card or take).
 signal card_received(card: CardDef)
 
+## The host confirmed the treasure item of this guest: the caller gives it to the local hero.
+signal item_received(item: ItemDef)
+
 ## The host has been silent for [constant LOST_MS]: it most likely left (or its tab sleeps).
 signal host_silent
 
@@ -77,6 +80,8 @@ var _visual_bullets: Array[HeroBullet] = []
 var _caster: AbilityCaster
 var _card_screen: CardChoiceScreen
 var _catalog: CardCatalog
+var _treasure_screen: TreasureScreen
+var _items: ItemCatalog
 var _special_card: Callable = Callable()  # Callable(card_id) -> CardDef for ids the catalog lacks (unlock cards).
 var _names: Dictionary = {}  # peer_id -> pseudo (from the lobby's players)
 var _fx_nodes: Dictionary = {}  # fx id -> visual copy
@@ -136,16 +141,74 @@ func set_card_screen(screen: CardChoiceScreen, catalog: CardCatalog, special_car
 	screen.reroll_requested.connect(func() -> void:
 		if _connected():
 			send_choice(&"reroll", []))
-	if _state != null:
+	if _state != null and not _state.phase_changed.is_connected(_on_phase_changed):
 		_state.phase_changed.connect(_on_phase_changed)
 
 
-## The card screen closes and the wait text goes when the choice phase is over.
+## Gives the guest the treasure screen (coop 3): the host's [code]treasure_offered[/code] fill it and a
+## click sends the pick ([code]treasure_item[/code] or [code]treasure_plan[/code]). The item or plan is
+## only given to the hero when the host confirms it ([signal item_received], [signal card_received]).
+## [param items] and [param cards] resolve the offered ids.
+func set_treasure_screen(screen: TreasureScreen, items: ItemCatalog, cards: CardCatalog) -> void:
+	_treasure_screen = screen
+	_items = items
+	_catalog = cards
+	screen.item_chosen.connect(func(item: ItemDef) -> void:
+		_set_treasure_open(false)
+		if _connected():
+			send_choice(&"treasure_item", [item.id]))
+	screen.plan_chosen.connect(func(plan: CardDef) -> void:
+		_set_treasure_open(false)
+		if _connected():
+			send_choice(&"treasure_plan", [plan.id]))
+	if _state != null and not _state.phase_changed.is_connected(_on_phase_changed):
+		_state.phase_changed.connect(_on_phase_changed)
+
+
+## The card and treasure screens close and the wait text goes when their phase is over.
 func _on_phase_changed(phase: GameState.Phase) -> void:
-	if phase != GameState.Phase.CARD_CHOICE:
+	if phase != GameState.Phase.CARD_CHOICE and _card_screen != null:
 		_card_screen.visible = false
-		if is_instance_valid(_banner):
-			_banner.set_waiting(false)
+	if phase != GameState.Phase.PLACE and _treasure_screen != null:
+		_treasure_screen.visible = false
+		_set_treasure_open(false)
+	if phase != GameState.Phase.CARD_CHOICE and phase != GameState.Phase.PLACE and is_instance_valid(_banner):
+		_banner.set_waiting(false)
+
+
+func _set_treasure_open(open: bool) -> void:
+	if is_instance_valid(_banner):
+		_banner.set_screen_open(open)
+
+
+## [code]treasure_offered(item_ids, plan_id)[/code]: shows the guest's own treasure ([code]""[/code]: no plan).
+func _on_treasure_offered(args: Array) -> void:
+	if args.size() < 2 or not (args[0] is Array) or _treasure_screen == null or _items == null:
+		return
+	var items: Array[ItemDef] = []
+	for id: Variant in args[0]:
+		var item: ItemDef = _items.get_item(str(id))
+		if item != null:
+			items.append(item)
+	var plan: CardDef = null
+	if str(args[1]) != "" and _catalog != null:
+		plan = _catalog.get_card(str(args[1]))
+	if items.is_empty() and plan == null:
+		return
+	_treasure_screen.open(items, plan)
+	_set_treasure_open(true)
+
+
+## [code]item_taken(peer_id, item_id)[/code]: the guest's own item goes to its hero and its screen closes.
+func _on_item_taken(args: Array) -> void:
+	if args.size() < 2 or int(args[0]) != _peer_id():
+		return
+	if _treasure_screen != null:
+		_treasure_screen.visible = false
+	_set_treasure_open(false)
+	var item: ItemDef = _items.get_item(str(args[1])) if _items != null else null
+	if item != null:
+		item_received.emit(item)
 
 
 ## The card of [param card_id]: from the catalog, else from the special resolver (null when unknown).
@@ -176,6 +239,9 @@ func _on_card_taken(args: Array) -> void:
 		return
 	if _card_screen != null:
 		_card_screen.visible = false
+	if _treasure_screen != null:  # A plan taken at the treasure comes back as a card.
+		_treasure_screen.visible = false
+		_set_treasure_open(false)
 	var card: CardDef = _resolve_card(str(args[1]))
 	if card != null:
 		card_received.emit(card)
@@ -536,6 +602,10 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_on_cards_offered(args)
 		&"card_taken":
 			_on_card_taken(args)
+		&"treasure_offered":
+			_on_treasure_offered(args)
+		&"item_taken":
+			_on_item_taken(args)
 		&"waiting":
 			_on_waiting(args)
 		&"cast_rejected":
