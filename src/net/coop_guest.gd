@@ -452,9 +452,9 @@ func _log_tick() -> void:
 	if not is_instance_valid(_view) or _state == null:
 		return
 	var counts: Dictionary = _view.counts()
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d fx=%d hits=%d casts=%d" % [
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d fx=%d hits=%d casts=%d gold=%d" % [
 		int(counts["heroes"]) + 1, int(counts["enemies"]), int(counts["coins"]),
-		int(counts["towers"]), int(_state.phase), _state.wave_number, _fx_applied, _hits_applied, _casts_sent])
+		int(counts["towers"]), int(_state.phase), _state.wave_number, _fx_applied, _hits_applied, _casts_sent, _state.gold])
 
 
 ## Logs `[coop] got fx` / `[coop] got hit` when such an entry was just applied, at most twice a second

@@ -580,11 +580,11 @@ func _log_tick() -> void:
 	var designated := -1
 	if _designator != null and is_instance_valid(_designator.target()):
 		designated = NetIds.peek(_designator.target())
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s fx=%d hits=%d casts=%d designated=%d" % [
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d guests=%s fx=%d hits=%d casts=%d designated=%d gold=%d" % [
 		_roster.all().size(),
 		_enemies_parent.get_child_count() if _enemies_parent != null else 0,
 		_coins.size(), _towers.size(), int(_state.phase), _state.wave_number, ";".join(guest_pos),
-		_fx_sent, _hits_sent, _casts_ok, designated])
+		_fx_sent, _hits_sent, _casts_ok, designated, _state.gold])
 
 
 # --- The card of each player (coop 3) -------------------------------------------------------------------

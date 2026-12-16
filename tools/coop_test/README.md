@@ -6,8 +6,8 @@ Test réel du salon coop (Chromium + Playwright, vraie connexion WebRTC).
 GODOT=/chemin/vers/godot OUT=/dossier/temporaire tools/coop_test/run.sh [scénario]
 ```
 
-Scénarios : `three_browsers` (défaut, salon à 3 joueurs, `THREE_BROWSERS OK`) et `wave_together`
-(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
+Scénarios : `three_browsers` (défaut, salon à 3 joueurs, `THREE_BROWSERS OK`), `wave_together`
+(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`) et `between_waves` (cagnotte, cartes par joueur, trésor, mort qui coûte, `BETWEEN WAVES OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
 dans `$OUT`.
 
 Pour l'export seulement, `run.sh` remplace `signaling_url` de `assets/data/net.json` par
@@ -63,3 +63,29 @@ capture Playwright en prend plusieurs avec le rendu logiciel : les captures 2b s
 WebGL à l'image suivante du jeu (`requestAnimationFrame` enveloppé, `toDataURL`), pleine résolution (2560x1800, échelle 2).
 Captures : `production/qa/evidence/coop-etape2b-*.png` (lancer de l'invité, compétence de l'hôte vue par l'invité, chiffres
 de dégâts, pseudo et couleur des deux côtés, ennemi désigné vu des deux côtés).
+
+## Étape 3 : cagnotte, cartes par joueur, mort qui coûte (scénario `between_waves`)
+
+Les lignes `[coop] tick …` de l'hôte et de l'invité finissent par `gold=<n>` : la cagnotte vue de chaque côté
+(elle doit être la même). Le scénario joue : la vague 1 (l'invité écrit `[coop] crystals +N`, capture « +N cristaux »),
+puis la manche de cartes (chacun a **sa** offre ; l'hôte choisit d'abord et voit « En attente de : Joueur », l'invité
+relance une fois : la cagnotte baisse de la même valeur des deux côtés, puis prend une carte :
+`[coop] choice peer=2 kind=reroll ok=true` puis `kind=card ok=true`), puis la carte du monde.
+
+Chaque nœud de la carte est un lieu (trésor, magasin, repos) et la carte est tirée au hasard à chaque partie. Le
+scénario veut un **trésor** à côté du départ (`find_node.py` le repère sur une capture du canvas) : chacun reçoit sa
+propre offre de trois, l'hôte prend le premier objet puis l'invité (`kind=treasure_item ok=true`). Sans trésor à côté du
+départ, le scénario s'arrête avec le code 3 (`NO TREASURE NODE NEXT TO THE START`) : relancer (`SKIP_EXPORT=1`). Le
+magasin et le repos ne sont pas joués ici (contrôles unitaires).
+
+Pendant la vague 2, la mort du héros invité vient du raccourci de test **F8** de l'hôte (`DebugCheats`, tue tous les
+héros sauf celui de l'hôte) : aucun ennemi ne blesse un héros avant la vague 3 (kamikazes) et le raccourci n'existe pas
+dans l'export de publication. Ce scénario exporte donc en **debug** (`--export-debug`, dans `$OUT/debug`, à côté de
+l'export de publication des autres scénarios ; le texte « MODE TEST » est visible en bas à droite des captures de
+l'hôte). Attendu : `[coop] respawn peer=2 gold=16 crystal_hp=0.0` (20 % de la cagnotte), bandeau « Joueur revient : −16 or »
+sur les deux écrans et la cagnotte qui baisse du même montant des deux côtés.
+
+Captures conservées (`production/qa/evidence/coop-etape3-*.png`, échelle 2) : `*-cagnotte` (ligne « CAGNOTTE » des deux
+HUD), `invite-cristaux`, `invite-offre-cartes`, `hote-offre-cartes`, `hote-attente`, `invite-offre-relancee`,
+`invite-attente-apres-choix`, `hote-carte-du-monde`, `hote-tresor`, `invite-tresor`, `hote-tresor-attente`,
+`*-retour-paye`, `*-apres-cartes`.

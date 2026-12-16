@@ -369,13 +369,14 @@ func _ready() -> void:
 	_caster.set_impact(_impact)
 	_caster.setup(_state, _hero, _enemies, _bullets, _field_rect, modifiers, rules)
 	_hud.bind_abilities(_caster, bar_style)
-	if OS.is_debug_build():  # Mode test (F1-F7), never in the published export.
+	if OS.is_debug_build():  # Mode test (F1-F8), never in the published export.
 		_cheats = DebugCheats.new()
 		add_child(_cheats)
 		_cheats.setup(_state, modifiers, towers, _catalog, _item_catalog, _crystal, _hud)
 		_cheats.set_tower_build(_reserve, _placer)  # F5 (towers T2d).
 		_cheats.set_spawner(_spawner)  # F6 (towers T3).
 		_cheats.set_progress(_progress, _specs, SAVE_PATH)  # F7 (arbre A).
+		_cheats.set_roster(_roster)  # F8 (coop 3).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup()

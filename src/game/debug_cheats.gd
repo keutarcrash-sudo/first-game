@@ -5,7 +5,8 @@
 ## current wave through the normal path (the crystal arrives), F5 (towers T2d) takes every
 ## placed tower to level 3 (its first branch if none) and evolves it, F6 (towers T3) spawns
 ## [constant SABOTEUR_COUNT] saboteurs during a wave, F7 (arbre A) gives
-## [constant CRYSTAL_AMOUNT] crystals to every hero of the catalog, saved at once. A small « MODE TEST » text
+## [constant CRYSTAL_AMOUNT] crystals to every hero of the catalog, saved at once, F8 (coop 3: the death of a
+## guest's hero, for the browser test) kills every hero but the local one. A small « MODE TEST » text
 ## sits bottom-right; a short banner confirms each shortcut.
 class_name DebugCheats
 extends Node
@@ -32,6 +33,9 @@ const SABOTEUR_COUNT := 3
 const CRYSTAL_AMOUNT := 100
 const BANNER_CRYSTALS := "+%d CRISTAUX À CHAQUE HÉROS"
 const BANNER_NO_SAVE := "SAUVEGARDE IMPOSSIBLE"
+const BANNER_KILL_GUESTS := "HÉROS INVITÉS TUÉS"
+## Damage of F8: far above any hero's hit points (debug only, not a gameplay value).
+const KILL_DAMAGE := 100000.0
 
 ## Emitted after F7 gave the crystals (saved or not): screens showing levels or
 ## unlocked heroes refresh (main listens).
@@ -48,6 +52,7 @@ var _reserve: TowerReserve
 var _placer: TowerPlacer
 var _spawner: WaveSpawner
 var _progress: SaveProgress
+var _roster: HeroRoster
 var _specs: SpecializationCatalog
 var _save_path := ""
 var _spec_id := ""
@@ -107,6 +112,11 @@ func set_progress(progress: SaveProgress, specs: SpecializationCatalog, save_pat
 	_progress = progress
 	_specs = specs
 	_save_path = save_path
+
+
+## Gives F8 the heroes of the game. Call once, after [method setup].
+func set_roster(roster: HeroRoster) -> void:
+	_roster = roster
 
 
 ## Records the chosen hero ([member SpecializationDef.id]): F3 gives only what fits it.
@@ -199,6 +209,18 @@ func give_crystals() -> void:
 	crystals_given.emit()
 
 
+## F8 (coop 3): every hero but the local one takes a hit that kills it (the host then makes it pay its way
+## back, like any death). Only in COMBAT, where heroes can die.
+func kill_guest_heroes() -> void:
+	if _roster == null or _state.phase != GameState.Phase.COMBAT:
+		_hud.show_banner(BANNER_NO_WAVE)
+		return
+	for hero: Hero in _roster.all():
+		if hero != _roster.local():
+			hero.hurt(KILL_DAMAGE)
+	_hud.show_banner(BANNER_KILL_GUESTS)
+
+
 func _input(event: InputEvent) -> void:
 	if _state == null or event.is_echo():
 		return
@@ -221,6 +243,8 @@ func _input(event: InputEvent) -> void:
 		spawn_saboteurs()
 	elif event.is_action_pressed(&"debug_crystals"):
 		give_crystals()
+	elif event.is_action_pressed(&"debug_kill_guests"):
+		kill_guest_heroes()
 	else:
 		return
 	get_viewport().set_input_as_handled()
