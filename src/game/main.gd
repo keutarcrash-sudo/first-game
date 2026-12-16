@@ -90,6 +90,8 @@ var _rng: RandomNumberGenerator
 var _card_screen: CardChoiceScreen
 var _web: SkillWeb
 var _progress: SaveProgress
+var _save_path := SAVE_PATH  # Where the guest's crystals are saved (injectable for the checks).
+var _guest_last_wave := 0  # Last wave whose crystals the guest got (a repeat counts once).
 var _spec_id := ""  # Hero chosen for this game ("" before the choice): receives the crystals.
 var _crystals_this_game := 0  # Crystals won over this game's won waves (death screen).
 var _earned_at_start := 0  # The hero's earned crystals at the hero choice (death screen level bar).
@@ -998,6 +1000,8 @@ func _on_wave_finished(_wave_number: int) -> void:
 ## The played hero gets its crystals, saved at once, and « +N cristaux » is shown
 ## before the card choice. A lost wave never gets here, so nothing is given for it.
 func _on_wave_won(wave_number: int) -> void:
+	if _coop_host != null and not _lost:
+		_coop_host.announce_wave_won(wave_number)  # The guests earn their own crystals.
 	if _lost or _spec_id.is_empty() or _crystal.max_hp <= 0.0:
 		return
 	var crystals: int = _web.crystals_for_wave(wave_number, _crystal.current_hp / _crystal.max_hp)
@@ -1201,6 +1205,9 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	if spec == null:
 		push_error("Main: unknown hero '%s' for the guest." % spec_id)
 		return null
+	_spec_id = spec.id  # The crystals of the won waves go to this hero.
+	_earned_at_start = _hero_earned(spec.id)
+	_crystals_this_game = 0
 	_start_menu.visible = false
 	_lobby.visible = false
 	# No local simulation: the wave cycle, the card and map screens and the tower placement must
@@ -1251,6 +1258,8 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.
 	guest.set_caster(_caster)
+	guest.set_offer_delay(CrystalHud.BANNER_SECONDS)  # « +N cristaux » is seen before the cards, like in solo.
+	guest.wave_won_received.connect(_on_guest_wave_won)
 	guest.set_card_screen(_card_screen, _catalog, func(card_id: String) -> CardDef:
 		return _unlock_card_of(_caster, StringName(card_id.trim_prefix(UNLOCK_CARD_PREFIX))) if card_id.begins_with(UNLOCK_CARD_PREFIX) else null)
 	guest.card_received.connect(func(card: CardDef) -> void: _take_card(card, _modifiers))
@@ -1301,13 +1310,45 @@ func _on_guest_path_changed(points: PackedVector2Array) -> void:
 	_path_view.show_path(path)
 
 
-## The crystal fell (or the run ended) on the host: the end screen with the wave reached, no crystals.
+## The host won a wave: the guest earns its crystals in its own save, like in solo.
+func _on_guest_wave_won(wave_number: int, crystal_ratio: float) -> void:
+	var earned_before: int = _hero_earned(_spec_id)
+	var crystals: int = guest_earn_crystals(wave_number, crystal_ratio)
+	if crystals < 0:
+		return
+	_show_wave_crystals(crystals, earned_before, _hero_earned(_spec_id))
+
+
+## Adds the crystals of the won wave [param wave_number] (the crystal at [param crystal_ratio] of its
+## life) to this guest's hero and saves them. A wave already counted gives nothing. Returns the crystals
+## added, or -1 when ignored. Logs « [coop] crystals +N ».
+func guest_earn_crystals(wave_number: int, crystal_ratio: float) -> int:
+	if _spec_id.is_empty() or _web == null or _progress == null or wave_number <= _guest_last_wave:
+		return -1
+	_guest_last_wave = wave_number
+	var crystals: int = _web.crystals_for_wave(wave_number, clampf(crystal_ratio, 0.0, 1.0))
+	_progress.add_crystals(_spec_id, crystals)
+	_progress.save_web(_save_path)
+	_crystals_this_game += crystals
+	print("[coop] crystals +%d" % crystals)
+	return crystals
+
+
+## Crystals the guest earned over this game's won waves (end screen).
+func guest_crystals_this_game() -> int:
+	return _crystals_this_game
+
+
+## The crystal fell (or the run ended) on the host: the solo end screen with the wave reached, the
+## crystals of the game and the hero's level bar.
 func _on_guest_run_ended(victory: bool, wave_number: int) -> void:
 	if _lost:
 		return
 	_lost = true
 	get_tree().paused = true
-	_death_screen.open_guest(("Victoire — vague %d" if victory else "Défaite — vague %d") % wave_number, wave_number)
+	var after: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_hero_earned(_spec_id))
+	var before: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_earned_at_start)
+	_death_screen.open(wave_number, _crystals_this_game, before, after, "Victoire" if victory else "Défaite")
 
 
 ## Builds the hero of a guest with the weapon of [param spec_id] (coop only). It has its own

@@ -24,6 +24,8 @@ signal item_received(item: ItemDef)
 
 ## The host has been silent for [constant LOST_MS]: it most likely left (or its tab sleeps).
 signal host_silent
+## The host won wave [param wave]; [param crystal_ratio] is the crystal's life fraction (0..1).
+signal wave_won_received(wave: int, crystal_ratio: float)
 
 ## Seconds between two inputs sent to the host (30 per second).
 const SEND_INTERVAL := 1.0 / 30.0
@@ -79,6 +81,9 @@ var _lost_emitted := false
 var _visual_bullets: Array[HeroBullet] = []
 var _caster: AbilityCaster
 var _card_screen: CardChoiceScreen
+var _offer_delay := 0.0  # Seconds an offer received after a wave_won waits (the crystal banner).
+var _offers_held_until_ms: int = 0
+var _held_offer: Array = []  # cards_offered args waiting for the banner to go, [] when none.
 var _catalog: CardCatalog
 var _treasure_screen: TreasureScreen
 var _items: ItemCatalog
@@ -145,6 +150,12 @@ func set_card_screen(screen: CardChoiceScreen, catalog: CardCatalog, special_car
 		_state.phase_changed.connect(_on_phase_changed)
 
 
+## How long (seconds) a card offer received right after [code]wave_won[/code] waits before it opens,
+## so « +N cristaux » is seen first, like in solo. 0 (default) shows offers at once.
+func set_offer_delay(seconds: float) -> void:
+	_offer_delay = seconds
+
+
 ## Gives the guest the treasure screen (coop 3): the host's [code]treasure_offered[/code] fill it and a
 ## click sends the pick ([code]treasure_item[/code] or [code]treasure_plan[/code]). The item or plan is
 ## only given to the hero when the host confirms it ([signal item_received], [signal card_received]).
@@ -167,6 +178,8 @@ func set_treasure_screen(screen: TreasureScreen, items: ItemCatalog, cards: Card
 
 ## The card and treasure screens close and the wait text goes when their phase is over.
 func _on_phase_changed(phase: GameState.Phase) -> void:
+	if phase != GameState.Phase.CARD_CHOICE:
+		_held_offer = []
 	if phase != GameState.Phase.CARD_CHOICE and _card_screen != null:
 		_card_screen.visible = false
 	if phase != GameState.Phase.PLACE and _treasure_screen != null:
@@ -230,7 +243,24 @@ func _on_cards_offered(args: Array) -> void:
 			cards.append(card)
 	if cards.is_empty():
 		return
+	var wait_ms: int = _offers_held_until_ms - _now_ms()
+	if wait_ms > 0 and is_inside_tree():
+		var was_waiting: bool = not _held_offer.is_empty()
+		_held_offer = args  # A refreshed offer replaces the held one.
+		if not was_waiting:
+			get_tree().create_timer(wait_ms / 1000.0, false).timeout.connect(_show_held_offer)
+		return
+	_held_offer = []
 	_card_screen.show_cards(cards, int(args[1]), bool(args[2]))
+
+
+func _show_held_offer() -> void:
+	if _held_offer.is_empty():
+		return
+	var args: Array = _held_offer
+	_held_offer = []
+	_offers_held_until_ms = 0
+	_on_cards_offered(args)
 
 
 ## [code]card_taken(peer_id, card_id)[/code]: the guest's own card goes to its hero and its screen closes.
@@ -608,6 +638,10 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_on_item_taken(args)
 		&"waiting":
 			_on_waiting(args)
+		&"wave_won":
+			if args.size() >= 2:
+				_offers_held_until_ms = _now_ms() + int(_offer_delay * 1000.0)
+				wave_won_received.emit(int(args[0]), float(args[1]))
 		&"cast_rejected":
 			if args.size() >= 2 and is_instance_valid(_caster):
 				_caster.correct_cooldown(StringName(args[0]), float(args[1]))

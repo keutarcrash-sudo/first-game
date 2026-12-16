@@ -289,7 +289,61 @@ func _run() -> String:
 	var feedback: String = await _check_feedback()
 	if not feedback.is_empty():
 		return feedback
+	var crystals: String = await _check_crystals()
+	if not crystals.is_empty():
+		return crystals
 	return await _check_link()
+
+
+## wave_won is relayed; a card offer received during the crystal banner opens only after it.
+func _check_crystals() -> String:
+	var stats: HeroStats = HeroStats.load_from_file(STATS_PATH)
+	var rules: ProcRules = ProcRules.load_from_file(PROCS_PATH)
+	var bullets := Node2D.new()
+	root.add_child(bullets)
+	var hero := Hero.new()
+	root.add_child(hero)
+	hero.setup(stats, Rect2(Vector2.ZERO, stats.arena_size), bullets, rules)
+	var crystal := Crystal.new()
+	root.add_child(crystal)
+	crystal.setup(DefenceStats.load_from_file(DEFENCE_PATH), 0.0)
+	var state := GameState.new(0)
+	var view := WorldView.new()
+	root.add_child(view)
+	view.setup(null, {}, {}, {}, LOCAL_PEER)
+	var guest := CoopGuest.new()
+	root.add_child(guest)
+	guest.setup(view, hero, state, crystal, LOCAL_PEER)
+	var got: Array = []
+	guest.wave_won_received.connect(func(wave: int, ratio: float) -> void: got.append([wave, ratio]))
+	guest._on_event(&"wave_won", [3, 0.8])
+	if got != [[3, 0.8]]:
+		return "wave_won relayed: %s" % str(got)
+	var screen := CardChoiceScreen.new()
+	root.add_child(screen)
+	var rarities: CardRarities = CardRarities.load_from_file("res://assets/data/card_rarities.json")
+	var specs: SpecializationCatalog = SpecializationCatalog.load_from_file("res://assets/data/specializations.json", rules)
+	var abilities: AbilityCatalog = AbilityCatalog.load_from_file("res://assets/data/abilities.json", specs)
+	var towers: TowerStats = TowerStats.load_from_file("res://assets/data/towers.json")
+	var cards: CardCatalog = CardCatalog.load_from_file("res://assets/data/cards.json", rules, specs, rarities, abilities, towers)
+	if cards == null:
+		return "crystals: cards"
+	screen.setup(rarities, abilities, rules)
+	guest.set_card_screen(screen, cards)
+	guest.set_offer_delay(0.3)
+	guest._on_event(&"wave_won", [4, 1.0])
+	var ids: Array = ["canon_rapide"]
+	guest._on_event(&"cards_offered", [ids, 5, true])
+	if screen.visible:
+		return "offer held while the banner is up"
+	await create_timer(0.6).timeout
+	if not screen.visible:
+		return "offer shown after the banner"
+	screen.visible = false
+	guest._on_event(&"cards_offered", [ids, 5, true])  # No wave_won just now: shown at once.
+	if not screen.visible:
+		return "offer without banner shown at once"
+	return ""
 
 
 ## The link watch with an injected clock: banner, resync after a gap, rate limit, host silence.

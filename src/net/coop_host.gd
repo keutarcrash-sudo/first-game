@@ -85,6 +85,7 @@ const TOWER_HP_STEP := 0.01
 var _caster_for: Callable = Callable()  # Callable(hero: Hero) -> AbilityCaster (the guests' casters)
 var _roster: HeroRoster
 var _crystal: Crystal
+var _last_wave_won := 0  # Last wave announced by announce_wave_won.
 var _state: GameState
 var _gold_field: GoldField
 var _hero_factory: Callable
@@ -1245,6 +1246,15 @@ func _ready_peers() -> Array[int]:
 
 func _has_peers() -> bool:
 	return not _ready_peers().is_empty()
+
+
+## Wave [param wave_number] is won: the ready guests get [code]wave_won(wave, crystal_ratio)[/code]
+## (the crystal's life fraction) to earn their crystals. Once per wave: a repeat is ignored.
+func announce_wave_won(wave_number: int) -> void:
+	if wave_number <= _last_wave_won or _crystal == null or _crystal.max_hp <= 0.0:
+		return
+	_last_wave_won = wave_number
+	_send_event(&"wave_won", [wave_number, _crystal.current_hp / _crystal.max_hp])
 
 
 func _send_event(event_name: StringName, args: Array) -> void:

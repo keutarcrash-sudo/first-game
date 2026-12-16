@@ -416,6 +416,9 @@ func _run() -> String:
 	await _wait(0.3)
 	if guest.count(&"run_ended") != ends_before + 1 or guest.last(&"run_ended") != [false, 4]:
 		return "late-ready guest gets the stored result: %s" % str(guest.last(&"run_ended"))
+	var won_failed: String = await _check_wave_won(host, guest, crystal)
+	if not won_failed.is_empty():
+		return won_failed
 	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
 
 
@@ -635,6 +638,26 @@ func _check_death_cost(host: CoopHost, guest: RecordingGuest, state: GameState, 
 		return "same-frame deaths: one defeat (%d)" % destroyed[0]
 	if guest.count(&"hero_respawned") != respawns or not guest_hero.is_dead() or not host_hero.is_dead():
 		return "same-frame deaths: nobody returns"
+	return ""
+
+
+## The wave won is announced once to the guests with the crystal's life ratio.
+func _check_wave_won(host: CoopHost, guest: RecordingGuest, crystal: Crystal) -> String:
+	crystal.max_hp = 100.0
+	crystal.current_hp = 80.0
+	var before: int = guest.count(&"wave_won")
+	host.announce_wave_won(3)
+	host.announce_wave_won(3)  # The same wave twice: once.
+	await _wait(0.3)
+	if guest.count(&"wave_won") != before + 1:
+		return "wave_won sent once: %d -> %d" % [before, guest.count(&"wave_won")]
+	var args: Array = guest.last(&"wave_won")
+	if args.size() != 2 or int(args[0]) != 3 or absf(float(args[1]) - 0.8) > 0.001:
+		return "wave_won args: %s" % str(args)
+	host.announce_wave_won(4)
+	await _wait(0.3)
+	if guest.count(&"wave_won") != before + 2:
+		return "wave_won for the next wave"
 	return ""
 
 
