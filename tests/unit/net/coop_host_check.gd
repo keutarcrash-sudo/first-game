@@ -505,24 +505,54 @@ func _check_profile(host: CoopHost, guest: RecordingGuest, host_hero: Hero, gues
 	await _wait(0.3)
 	if guest_hero.modifiers().move_speed_factor() != 1.0 or crystal.max_hp != max_hp_before or state.gold != gold_before:
 		return "malformed profiles ignored"
-	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": PROFILE_NODES})
+	# The profile also holds the path to the Bastion keystone: the crystal max HP is doubled once.
+	var nodes: Array[String] = PROFILE_NODES.duplicate()
+	for id: String in _path_to(web, "archer", "ga_bastion"):
+		if not nodes.has(id):
+			nodes.append(id)
+	var expected_progress: SaveProgress = SaveProgress.from_profile({"spec_id": "archer", "earned": 5000, "nodes": nodes}, "archer", web)
+	if expected_progress == null or web.effects_for("archer", expected_progress).size() == 0:
+		return "bastion profile is valid"
+	var expected_max: float = (max_hp_before + web.crystal_max_hp_bonus("archer", expected_progress)) * 2.0
+	guest.send_profile({"spec_id": "archer", "earned": 5000, "nodes": nodes})
 	await _wait(0.3)
+	if absf(guest_hero.modifiers().crystal_max_hp_factor() - 2.0) > 0.0001:
+		return "bastion in the guest modifiers: %f" % guest_hero.modifiers().crystal_max_hp_factor()
+	if absf(crystal.max_hp - expected_max) > 0.001:
+		return "guest bastion doubles the crystal max hp once: %f, expected %f" % [crystal.max_hp, expected_max]
 	if absf(guest_hero.modifiers().move_speed_factor() - 1.03) > 0.0001 or guest_hero.move_speed() <= speed_before:
 		return "profile speed node applied to the guest hero: %f" % guest_hero.modifiers().move_speed_factor()
 	if host_hero.modifiers().move_speed_factor() != 1.0:
 		return "profile does not touch the host hero"
-	if absf(crystal.max_hp - (max_hp_before + 10.0)) > 0.001:
-		return "crystal max hp bonus added: %f -> %f" % [max_hp_before, crystal.max_hp]
 	if state.gold != gold_before + 15:
 		return "starting gold bonus added: %d -> %d" % [gold_before, state.gold]
 	# A second profile of the same peer is ignored.
 	guest.send_profile({"spec_id": "archer", "earned": 200, "nodes": PROFILE_NODES})
 	await _wait(0.3)
-	if crystal.max_hp != max_hp_before + 10.0 or state.gold != gold_before + 15:
+	if absf(crystal.max_hp - expected_max) > 0.001 or state.gold != gold_before + 15:
 		return "second profile ignored"
 	if web.placed_ids("archer", SaveProgress.new()).size() != 1:
 		return "web sanity"
 	return ""
+
+
+## Web node ids of the shortest chain from the start of [param spec_id] to [param target] (BFS on links).
+func _path_to(web: SkillWeb, spec_id: String, target: String) -> Array[String]:
+	var start: String = web.start_of(spec_id).id
+	var came: Dictionary = {start: ""}
+	var queue: Array[String] = [start]
+	while not queue.is_empty():
+		var current: String = queue.pop_front()
+		for next: String in web.node(current).links:
+			if not came.has(next):
+				came[next] = current
+				queue.append(next)
+	var chain: Array[String] = []
+	var at: String = target
+	while came.has(at) and not at.is_empty():
+		chain.append(at)
+		at = came[at]
+	return chain
 
 
 ## The cost of a death: price from the pot, crystal bleeding for the rest (ignoring its damage

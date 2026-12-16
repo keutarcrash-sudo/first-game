@@ -72,7 +72,7 @@ const UNLOCK_CARD_PREFIX := "unlock_ability_"
 const WAITING_TEXT := "En attente de : %s"
 
 var _field_rect: Rect2
-var _applied_max_hp_bonus := 0.0  # Card max-HP bonus already given to the hero.
+var _applied_max_hp_bonus: Dictionary = {}  # Hero -> card max-HP bonus already given to it.
 var _lost := false  # The defeat already happened: _lose() must not run twice.
 var _cycle: WaveCycle
 var _state: GameState
@@ -215,12 +215,12 @@ func _ready() -> void:
 	_hero.health().set_regen_active(false)
 	_spawner.wave_started.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(true))
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(false))
-	modifiers.changed.connect(_apply_hero_survival.bind(modifiers))
+	modifiers.changed.connect(_apply_hero_survival.bind(_hero, modifiers))
 	# Items (étape 5a spec §8): Pansement doré heals at each wave start, Bouclier du cristal
 	# lowers the crystal's damage, Seconde chance arms the hero's one-time rescue.
 	_spawner.wave_started.connect(func(_wave_number: int) -> void: _hero.health().heal(modifiers.hero_heal_per_wave()))
 	modifiers.changed.connect(func() -> void: _crystal.set_damage_factor(modifiers.crystal_damage_factor()))
-	modifiers.items_changed.connect(_arm_second_chance.bind(modifiers))
+	modifiers.items_changed.connect(_arm_second_chance.bind(_hero, modifiers))
 	_spawner.enemy_killed.connect(func(_position: Vector2) -> void: _hero.health().heal(modifiers.hero_heal_on_kill()))
 	_state = GameState.new(economy.starting_gold)  # The hero's web bonus is added at the hero's choice.
 	_cycle = WaveCycle.new()
@@ -611,20 +611,22 @@ func _unlock_card_of(caster: AbilityCaster, slot: StringName) -> CardDef:
 
 ## Survival cards (étape 4 §7): gives the hero the extra maximum (healing as much, once per
 ## new bonus) and sets the regeneration from the modifiers.
-func _apply_hero_survival(modifiers: PlayerModifiers) -> void:
-	var health: HeroHealth = _hero.health()
-	var extra: float = modifiers.hero_max_hp_bonus() - _applied_max_hp_bonus
+func _apply_hero_survival(hero: Hero, modifiers: PlayerModifiers) -> void:
+	if not is_instance_valid(hero):
+		return
+	var health: HeroHealth = hero.health()
+	var extra: float = modifiers.hero_max_hp_bonus() - float(_applied_max_hp_bonus.get(hero, 0.0))
 	if extra > 0.0:
 		health.add_max(extra)
-		_applied_max_hp_bonus += extra
+		_applied_max_hp_bonus[hero] = float(_applied_max_hp_bonus.get(hero, 0.0)) + extra
 	health.set_regen(modifiers.hero_regen())
 
 
 ## Seconde chance (étape 5a spec §8): once the item is owned, arms the hero's rescue.
 ## [method HeroHealth.arm_rescue] ignores later calls once the rescue has been used.
-func _arm_second_chance(modifiers: PlayerModifiers) -> void:
-	if modifiers.has_flag(&"second_chance"):
-		_hero.health().arm_rescue(modifiers.flag_value(&"second_chance", "hp_fraction"))
+func _arm_second_chance(hero: Hero, modifiers: PlayerModifiers) -> void:
+	if is_instance_valid(hero) and modifiers.has_flag(&"second_chance"):
+		hero.health().arm_rescue(modifiers.flag_value(&"second_chance", "hp_fraction"))
 
 
 func _on_card_chosen(card: CardDef, modifiers: PlayerModifiers) -> void:
@@ -643,8 +645,9 @@ func _take_card(card: CardDef, modifiers: PlayerModifiers) -> void:
 		modifiers.take(card)
 
 
-## Co-op host: the card chosen by a guest goes to his hero (basic form: the team effects of the card
-## are for task 5). « Nouvelle compétence » opens the slot on his caster.
+## Co-op host: the card chosen by a guest goes to his hero (counters and hero effects live on his
+## modifiers); its team effects (towers, crystal, economy) also go to the host's modifiers, which
+## the towers and the crystal read. « Nouvelle compétence » opens the slot on his caster.
 func apply_guest_card(hero: Hero, card: CardDef) -> void:
 	if card.id.begins_with(UNLOCK_CARD_PREFIX):
 		var caster: AbilityCaster = caster_for(hero)
@@ -652,6 +655,32 @@ func apply_guest_card(hero: Hero, card: CardDef) -> void:
 			caster.unlock(StringName(card.id.trim_prefix(UNLOCK_CARD_PREFIX)))
 	elif hero.modifiers() != null:
 		hero.modifiers().take(card)
+		_apply_team_share(card.effects, card.id, "")
+
+
+## Co-op host: the item a guest got from a treasure goes to his hero like [method apply_guest_card].
+func apply_guest_item(hero: Hero, item: ItemDef) -> void:
+	if hero.modifiers() == null:
+		return
+	hero.modifiers().take_item(item)
+	_apply_team_share(item.effects, "", item.id)
+
+
+## The team effects of [param effects] go to the host's modifiers; the card / item is also noted
+## as team-owned for the tower evolutions.
+func _apply_team_share(effects: Array[Dictionary], card_id: String, item_id: String) -> void:
+	if _coop_rules == null:
+		return
+	var team: Array[Dictionary] = []
+	for effect: Dictionary in effects:
+		if _coop_rules.is_team_effect(String(effect["type"])):
+			team.append(effect)
+	if not card_id.is_empty():
+		_modifiers.note_team_card(card_id)
+	if not item_id.is_empty():
+		_modifiers.note_team_item(item_id)
+	if not team.is_empty():
+		_modifiers.apply_effects(team)
 
 
 ## Co-op host: the host's choice was not made in time, his first card is taken.
@@ -1199,7 +1228,23 @@ func _make_guest_hero(spec_id: String) -> Hero:
 	var modifiers := PlayerModifiers.new(_rules)
 	hero.equip(spec, modifiers, _rng)
 	_add_guest_caster(hero, spec, modifiers)
+	_wire_guest_hero(hero, modifiers)
 	return hero
+
+
+## The hooks of the host's own hero, for the hero of a guest and its own modifiers: heals, max HP and
+## regeneration, second chance, heal per wave, Batterie (refund on its own caster).
+func _wire_guest_hero(hero: Hero, modifiers: PlayerModifiers) -> void:
+	modifiers.hero_heal_requested.connect(hero.health().heal)
+	modifiers.changed.connect(_apply_hero_survival.bind(hero, modifiers))
+	modifiers.items_changed.connect(_arm_second_chance.bind(hero, modifiers))
+	_spawner.wave_started.connect(func(_wave_number: int) -> void:
+		if is_instance_valid(hero):
+			hero.health().heal(modifiers.hero_heal_per_wave()))
+	_spawner.enemy_killed_by_tower.connect(func(_position: Vector2) -> void:
+		var caster: AbilityCaster = caster_for(hero)
+		if is_instance_valid(hero) and is_instance_valid(caster):
+			caster.reduce_cooldown(&"r", modifiers.ult_refund_on_tower_kill()))
 
 
 ## The card pool of the guest [param hero] (coop host): the cards and the offer bonus its [param progress]

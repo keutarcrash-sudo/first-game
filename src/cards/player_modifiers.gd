@@ -39,6 +39,8 @@ const SMALLER_IS_STRONGER_KEYS: Array[String] = ["still_time", "every", "factor"
 var _rules: ProcRules
 var _stacks: Dictionary = {}
 var _taken: Array[CardDef] = []
+var _team_cards: Dictionary = {}  # Co-op: ids of the cards guests took for the team.
+var _team_items: Dictionary = {}
 var _fire_rate_bonus := 0.0
 var _damage_bonus := 0.0
 var _slow_mult := 1.0
@@ -170,6 +172,36 @@ func apply_tree_effects(effects: Array[Dictionary]) -> void:
 	for effect: Dictionary in effects:
 		_apply_effect(effect)
 	changed.emit()
+
+
+## Applies [param effects] as they are (co-op: the team share of a card or item a guest took),
+## then emits [signal changed] once. Not a card taken: no stack, no taken list; use
+## [method note_team_card] / [method note_team_item] for the evolution checks.
+func apply_effects(effects: Array[Dictionary]) -> void:
+	for effect: Dictionary in effects:
+		_apply_effect(effect)
+	changed.emit()
+
+
+## Co-op: records that a guest took the card [param card_id] for the team, so that evolutions
+## that require it ([method team_has_card]) work on the host's towers. Gives no stack.
+func note_team_card(card_id: String) -> void:
+	_team_cards[card_id] = true
+
+
+## Co-op: records that a guest took the item [param item_id] for the team ([method team_owns_item]).
+func note_team_item(item_id: String) -> void:
+	_team_items[item_id] = true
+
+
+## True if the host has the card [param card_id], or a guest took it for the team.
+func team_has_card(card_id: String) -> bool:
+	return stacks_of(card_id) > 0 or _team_cards.has(card_id)
+
+
+## True if the host owns the item [param item_id], or a guest took it for the team.
+func team_owns_item(item_id: String) -> bool:
+	return owns_item(item_id) or _team_items.has(item_id)
 
 
 ## Takes the passive item [param item] and applies its effects. Ignored if already owned.

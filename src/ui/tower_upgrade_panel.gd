@@ -105,7 +105,7 @@ func set_hero_spec(spec_id: StringName) -> void:
 func evolution_status(record: TowerRecord) -> StringName:
 	var def: TowerDef = _stats.def_of(record.kind)
 	var spec: StringName = &"" if def == null else def.requirement_spec(record.branch)
-	return EvolutionRules.status(record, def, _modifiers.owns_item, _has_card, spec, _hero_spec)
+	return EvolutionRules.status(record, def, _modifiers.team_owns_item, _has_card, spec, _hero_spec)
 
 
 ## Shows the panel of [param record] next to [param screen_position] (viewport coordinates).
@@ -272,7 +272,7 @@ func _tower_name(record: TowerRecord) -> String:
 
 
 func _has_card(card_id: String) -> bool:
-	return _modifiers.stacks_of(card_id) > 0
+	return _modifiers.team_has_card(card_id)
 
 
 func _make_upgrade_button(text: String, branch: StringName, short: bool) -> Button:

@@ -394,6 +394,8 @@ func _on_guest_profile(peer_id: int, data: Variant) -> void:
 	guest["pool"] = _make_pool(hero, spec_id, progress)  # With the cards and the offer bonus of its web.
 	hero.modifiers().apply_tree_effects(_web.effects_for(spec_id, progress))
 	_crystal.add_max_hp(_web.crystal_max_hp_bonus(spec_id, progress))
+	# Bastion (arbre B1) of the guest: its factor after the fixed bonuses, once.
+	_crystal.add_max_hp(_crystal.max_hp * (hero.modifiers().crystal_max_hp_factor() - 1.0))
 	_state.add_gold(_web.starting_gold_bonus(spec_id, progress))
 
 
