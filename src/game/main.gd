@@ -116,6 +116,7 @@ var _shop_screen: ShopScreen
 var _treasure_screen: TreasureScreen
 var _rest_screen: RestScreen
 var _cheats: DebugCheats  # Mode test shortcuts, debug builds only (null otherwise).
+var _guest_links: Dictionary = {}  # Hero of a guest -> [[Signal, Callable]] connected for it (coop host only).
 var _guest_casters: Dictionary = {}  # Hero of a guest -> its AbilityCaster (coop host only).
 var _host_offer: Array[CardDef] = []  # The cards on the host's screen (co-op: decided for him on a timeout).
 var _waiting_label: Label  # Co-op host: « En attente de : ... » while the others choose.
@@ -1233,18 +1234,38 @@ func _make_guest_hero(spec_id: String) -> Hero:
 
 
 ## The hooks of the host's own hero, for the hero of a guest and its own modifiers: heals, max HP and
-## regeneration, second chance, heal per wave, Batterie (refund on its own caster).
+## regeneration (on during a wave), second chance, heal per wave and on kill, Batterie (refund on
+## its own caster). The connections are kept in [member _guest_links] and cut when the guest leaves.
 func _wire_guest_hero(hero: Hero, modifiers: PlayerModifiers) -> void:
-	modifiers.hero_heal_requested.connect(hero.health().heal)
-	modifiers.changed.connect(_apply_hero_survival.bind(hero, modifiers))
-	modifiers.items_changed.connect(_arm_second_chance.bind(hero, modifiers))
-	_spawner.wave_started.connect(func(_wave_number: int) -> void:
+	var links: Array = []  # [Signal, Callable]
+	var survival: Callable = _apply_hero_survival.bind(hero, modifiers)
+	var second_chance: Callable = _arm_second_chance.bind(hero, modifiers)
+	var wave_started: Callable = func(_wave_number: int) -> void:
 		if is_instance_valid(hero):
-			hero.health().heal(modifiers.hero_heal_per_wave()))
-	_spawner.enemy_killed_by_tower.connect(func(_position: Vector2) -> void:
+			hero.health().set_regen_active(true)
+			hero.health().heal(modifiers.hero_heal_per_wave())
+	var wave_finished: Callable = func(_wave_number: int) -> void:
+		if is_instance_valid(hero):
+			hero.health().set_regen_active(false)
+	var tower_kill: Callable = func(_position: Vector2) -> void:
+		if not is_instance_valid(hero):
+			return
 		var caster: AbilityCaster = caster_for(hero)
-		if is_instance_valid(hero) and is_instance_valid(caster):
-			caster.reduce_cooldown(&"r", modifiers.ult_refund_on_tower_kill()))
+		if is_instance_valid(caster):
+			caster.reduce_cooldown(&"r", modifiers.ult_refund_on_tower_kill())
+	var kill: Callable = func(_position: Vector2) -> void:
+		if is_instance_valid(hero):
+			hero.health().heal(modifiers.hero_heal_on_kill())
+	links.append([modifiers.hero_heal_requested, hero.health().heal])
+	links.append([modifiers.changed, survival])
+	links.append([modifiers.items_changed, second_chance])
+	links.append([_spawner.wave_started, wave_started])
+	links.append([_spawner.wave_finished, wave_finished])
+	links.append([_spawner.enemy_killed_by_tower, tower_kill])
+	links.append([_spawner.enemy_killed, kill])
+	for link: Array in links:
+		(link[0] as Signal).connect(link[1] as Callable)
+	_guest_links[hero] = links
 
 
 ## The card pool of the guest [param hero] (coop host): the cards and the offer bonus its [param progress]
@@ -1284,8 +1305,13 @@ func caster_for(hero: Hero) -> AbilityCaster:
 	return _guest_casters.get(hero) as AbilityCaster
 
 
-## A guest left: its caster goes with its hero.
+## A guest left: its signal connections and its caster go with its hero.
 func _on_guest_left(hero: Hero) -> void:
+	for link: Array in _guest_links.get(hero, []):
+		if (link[0] as Signal).is_connected(link[1] as Callable):
+			(link[0] as Signal).disconnect(link[1] as Callable)
+	_guest_links.erase(hero)
+	_applied_max_hp_bonus.erase(hero)
 	var caster: AbilityCaster = _guest_casters.get(hero) as AbilityCaster
 	_guest_casters.erase(hero)
 	if is_instance_valid(caster):

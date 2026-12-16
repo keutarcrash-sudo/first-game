@@ -107,5 +107,46 @@ func _run() -> String:
 	main.call("apply_guest_item", guest_hero, _item("tresor", {"type": "crystal_damage_reduction", "value": 0.2}))
 	if not host_mods.team_owns_item("tresor") or host_mods.crystal_damage_factor() >= 1.0 or not guest_mods.owns_item("tresor") or host_mods.owns_item("tresor"):
 		return "item: team effect on the host, ownership for the evolutions, item on the guest"
+	var wired: String = _check_wiring(main, stats, procs)
 	main.free()
+	return wired
+
+
+## Regeneration of a guest hero over a simulated wave, then a guest that leaves: its freed hero
+## must not be reached by the signals (no script error; the check also reads the error-free exit).
+func _check_wiring(main: Node, stats: HeroStats, procs: ProcRules) -> String:
+	var spawner := WaveSpawner.new()
+	main.set("_spawner", spawner)
+	var mods := PlayerModifiers.new(procs)
+	var hero: Hero = _hero(stats, procs, mods)
+	main.call("_wire_guest_hero", hero, mods)
+	main.call("apply_guest_card", hero, _card("regen", {"type": "hero_regen", "value": 2.0}))
+	hero.health().current = 10.0
+	hero.health().tick(1.0)
+	if hero.health().current != 10.0:
+		return "no regeneration between waves"
+	spawner.wave_started.emit(1)
+	hero.health().tick(1.0)
+	if absf(hero.health().current - 12.0) > 0.001:
+		return "guest regeneration runs during a wave: %f" % hero.health().current
+	spawner.wave_finished.emit(1)
+	hero.health().tick(1.0)
+	if absf(hero.health().current - 12.0) > 0.001:
+		return "guest regeneration stops after the wave"
+	mods.apply_effects([{"type": "hero_heal_on_kill", "value": 3.0}])
+	spawner.enemy_killed.emit(Vector2.ZERO)
+	if absf(hero.health().current - 15.0) > 0.001:
+		return "guest heals on kill: %f" % hero.health().current
+	# The guest leaves: nothing connected to its hero stays.
+	main.call("_on_guest_left", hero)
+	hero.free()
+	spawner.enemy_killed_by_tower.emit(Vector2.ZERO)
+	spawner.enemy_killed.emit(Vector2.ZERO)
+	spawner.wave_started.emit(2)
+	spawner.wave_finished.emit(2)
+	mods.apply_effects([{"type": "hero_max_hp_bonus", "value": 5.0}])
+	mods.items_changed.emit()
+	if spawner.enemy_killed_by_tower.get_connections().size() != 0 or mods.changed.get_connections().size() != 0:
+		return "connections cut when the guest leaves"
+	spawner.free()
 	return ""
