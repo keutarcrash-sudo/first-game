@@ -39,7 +39,7 @@ const SMALLER_IS_STRONGER_KEYS: Array[String] = ["still_time", "every", "factor"
 var _rules: ProcRules
 var _stacks: Dictionary = {}
 var _taken: Array[CardDef] = []
-var _team_cards: Dictionary = {}  # Co-op: ids of the cards guests took for the team.
+var _team_cards: Dictionary = {}  # Co-op: card id -> how many times guests took it for the team.
 var _team_items: Dictionary = {}
 var _fire_rate_bonus := 0.0
 var _damage_bonus := 0.0
@@ -184,9 +184,10 @@ func apply_effects(effects: Array[Dictionary]) -> void:
 
 
 ## Co-op: records that a guest took the card [param card_id] for the team, so that evolutions
-## that require it ([method team_has_card]) work on the host's towers. Gives no stack.
+## that require it ([method team_has_card]) work on the host's towers and the team's stack cap
+## ([method team_stacks_of]) sees it. Gives no stack.
 func note_team_card(card_id: String) -> void:
-	_team_cards[card_id] = true
+	_team_cards[card_id] = int(_team_cards.get(card_id, 0)) + 1
 
 
 ## Co-op: records that a guest took the item [param item_id] for the team ([method team_owns_item]).
@@ -197,6 +198,12 @@ func note_team_item(item_id: String) -> void:
 ## True if the host has the card [param card_id], or a guest took it for the team.
 func team_has_card(card_id: String) -> bool:
 	return stacks_of(card_id) > 0 or _team_cards.has(card_id)
+
+
+## Co-op: how many times the team took the card [param card_id]: the host's stacks plus the
+## takes guests noted with [method note_team_card]. Meant for cards whose every effect is a team effect.
+func team_stacks_of(card_id: String) -> int:
+	return stacks_of(card_id) + int(_team_cards.get(card_id, 0))
 
 
 ## True if the host owns the item [param item_id], or a guest took it for the team.

@@ -119,6 +119,9 @@ func _run() -> String:
 	main.call("apply_guest_item", guest_hero, _item("tresor", {"type": "crystal_damage_reduction", "value": 0.2}))
 	if not host_mods.team_owns_item("tresor") or host_mods.crystal_damage_factor() >= 1.0 or not guest_mods.owns_item("tresor") or host_mods.owns_item("tresor"):
 		return "item: team effect on the host, ownership for the evolutions, item on the guest"
+	var capped: String = _check_team_caps(main, procs, stats, coop, host_mods, host_hero, guest_hero, guest_mods)
+	if not capped.is_empty():
+		return capped
 	var wired: String = _check_wiring(main, stats, procs)
 	if wired.is_empty():
 		wired = _check_rest_and_shop(main, procs, host_hero, guest_hero, host_mods, guest_mods)
@@ -220,4 +223,55 @@ func _check_wiring(main: Node, stats: HeroStats, procs: ProcRules) -> String:
 	if spawner.enemy_killed_by_tower.get_connections().size() != 0 or mods.changed.get_connections().size() != 0:
 		return "connections cut when the guest leaves"
 	spawner.free()
+	return ""
+
+
+## A card whose every effect is a team effect counts its stack cap against the team: a guest's pool does not
+## offer it once the team holds it at its maximum, and a guest taking it counts for the host's own pool too.
+## A hero card still caps on the hero taking it.
+func _check_team_caps(main: Node, procs: ProcRules, stats: HeroStats, coop: CoopRules, host_mods: PlayerModifiers, host_hero: Hero, guest_hero: Hero, guest_mods: PlayerModifiers) -> String:
+	var rarities: CardRarities = CardRarities.load_from_file(RARITIES_PATH)
+	if rarities == null:
+		return "load rarities"
+	var cannon: CardDef = _card("canon_test", {"type": "cannon_fire_rate_bonus", "value": 0.25})
+	cannon.max_stacks = 2
+	var mixed: CardDef = _card("mixte_test", {"type": "cannon_fire_rate_bonus", "value": 0.25})
+	mixed.effects.append({"type": "damage_bonus", "value": 0.1})
+	mixed.max_stacks = 1
+	var hero_card: CardDef = _card("heros_test", {"type": "damage_bonus", "value": 0.1})
+	hero_card.max_stacks = 2
+	if not coop.all_team_effects(cannon.effects) or coop.all_team_effects(mixed.effects) or coop.all_team_effects(hero_card.effects):
+		return "all_team_effects: only a card with team effects alone"
+	var catalog := CardCatalog.new()
+	catalog.cards = [cannon, mixed, hero_card] as Array[CardDef]
+	var is_team: Callable = func(card: CardDef) -> bool: return coop.all_team_effects(card.effects)
+	var team_stacks: Callable = func(id: String) -> int: return host_mods.team_stacks_of(id)
+	var no_ability: Callable = func(_id: String) -> bool: return true
+	var make_pool: Callable = func(mods: PlayerModifiers) -> CardPool:
+		var pool := CardPool.new(catalog, mods, RandomNumberGenerator.new(), PackedStringArray(), 0, "", rarities, no_ability)
+		pool.set_team_stacks(is_team, team_stacks)
+		return pool
+	var guest_pool: CardPool = make_pool.call(guest_mods)
+	var host_pool: CardPool = make_pool.call(host_mods)
+	main.set("_card_pool", host_pool)
+	if not guest_pool.draw(1).has(cannon):
+		return "team card offered below the team maximum"
+	# The host holds one stack, a guest takes one: the team is at its maximum of 2.
+	host_mods.take(cannon)
+	main.call("apply_guest_card", guest_hero, cannon)
+	if host_mods.team_stacks_of("canon_test") != 2 or guest_mods.stacks_of("canon_test") != 1:
+		return "the guest's take counts for the team: %d" % host_mods.team_stacks_of("canon_test")
+	if guest_pool.draw(1).has(cannon) or host_pool.draw(1).has(cannon):
+		return "team card not offered once the team holds it at the maximum"
+	main.call("apply_guest_card", guest_hero, cannon)  # A stale offer: refused.
+	if host_mods.team_stacks_of("canon_test") != 2:
+		return "a team card past the team maximum is refused: %d" % host_mods.team_stacks_of("canon_test")
+	# A card with a hero effect keeps its cap on the hero that takes it (the guest has none of it yet).
+	main.call("apply_guest_card", guest_hero, mixed)
+	if guest_pool.draw(1).has(mixed) or not host_pool.draw(1).has(mixed):
+		return "mixed card caps on the hero who took it"
+	main.call("apply_guest_card", guest_hero, hero_card)
+	main.call("apply_guest_card", guest_hero, hero_card)
+	if guest_pool.draw(1).has(hero_card) or not host_pool.draw(1).has(hero_card):
+		return "hero card caps on the guest's own hero"
 	return ""

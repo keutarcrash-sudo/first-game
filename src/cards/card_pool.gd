@@ -19,6 +19,8 @@ var _rarities: CardRarities
 var _is_ability_unlocked: Callable
 var _rerolls_done := 0
 var _tower_check: Callable = Callable()
+var _is_team_card: Callable = Callable()
+var _team_stacks: Callable = Callable()
 
 
 ## Gives the pool the cards, the player's modifiers (to know what is still
@@ -43,6 +45,21 @@ func _init(catalog: CardCatalog, modifiers: PlayerModifiers, rng: RandomNumberGe
 ## belong to the team: a guest's pool reads the host's modifiers.
 func set_tower_check(is_unlocked: Callable) -> void:
 	_tower_check = is_unlocked
+
+
+## Co-op: a card for which [param is_team_card] ([code]func(card: CardDef) -> bool[/code]) is true
+## counts its stack cap against the team, [param team_stacks] ([code]func(card_id: String) -> int[/code]),
+## not against the pool's own modifiers.
+func set_team_stacks(is_team_card: Callable, team_stacks: Callable) -> void:
+	_is_team_card = is_team_card
+	_team_stacks = team_stacks
+
+
+## True while [param card] can still be taken: the team's stacks for a team card in co-op, else the pool's modifiers'.
+func _can_take(card: CardDef) -> bool:
+	if _is_team_card.is_valid() and _team_stacks.is_valid() and _is_team_card.call(card):
+		return card.max_stacks < 0 or int(_team_stacks.call(card.id)) < card.max_stacks
+	return _modifiers.can_take(card)
 
 
 ## [param drawn] with [param extra] (a "Nouvelle compétence" card, may be null) in front; it takes
@@ -89,7 +106,7 @@ func plans_left() -> Array[CardDef]:
 	var plans: Array[CardDef] = []
 	for card: CardDef in _catalog.cards:
 		var tower: StringName = card.unlocked_tower()
-		if tower == &"" or _tower_unlocked(tower) or not _modifiers.can_take(card):
+		if tower == &"" or _tower_unlocked(tower) or not _can_take(card):
 			continue
 		if not card.requires_spec.is_empty() and card.requires_spec != _spec_id:
 			continue
@@ -134,7 +151,7 @@ func _available(wave: int) -> Array[CardDef]:
 			continue
 		if not card.requires_spec.is_empty() and card.requires_spec != _spec_id:
 			continue
-		if not _modifiers.can_take(card):
+		if not _can_take(card):
 			continue
 		if card.min_wave > wave:
 			continue

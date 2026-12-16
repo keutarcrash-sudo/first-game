@@ -419,7 +419,7 @@ func _run() -> String:
 	var won_failed: String = await _check_wave_won(host, guest, crystal)
 	if not won_failed.is_empty():
 		return won_failed
-	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client)
+	return await _check_guest_leaves(host, roster, guest_hero, guest_id, client, state)
 
 
 ## The guest designates an enemy (coop 2b): same effect as a host click, the last designation wins,
@@ -662,7 +662,20 @@ func _check_wave_won(host: CoopHost, guest: RecordingGuest, crystal: Crystal) ->
 
 
 ## The guest's connection drops: its hero leaves the roster and is freed.
-func _check_guest_leaves(host: CoopHost, roster: HeroRoster, guest_hero: Hero, guest_id: int, client: ENetMultiplayerPeer) -> String:
+func _check_guest_leaves(host: CoopHost, roster: HeroRoster, guest_hero: Hero, guest_id: int, client: ENetMultiplayerPeer, state: GameState) -> String:
+	# The guest's hero dies and the guest leaves in the same frame: the deferred return is not paid for.
+	host._ended = false
+	guest_hero.revive(1.0)
+	state.gold = 200
+	await _wait(1.5)  # The hit invulnerability is over.
+	var deaths_before: int = host.deaths()
+	host._on_peer_disconnected(guest_id)
+	# The deferred return of the death runs while the freed hero is still valid (queued for deletion), as when the
+	# death comes from a physics step: it must not pay.
+	host._respawn(guest_hero, guest_id)
+	await _wait(0.4)
+	if state.gold != 200 or host.deaths() != deaths_before:
+		return "a guest who left in the same frame as his death is not paid for: gold %d" % state.gold
 	client.close()
 	await _wait(0.5)
 	if roster.all().size() != 1 or host.hero_of(guest_id) != null:

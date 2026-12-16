@@ -656,6 +656,8 @@ func _on_card_chosen(card: CardDef, modifiers: PlayerModifiers) -> void:
 
 ## Gives [param card] to the played hero: opens the ability for « Nouvelle compétence », else the card.
 func _take_card(card: CardDef, modifiers: PlayerModifiers) -> void:
+	if _team_card_is_full(card):
+		return  # A guest took the last stack of this team card since the offer was drawn.
 	if card.id.begins_with(UNLOCK_CARD_PREFIX):
 		_caster.unlock(StringName(card.id.trim_prefix(UNLOCK_CARD_PREFIX)))
 	else:
@@ -670,9 +672,16 @@ func apply_guest_card(hero: Hero, card: CardDef) -> void:
 		var caster: AbilityCaster = caster_for(hero)
 		if caster != null:
 			caster.unlock(StringName(card.id.trim_prefix(UNLOCK_CARD_PREFIX)))
-	elif hero.modifiers() != null:
+	elif hero.modifiers() != null and not _team_card_is_full(card):
 		hero.modifiers().take(card)
 		_apply_team_share(card.effects, card.id, "")
+
+
+## Co-op: true when [param card] has only team effects and the team already holds its maximum of stacks.
+func _team_card_is_full(card: CardDef) -> bool:
+	if _coop_rules == null or card.max_stacks < 0 or not _coop_rules.all_team_effects(card.effects):
+		return false
+	return _modifiers.team_stacks_of(card.id) >= card.max_stacks
 
 
 ## Co-op host: the item a guest got from a treasure goes to his hero like [method apply_guest_card].
@@ -1137,6 +1146,8 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		return null
 	_coop_host = CoopHost.new()
 	add_child(_coop_host)
+	if _card_pool != null:
+		_set_team_stacks(_card_pool)  # The host's own offers see what guests took for the team.
 	_coop_host.setup({
 		"roster": _roster,
 		"spawner": _spawner,
@@ -1413,7 +1424,15 @@ func _wire_guest_hero(hero: Hero, modifiers: PlayerModifiers) -> void:
 func _make_guest_card_pool(hero: Hero, spec_id: String, progress: SaveProgress) -> CardPool:
 	var pool := CardPool.new(_catalog, hero.modifiers(), _rng, _web.unlocked_card_ids(spec_id, progress), _web.cards_offered_bonus(spec_id, progress), spec_id, _rarities, _ability_unlocked_check(spec_id, caster_for(hero)))
 	pool.set_tower_check(func(tower: StringName) -> bool: return _modifiers.is_tower_unlocked(tower))
+	_set_team_stacks(pool)
 	return pool
+
+
+## Team cards (every effect a team effect) count their stacks against the team in [param pool] (co-op).
+func _set_team_stacks(pool: CardPool) -> void:
+	pool.set_team_stacks(
+		func(card: CardDef) -> bool: return _coop_rules.all_team_effects(card.effects),
+		func(card_id: String) -> int: return _modifiers.team_stacks_of(card_id))
 
 
 ## The item pool of the guest [param hero] (coop host): its own modifiers decide what it already owns.

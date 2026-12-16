@@ -888,8 +888,8 @@ func _on_hero_died(hero: Hero, peer_id: int) -> void:
 
 
 func _respawn(hero: Hero, peer_id: int) -> void:
-	if not is_instance_valid(hero) or _ended:
-		return
+	if not is_instance_valid(hero) or _ended or not _hero_peers.has(hero):
+		return  # Gone (a guest who left in the same frame is not paid for), or the run is over.
 	var paid: Dictionary = _pay_for_return()
 	if _ended:
 		return  # The crystal could not pay: defeat, nobody comes back.

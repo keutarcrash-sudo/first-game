@@ -24,6 +24,17 @@ func is_team_effect(type: String) -> bool:
 	return team_effect_types.has(type)
 
 
+## True if [param effects] is not empty and every effect is a team effect: such a card belongs to the
+## team (its stack cap and "already held" count the team's takes, not one hero's).
+func all_team_effects(effects: Array[Dictionary]) -> bool:
+	if effects.is_empty():
+		return false
+	for effect: Dictionary in effects:
+		if not is_team_effect(String(effect["type"])):
+			return false
+	return true
+
+
 ## Reads and validates the JSON file at [param path]. Returns [code]null[/code]
 ## and prints an error naming the file and the faulty key if anything is wrong.
 static func load_from(path: String) -> CoopRules:

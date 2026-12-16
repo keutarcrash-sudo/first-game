@@ -6,7 +6,8 @@
 ## placed tower to level 3 (its first branch if none) and evolves it, F6 (towers T3) spawns
 ## [constant SABOTEUR_COUNT] saboteurs during a wave, F7 (arbre A) gives
 ## [constant CRYSTAL_AMOUNT] crystals to every hero of the catalog, saved at once, F8 (coop 3: the death of a
-## guest's hero, for the browser test) kills every hero but the local one. A small « MODE TEST » text
+## guest's hero, for the browser test) kills every hero but the local one, F9 (coop 3: the end of the run, for the
+## browser test) destroys the crystal (a defeat). A small « MODE TEST » text
 ## sits bottom-right; a short banner confirms each shortcut.
 class_name DebugCheats
 extends Node
@@ -34,8 +35,11 @@ const CRYSTAL_AMOUNT := 100
 const BANNER_CRYSTALS := "+%d CRISTAUX À CHAQUE HÉROS"
 const BANNER_NO_SAVE := "SAUVEGARDE IMPOSSIBLE"
 const BANNER_KILL_GUESTS := "HÉROS INVITÉS TUÉS"
+const BANNER_CRYSTAL_DESTROYED := "CRISTAL DÉTRUIT"
 ## Damage of F8: far above any hero's hit points (debug only, not a gameplay value).
 const KILL_DAMAGE := 100000.0
+## Damage of F9: far above any crystal's hit points, the damage factor included (debug only, not a gameplay value).
+const CRYSTAL_KILL_DAMAGE := 1000000000.0
 
 ## Emitted after F7 gave the crystals (saved or not): screens showing levels or
 ## unlocked heroes refresh (main listens).
@@ -221,6 +225,16 @@ func kill_guest_heroes() -> void:
 	_hud.show_banner(BANNER_KILL_GUESTS)
 
 
+## F9 (coop 3): the crystal takes a hit that destroys it, whatever its damage factor: the run is lost
+## through the normal path. Only in COMBAT.
+func destroy_crystal() -> void:
+	if _crystal == null or _state.phase != GameState.Phase.COMBAT:
+		_hud.show_banner(BANNER_NO_WAVE)
+		return
+	_crystal.take_damage(CRYSTAL_KILL_DAMAGE)
+	_hud.show_banner(BANNER_CRYSTAL_DESTROYED)
+
+
 func _input(event: InputEvent) -> void:
 	if _state == null or event.is_echo():
 		return
@@ -245,6 +259,8 @@ func _input(event: InputEvent) -> void:
 		give_crystals()
 	elif event.is_action_pressed(&"debug_kill_guests"):
 		kill_guest_heroes()
+	elif event.is_action_pressed(&"debug_destroy_crystal"):
+		destroy_crystal()
 	else:
 		return
 	get_viewport().set_input_as_handled()

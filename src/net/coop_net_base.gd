@@ -94,7 +94,8 @@ func _guest_designate(enemy_id: int) -> void:
 
 
 ## Guest to host, reliable: a choice between two waves (coop 3). [param kind] is [code]card[/code]
-## ([code][card_id][/code]) or [code]reroll[/code] ([code][][/code]); [param payload] is untrusted.
+## ([code][card_id][/code]), [code]reroll[/code] ([code][][/code]), [code]treasure_item[/code]
+## ([code][item_id][/code]) or [code]treasure_plan[/code] ([code][plan_id][/code]); [param payload] is untrusted.
 @rpc("any_peer", "call_remote", "reliable")
 func _guest_choice(kind: StringName, payload: Array) -> void:
 	_on_guest_choice(multiplayer.get_remote_sender_id(), kind, payload)
