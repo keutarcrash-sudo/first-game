@@ -144,15 +144,6 @@ func cast_slot(slot: StringName) -> bool:
 	return true
 
 
-## Opens, in order, the next locked slots among A, E, R whose wave count is reached:
-## [param thresholds] are the waves to have completed for A, E, R ([member AbilityCatalog.unlock_after_waves]).
-func unlock_due(waves_completed: int, thresholds: Array) -> void:
-	var slot: StringName = next_locked_slot()
-	while slot != &"" and waves_completed >= int(thresholds[AbilityCatalog.UNLOCK_SLOTS.find(slot)]):
-		unlock(slot)
-		slot = next_locked_slot()
-
-
 ## Sets the abilities of the chosen specialization, [code]{ slot: AbilityDef }[/code].
 ## All start ready, except A, E and R which start locked (the right click is open).
 func equip(abilities: Dictionary) -> void:

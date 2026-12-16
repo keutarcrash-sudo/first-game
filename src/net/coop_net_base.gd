@@ -5,7 +5,7 @@
 ##
 ## RPC handlers are final here: they forward to overridable hooks.
 ## [CoopHost] overrides [method _on_guest_input], [method _on_guest_ready],
-## [method _on_guest_resync], [method _on_guest_profile], [method _on_guest_cast] and [method _on_guest_designate]; the guest overrides [method _on_snapshot], [method _on_event] and [method _on_fx].
+## [method _on_guest_resync], [method _on_guest_profile], [method _on_guest_cast], [method _on_guest_designate] and [method _on_guest_choice]; the guest overrides [method _on_snapshot], [method _on_event] and [method _on_fx].
 class_name CoopNetBase
 extends Node
 
@@ -93,6 +93,18 @@ func _guest_designate(enemy_id: int) -> void:
 	_on_guest_designate(multiplayer.get_remote_sender_id(), enemy_id)
 
 
+## Guest to host, reliable: a choice between two waves (coop 3). [param kind] is [code]card[/code]
+## ([code][card_id][/code]) or [code]reroll[/code] ([code][][/code]); [param payload] is untrusted.
+@rpc("any_peer", "call_remote", "reliable")
+func _guest_choice(kind: StringName, payload: Array) -> void:
+	_on_guest_choice(multiplayer.get_remote_sender_id(), kind, payload)
+
+
+## Guest side: sends a choice to the host (see [method _guest_choice]).
+func send_choice(kind: StringName, payload: Array) -> void:
+	_guest_choice.rpc_id(1, kind, payload)
+
+
 ## Guest side: sends the local hero state to the host.
 func send_input(pos: Vector2, aim: Vector2, moving: bool) -> void:
 	_guest_input.rpc_id(1, pos, aim, moving)
@@ -160,6 +172,11 @@ func _on_guest_profile(_peer_id: int, _data: Variant) -> void:
 
 ## Hook: a guest casts an ability (host). [param slot] and [param aim] are untrusted. Default: ignored.
 func _on_guest_cast(_peer_id: int, _slot: StringName, _aim: Vector2) -> void:
+	pass
+
+
+## Hook: a guest made a choice (host). [param kind] and [param payload] are untrusted. Default: ignored.
+func _on_guest_choice(_peer_id: int, _kind: StringName, _payload: Array) -> void:
 	pass
 
 

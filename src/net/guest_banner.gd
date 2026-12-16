@@ -9,6 +9,8 @@ extends CanvasLayer
 const TEXT := "L'hôte prépare la suite…"
 ## The text shown while the host's snapshots are not arriving.
 const CONNECTING_TEXT := "Connexion à l'hôte…"
+## The text shown to a guest who chose his card while the others still choose.
+const WAITING_TEXT := "En attente des autres joueurs…"
 const FONT_SIZE := 36
 const TEXT_COLOR := Color(0.55, 0.9, 1.0)
 const TOP_MARGIN := 120.0
@@ -18,6 +20,7 @@ const LAYER := 10
 var _state: GameState
 var _label: Label
 var _connecting := false
+var _waiting := false
 
 
 ## Builds the label and follows [param state]'s phase.
@@ -46,6 +49,19 @@ func set_connecting(connecting: bool) -> void:
 	_refresh()
 
 
+## Shows (or stops showing) « En attente des autres joueurs… » whatever the phase.
+func set_waiting(waiting: bool) -> void:
+	if waiting == _waiting:
+		return
+	_waiting = waiting
+	_refresh()
+
+
+## True while the waiting text is requested.
+func is_waiting() -> bool:
+	return _waiting
+
+
 ## True while « Connexion à l'hôte… » is requested.
 func is_connecting() -> bool:
 	return _connecting
@@ -59,5 +75,5 @@ func shown_text() -> String:
 func _refresh() -> void:
 	if _label == null or _state == null:
 		return
-	_label.text = CONNECTING_TEXT if _connecting else TEXT
-	visible = _connecting or (_state.phase != GameState.Phase.BUILD and _state.phase != GameState.Phase.COMBAT)
+	_label.text = CONNECTING_TEXT if _connecting else (WAITING_TEXT if _waiting else TEXT)
+	visible = _connecting or _waiting or (_state.phase != GameState.Phase.BUILD and _state.phase != GameState.Phase.COMBAT)

@@ -16,6 +16,9 @@ signal run_ended(victory: bool, wave_number: int)
 ## A hero came back at the crystal and the team paid for it: [param text] is the banner to show.
 signal respawn_announced(text: String)
 
+## The host confirmed the card of this guest: the caller gives it to the local hero (unlock card or take).
+signal card_received(card: CardDef)
+
 ## The host has been silent for [constant LOST_MS]: it most likely left (or its tab sleeps).
 signal host_silent
 
@@ -72,6 +75,9 @@ var _resyncs := 0
 var _lost_emitted := false
 var _visual_bullets: Array[HeroBullet] = []
 var _caster: AbilityCaster
+var _card_screen: CardChoiceScreen
+var _catalog: CardCatalog
+var _special_card: Callable = Callable()  # Callable(card_id) -> CardDef for ids the catalog lacks (unlock cards).
 var _names: Dictionary = {}  # peer_id -> pseudo (from the lobby's players)
 var _fx_nodes: Dictionary = {}  # fx id -> visual copy
 var _fx_root: Node2D  # Enemies parent of the copies: always childless, so a copy can hurt nothing.
@@ -114,6 +120,73 @@ func set_caster(caster: AbilityCaster) -> void:
 		if _connected():
 			_casts_sent += 1
 			send_cast(slot, aim))
+
+
+## Gives the guest the card screen (coop 3): the host's [code]cards_offered[/code] fill it, a click sends
+## the choice, the reroll button asks the host. [param special_card] is a
+## [code]func(card_id: String) -> CardDef[/code] for the ids [param catalog] does not know
+## (« Nouvelle compétence »). The card is only given to the hero when the host confirms it.
+func set_card_screen(screen: CardChoiceScreen, catalog: CardCatalog, special_card: Callable = Callable()) -> void:
+	_card_screen = screen
+	_catalog = catalog
+	_special_card = special_card
+	screen.card_chosen.connect(func(card: CardDef) -> void:
+		if _connected():
+			send_choice(&"card", [card.id]))
+	screen.reroll_requested.connect(func() -> void:
+		if _connected():
+			send_choice(&"reroll", []))
+	if _state != null:
+		_state.phase_changed.connect(_on_phase_changed)
+
+
+## The card screen closes and the wait text goes when the choice phase is over.
+func _on_phase_changed(phase: GameState.Phase) -> void:
+	if phase != GameState.Phase.CARD_CHOICE:
+		_card_screen.visible = false
+		if is_instance_valid(_banner):
+			_banner.set_waiting(false)
+
+
+## The card of [param card_id]: from the catalog, else from the special resolver (null when unknown).
+func _resolve_card(card_id: String) -> CardDef:
+	var card: CardDef = _catalog.get_card(card_id) if _catalog != null else null
+	if card == null and _special_card.is_valid():
+		card = _special_card.call(card_id) as CardDef
+	return card
+
+
+## [code]cards_offered(card_ids, reroll_cost, can_reroll)[/code]: shows the guest's own offer.
+func _on_cards_offered(args: Array) -> void:
+	if args.size() < 3 or not (args[0] is Array) or _card_screen == null:
+		return
+	var cards: Array[CardDef] = []
+	for id: Variant in args[0]:
+		var card: CardDef = _resolve_card(str(id))
+		if card != null:
+			cards.append(card)
+	if cards.is_empty():
+		return
+	_card_screen.show_cards(cards, int(args[1]), bool(args[2]))
+
+
+## [code]card_taken(peer_id, card_id)[/code]: the guest's own card goes to its hero and its screen closes.
+func _on_card_taken(args: Array) -> void:
+	if args.size() < 2 or int(args[0]) != _peer_id():
+		return
+	if _card_screen != null:
+		_card_screen.visible = false
+	var card: CardDef = _resolve_card(str(args[1]))
+	if card != null:
+		card_received.emit(card)
+
+
+## [code]waiting(pending_peer_ids)[/code]: « En attente des autres joueurs… » once this guest chose.
+func _on_waiting(args: Array) -> void:
+	if args.is_empty() or not (args[0] is Array) or not is_instance_valid(_banner):
+		return
+	var pending: Array = args[0]
+	_banner.set_waiting(not pending.is_empty() and not pending.has(_peer_id()))
 
 
 ## Gives the guest the nodes the host's hits, deaths and pickups feed: the damage numbers, the gold
@@ -459,6 +532,12 @@ func _on_event(event_name: StringName, args: Array) -> void:
 				_hero.set_remote_position(Vector2(float(args[1]), float(args[2])))
 		&"respawn_paid":
 			_on_respawn_paid(args)
+		&"cards_offered":
+			_on_cards_offered(args)
+		&"card_taken":
+			_on_card_taken(args)
+		&"waiting":
+			_on_waiting(args)
 		&"cast_rejected":
 			if args.size() >= 2 and is_instance_valid(_caster):
 				_caster.correct_cooldown(StringName(args[0]), float(args[1]))

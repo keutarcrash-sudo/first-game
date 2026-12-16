@@ -18,6 +18,7 @@ var _spec_id: String
 var _rarities: CardRarities
 var _is_ability_unlocked: Callable
 var _rerolls_done := 0
+var _tower_check: Callable = Callable()
 
 
 ## Gives the pool the cards, the player's modifiers (to know what is still
@@ -35,6 +36,28 @@ func _init(catalog: CardCatalog, modifiers: PlayerModifiers, rng: RandomNumberGe
 	_spec_id = spec_id
 	_rarities = rarities
 	_is_ability_unlocked = is_ability_unlocked
+
+
+## Replaces the test of "this tower is unlocked" (default: the pool's own modifiers) by
+## [param is_unlocked], a [code]func(tower_id: StringName) -> bool[/code]. In co-op the towers
+## belong to the team: a guest's pool reads the host's modifiers.
+func set_tower_check(is_unlocked: Callable) -> void:
+	_tower_check = is_unlocked
+
+
+## [param drawn] with [param extra] (a "Nouvelle compétence" card, may be null) in front; it takes
+## the place of the last card of a full offer.
+func offer_with(drawn: Array[CardDef], extra: CardDef) -> Array[CardDef]:
+	var offer: Array[CardDef] = drawn.duplicate()
+	if extra != null:
+		if offer.size() >= offer_size():
+			offer.pop_back()
+		offer.push_front(extra)
+	return offer
+
+
+func _tower_unlocked(id: StringName) -> bool:
+	return _tower_check.call(id) if _tower_check.is_valid() else _modifiers.is_tower_unlocked(id)
 
 
 ## Number of cards of a full offer: the catalog's base + the skill web bonus + the cards bonus
@@ -66,7 +89,7 @@ func plans_left() -> Array[CardDef]:
 	var plans: Array[CardDef] = []
 	for card: CardDef in _catalog.cards:
 		var tower: StringName = card.unlocked_tower()
-		if tower == &"" or _modifiers.is_tower_unlocked(tower) or not _modifiers.can_take(card):
+		if tower == &"" or _tower_unlocked(tower) or not _modifiers.can_take(card):
 			continue
 		if not card.requires_spec.is_empty() and card.requires_spec != _spec_id:
 			continue
@@ -116,9 +139,9 @@ func _available(wave: int) -> Array[CardDef]:
 		if card.min_wave > wave:
 			continue
 		var tower: StringName = card.unlocked_tower()
-		if tower != &"" and _modifiers.is_tower_unlocked(tower):
+		if tower != &"" and _tower_unlocked(tower):
 			continue
-		if not card.requires_tower.is_empty() and not _modifiers.is_tower_unlocked(StringName(card.requires_tower)):
+		if not card.requires_tower.is_empty() and not _tower_unlocked(StringName(card.requires_tower)):
 			continue
 		if not card.requires_ability.is_empty() and not _is_ability_unlocked.call(card.requires_ability):
 			continue
