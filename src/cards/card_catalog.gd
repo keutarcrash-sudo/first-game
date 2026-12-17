@@ -150,6 +150,14 @@ static func load_from_file(path: String, rules: ProcRules, specs: Specialization
 	return catalog
 
 
+## The card with id [param card_id], or [code]null[/code] when none exists.
+func get_card(card_id: String) -> CardDef:
+	for card: CardDef in cards:
+		if card.id == card_id:
+			return card
+	return null
+
+
 ## True when a card with id [param card_id] exists.
 func has_card(card_id: String) -> bool:
 	for card: CardDef in cards:

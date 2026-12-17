@@ -19,8 +19,8 @@
 ## it arrives: leftovers and towers are cleared, card choice, next build.
 extends Node2D
 
-## Co-op host: the ability of [param slot] was unlocked for the hero of a guest (waves 2, 4, 6).
-## The host tells that guest with it (coop 2b, task 4).
+## Co-op host: the ability of [param slot] was unlocked for the hero of a guest (he took the
+## « Nouvelle compétence » card). The host tells that guest with it (coop 2b, task 4).
 signal guest_ability_unlocked(hero: Hero, slot: StringName)
 
 const STATS_PATH := "res://assets/data/hero_stats.json"
@@ -41,6 +41,7 @@ const ENEMY_TYPES_PATH := "res://assets/data/enemy_types.json"
 const IMPACT_PATH := "res://assets/data/impact.json"
 const WORLD_MAP_PATH := "res://assets/data/world_map.json"
 const ITEMS_PATH := "res://assets/data/items.json"
+const COOP_RULES_PATH := "res://assets/data/coop.json"
 const ABILITY_BAR_PATH := "res://assets/data/ability_bar.json"
 const DAMAGE_NUMBERS_PATH := "res://assets/data/damage_numbers.json"
 const CURSOR_PATH := "res://assets/data/cursor.json"
@@ -67,9 +68,11 @@ const WAVE_LEVEL_BAR_MARGIN := 24.0
 const HERO_DEATH_SECONDS := 0.8
 ## Id prefix of the "Nouvelle compétence" cards, followed by the slot (a, e, r).
 const UNLOCK_CARD_PREFIX := "unlock_ability_"
+## Banner of the co-op host while the other players choose; the names of those awaited fill the %s.
+const WAITING_TEXT := "En attente de : %s"
 
 var _field_rect: Rect2
-var _applied_max_hp_bonus := 0.0  # Card max-HP bonus already given to the hero.
+var _applied_max_hp_bonus: Dictionary = {}  # Hero -> card max-HP bonus already given to it.
 var _lost := false  # The defeat already happened: _lose() must not run twice.
 var _cycle: WaveCycle
 var _state: GameState
@@ -87,6 +90,8 @@ var _rng: RandomNumberGenerator
 var _card_screen: CardChoiceScreen
 var _web: SkillWeb
 var _progress: SaveProgress
+var _save_path := SAVE_PATH  # Where the guest's crystals are saved (injectable for the checks).
+var _guest_last_wave := 0  # Last wave whose crystals the guest got (a repeat counts once).
 var _spec_id := ""  # Hero chosen for this game ("" before the choice): receives the crystals.
 var _crystals_this_game := 0  # Crystals won over this game's won waves (death screen).
 var _earned_at_start := 0  # The hero's earned crystals at the hero choice (death screen level bar).
@@ -113,7 +118,10 @@ var _shop_screen: ShopScreen
 var _treasure_screen: TreasureScreen
 var _rest_screen: RestScreen
 var _cheats: DebugCheats  # Mode test shortcuts, debug builds only (null otherwise).
+var _guest_links: Dictionary = {}  # Hero of a guest -> [[Signal, Callable]] connected for it (coop host only).
 var _guest_casters: Dictionary = {}  # Hero of a guest -> its AbilityCaster (coop host only).
+var _host_offer: Array[CardDef] = []  # The cards on the host's screen (co-op: decided for him on a timeout).
+var _waiting_label: Label  # Co-op host: « En attente de : ... » while the others choose.
 var _coop_host: CoopHost  # Co-op host (étape 2a); null in solo and for a guest.
 var _hero_stats: HeroStats  # Kept to build the guests' heroes (coop only).
 var _hazards: Node2D  # The announced attacks layer, handed to the coop host.
@@ -124,6 +132,7 @@ var _gold_fx: GoldPickupFx
 var _designator: TargetDesignator  # The enemy designation (host clicks and, in co-op, the guests').
 var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
+var _coop_rules: CoopRules  # Loaded the first time a co-op host starts (never in solo).
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
 @onready var _towers: Node2D = $Towers
@@ -209,12 +218,12 @@ func _ready() -> void:
 	_hero.health().set_regen_active(false)
 	_spawner.wave_started.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(true))
 	_spawner.wave_finished.connect(func(_wave_number: int) -> void: _hero.health().set_regen_active(false))
-	modifiers.changed.connect(_apply_hero_survival.bind(modifiers))
+	modifiers.changed.connect(_apply_hero_survival.bind(_hero, modifiers))
 	# Items (étape 5a spec §8): Pansement doré heals at each wave start, Bouclier du cristal
 	# lowers the crystal's damage, Seconde chance arms the hero's one-time rescue.
 	_spawner.wave_started.connect(func(_wave_number: int) -> void: _hero.health().heal(modifiers.hero_heal_per_wave()))
 	modifiers.changed.connect(func() -> void: _crystal.set_damage_factor(modifiers.crystal_damage_factor()))
-	modifiers.items_changed.connect(_arm_second_chance.bind(modifiers))
+	modifiers.items_changed.connect(_arm_second_chance.bind(_hero, modifiers))
 	_spawner.enemy_killed.connect(func(_position: Vector2) -> void: _hero.health().heal(modifiers.hero_heal_on_kill()))
 	_state = GameState.new(economy.starting_gold)  # The hero's web bonus is added at the hero's choice.
 	_cycle = WaveCycle.new()
@@ -297,7 +306,6 @@ func _ready() -> void:
 		if _coop_host != null:
 			_coop_host.announce_path(path))
 	_cycle.wave_won.connect(_on_wave_won)
-	_cycle.wave_won.connect(_unlock_guest_abilities)
 	_spawner.wave_finished.connect(_on_wave_finished)
 	_hud.bind_enemy_types(enemy_types)
 	_hud.bind_world_run(_world_run)
@@ -361,13 +369,14 @@ func _ready() -> void:
 	_caster.set_impact(_impact)
 	_caster.setup(_state, _hero, _enemies, _bullets, _field_rect, modifiers, rules)
 	_hud.bind_abilities(_caster, bar_style)
-	if OS.is_debug_build():  # Mode test (F1-F7), never in the published export.
+	if OS.is_debug_build():  # Mode test (F1-F8), never in the published export.
 		_cheats = DebugCheats.new()
 		add_child(_cheats)
 		_cheats.setup(_state, modifiers, towers, _catalog, _item_catalog, _crystal, _hud)
 		_cheats.set_tower_build(_reserve, _placer)  # F5 (towers T2d).
 		_cheats.set_spawner(_spawner)  # F6 (towers T3).
 		_cheats.set_progress(_progress, _specs, SAVE_PATH)  # F7 (arbre A).
+		_cheats.set_roster(_roster)  # F8 (coop 3).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup()
@@ -442,7 +451,8 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 			if spec.id == my_spec_id:
 				_start_menu.visible = false
 				_on_spec_chosen(spec)
-				start_coop_host(players)
+				if start_coop_host(players) == null:
+					_abort_coop("Règles de la coop illisibles : la partie ne peut pas démarrer", "Main: the co-op rules could not be loaded (%s)." % COOP_RULES_PATH)
 				return
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: unknown hero '%s' for the co-op host." % my_spec_id)
 	elif start_coop_guest(my_peer_id, my_spec_id, players) == null:
@@ -460,6 +470,11 @@ func _abort_coop(message: String, log_message: String) -> void:
 	_lobby.visible = false
 	get_tree().paused = true
 	_death_screen.open_guest(message, -1)
+
+
+## A hero came back at the crystal and the team paid: the banner of the host's screen.
+func _on_respawn_paid(peer_id: int, gold: int, crystal_hp: float) -> void:
+	_hud.show_banner(CoopNetBase.respawn_text(_coop_host.name_of(peer_id), gold, crystal_hp))
 
 
 ## The co-op link ended during the game (the host left, or the connection dropped): a guest sees the
@@ -501,18 +516,24 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 	_crystal.add_max_hp(_crystal.max_hp * (_modifiers.crystal_max_hp_factor() - 1.0))
 	_state.add_gold(_web.starting_gold_bonus(spec.id, _progress))
 	_hud.refresh_stats()
-	var abilities: Dictionary = _ability_catalog.for_spec(spec.id)
-	var is_unlocked := func(ability_id: String) -> bool:
-		for slot: StringName in abilities:
-			if (abilities[slot] as AbilityDef).id == ability_id:
-				return _caster.is_unlocked(slot)
-		return false
 	_item_pool = ItemPool.new(_item_catalog, _modifiers, _rng, spec.id, _rarities)
-	_card_pool = CardPool.new(_catalog, _modifiers, _rng, _web.unlocked_card_ids(spec.id, _progress), _web.cards_offered_bonus(spec.id, _progress), spec.id, _rarities, is_unlocked)
+	_card_pool = CardPool.new(_catalog, _modifiers, _rng, _web.unlocked_card_ids(spec.id, _progress), _web.cards_offered_bonus(spec.id, _progress), spec.id, _rarities, _ability_unlocked_check(spec.id, _caster))
 	if _web.has_start_card_choice(spec.id, _progress):
 		_state.begin_card_choice()
 		return
 	_end_card_choice()
+
+
+## A [code]func(ability_id: String) -> bool[/code] telling whether [param caster] opened that ability of [param spec_id].
+func _ability_unlocked_check(spec_id: String, caster: AbilityCaster) -> Callable:
+	var abilities: Dictionary = _ability_catalog.for_spec(spec_id)
+	return func(ability_id: String) -> bool:
+		if caster == null:
+			return false
+		for slot: StringName in abilities:
+			if (abilities[slot] as AbilityDef).id == ability_id:
+				return caster.is_unlocked(slot)
+		return false
 
 
 func _on_phase_changed(phase: GameState.Phase) -> void:
@@ -534,7 +555,10 @@ func _open_card_choice() -> void:
 	if _lost or _state.phase != GameState.Phase.CARD_CHOICE or _crystal.current_hp <= 0.0:
 		return
 	_card_pool.begin_choice()
-	if not _present_offer(_card_pool.draw(_choice_wave())):
+	var shown: bool = _present_offer(_card_pool.draw(_choice_wave()))
+	if _coop_host != null:
+		_coop_host.begin_card_round(_host_offer)  # Ends the choice (card_round_done) once everyone chose.
+	elif not shown:
 		_end_card_choice()
 
 
@@ -546,12 +570,8 @@ func _choice_wave() -> int:
 ## Adds the "Nouvelle compétence" card to [param drawn] when due (it takes a slot
 ## of a full offer) and shows the result. Returns false when there is nothing to offer.
 func _present_offer(drawn: Array[CardDef]) -> bool:
-	var offer: Array[CardDef] = drawn.duplicate()
-	var unlock_card: CardDef = _unlock_card_if_due()
-	if unlock_card != null:
-		if offer.size() >= _card_pool.offer_size():
-			offer.pop_back()
-		offer.push_front(unlock_card)
+	var offer: Array[CardDef] = _card_pool.offer_with(drawn, _unlock_card_if_due(_caster))
+	_host_offer = offer
 	if offer.is_empty():
 		return false
 	var cost: int = _card_pool.reroll_cost()
@@ -566,18 +586,38 @@ func _on_reroll_requested() -> void:
 	if not _state.spend_gold(_card_pool.reroll_cost()):
 		return
 	_present_offer(_card_pool.reroll(_choice_wave()))
+	if _coop_host != null:
+		_coop_host.host_rerolled(_host_offer)
+
+
+## Co-op host: a reroll of a guest changed the pot, so his own offer is shown again with the new
+## state of the reroll button.
+func _refresh_host_offer() -> void:
+	if _state.phase != GameState.Phase.CARD_CHOICE or not _card_screen.visible or _host_offer.is_empty():
+		return
+	var cost: int = _card_pool.reroll_cost()
+	_card_screen.show_cards(_host_offer, cost, _state.gold >= cost, _card_pool.can_draw(_choice_wave()))
 
 
 ## The "Nouvelle compétence" card when the next locked ability (A, E, R) is due
 ## (étape 3b: [member AbilityCatalog.unlock_after_waves]); [code]null[/code] otherwise.
-func _unlock_card_if_due() -> CardDef:
-	var slot: StringName = _caster.next_locked_slot()
+func _unlock_card_if_due(caster: AbilityCaster) -> CardDef:
+	if caster == null:
+		return null
+	var slot: StringName = caster.next_locked_slot()
 	if slot == &"":
 		return null
 	var index: int = AbilityCatalog.UNLOCK_SLOTS.find(slot)
 	if _state.waves_completed < _ability_catalog.unlock_after_waves[index]:
 		return null
-	var def: AbilityDef = _caster.ability(slot)
+	return _unlock_card_of(caster, slot)
+
+
+## The "Nouvelle compétence" card of [param slot] of [param caster] (no check that it is due).
+func _unlock_card_of(caster: AbilityCaster, slot: StringName) -> CardDef:
+	var def: AbilityDef = caster.ability(slot)
+	if def == null:
+		return null
 	var card := CardDef.new()
 	card.id = UNLOCK_CARD_PREFIX + String(slot)
 	card.rarity = &""  # No rarity: the screen draws no rarity frame for it.
@@ -588,27 +628,108 @@ func _unlock_card_if_due() -> CardDef:
 
 ## Survival cards (étape 4 §7): gives the hero the extra maximum (healing as much, once per
 ## new bonus) and sets the regeneration from the modifiers.
-func _apply_hero_survival(modifiers: PlayerModifiers) -> void:
-	var health: HeroHealth = _hero.health()
-	var extra: float = modifiers.hero_max_hp_bonus() - _applied_max_hp_bonus
+func _apply_hero_survival(hero: Hero, modifiers: PlayerModifiers) -> void:
+	if not is_instance_valid(hero):
+		return
+	var health: HeroHealth = hero.health()
+	var extra: float = modifiers.hero_max_hp_bonus() - float(_applied_max_hp_bonus.get(hero, 0.0))
 	if extra > 0.0:
 		health.add_max(extra)
-		_applied_max_hp_bonus += extra
+		_applied_max_hp_bonus[hero] = float(_applied_max_hp_bonus.get(hero, 0.0)) + extra
 	health.set_regen(modifiers.hero_regen())
 
 
 ## Seconde chance (étape 5a spec §8): once the item is owned, arms the hero's rescue.
 ## [method HeroHealth.arm_rescue] ignores later calls once the rescue has been used.
-func _arm_second_chance(modifiers: PlayerModifiers) -> void:
-	if modifiers.has_flag(&"second_chance"):
-		_hero.health().arm_rescue(modifiers.flag_value(&"second_chance", "hp_fraction"))
+func _arm_second_chance(hero: Hero, modifiers: PlayerModifiers) -> void:
+	if is_instance_valid(hero) and modifiers.has_flag(&"second_chance"):
+		hero.health().arm_rescue(modifiers.flag_value(&"second_chance", "hp_fraction"))
 
 
 func _on_card_chosen(card: CardDef, modifiers: PlayerModifiers) -> void:
+	_take_card(card, modifiers)
+	if _coop_host != null:
+		_coop_host.host_chose(card.id)  # The choice ends when every player chose (_on_card_round_done).
+	else:
+		_end_card_choice()
+
+
+## Gives [param card] to the played hero: opens the ability for « Nouvelle compétence », else the card.
+func _take_card(card: CardDef, modifiers: PlayerModifiers) -> void:
+	if _team_card_is_full(card):
+		return  # A guest took the last stack of this team card since the offer was drawn.
 	if card.id.begins_with(UNLOCK_CARD_PREFIX):
 		_caster.unlock(StringName(card.id.trim_prefix(UNLOCK_CARD_PREFIX)))
 	else:
 		modifiers.take(card)
+
+
+## Co-op host: the card chosen by a guest goes to his hero (counters and hero effects live on his
+## modifiers); its team effects (towers, crystal, economy) also go to the host's modifiers, which
+## the towers and the crystal read. « Nouvelle compétence » opens the slot on his caster.
+func apply_guest_card(hero: Hero, card: CardDef) -> void:
+	if card.id.begins_with(UNLOCK_CARD_PREFIX):
+		var caster: AbilityCaster = caster_for(hero)
+		if caster != null:
+			caster.unlock(StringName(card.id.trim_prefix(UNLOCK_CARD_PREFIX)))
+	elif hero.modifiers() != null and not _team_card_is_full(card):
+		hero.modifiers().take(card)
+		_apply_team_share(card.effects, card.id, "")
+
+
+## Co-op: true when [param card] has only team effects and the team already holds its maximum of stacks.
+func _team_card_is_full(card: CardDef) -> bool:
+	if _coop_rules == null or card.max_stacks < 0 or not _coop_rules.all_team_effects(card.effects):
+		return false
+	return _modifiers.team_stacks_of(card.id) >= card.max_stacks
+
+
+## Co-op host: the item a guest got from a treasure goes to his hero like [method apply_guest_card].
+func apply_guest_item(hero: Hero, item: ItemDef) -> void:
+	if hero.modifiers() == null:
+		return
+	hero.modifiers().take_item(item)
+	_apply_team_share(item.effects, "", item.id)
+
+
+## The team effects of [param effects] go to the host's modifiers; the card / item is also noted
+## as team-owned for the tower evolutions.
+func _apply_team_share(effects: Array[Dictionary], card_id: String, item_id: String) -> void:
+	if _coop_rules == null:
+		return
+	var team: Array[Dictionary] = []
+	for effect: Dictionary in effects:
+		if _coop_rules.is_team_effect(String(effect["type"])):
+			team.append(effect)
+	if not card_id.is_empty():
+		_modifiers.note_team_card(card_id)
+	if not item_id.is_empty():
+		_modifiers.note_team_item(item_id)
+	if not team.is_empty():
+		_modifiers.apply_effects(team)
+
+
+## Co-op host: the host's choice was not made in time, his first card is taken.
+func _on_host_choice_expired(card_id: String) -> void:
+	for card: CardDef in _host_offer:
+		if card.id == card_id:
+			_take_card(card, _modifiers)
+	_card_screen.visible = false
+
+
+## Co-op host: the others are awaited. « En attente de : ... » stays until the round ends.
+func _on_card_round_waiting(pending: Array[int]) -> void:
+	var names: PackedStringArray = []
+	for peer_id: int in pending:
+		names.append(_coop_host.name_of(peer_id))
+	_waiting_label.text = WAITING_TEXT % ", ".join(names)
+	_waiting_label.visible = not pending.is_empty() and not pending.has(1)
+
+
+## Co-op host: everyone has chosen.
+func _on_card_round_done() -> void:
+	_waiting_label.visible = false
+	_card_screen.visible = false
 	_end_card_choice()
 
 
@@ -704,30 +825,51 @@ func _on_place_chosen(index: int) -> void:
 		_open_treasure()
 	else:
 		var health: HeroHealth = _hero.health()
-		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, health.current >= health.max_hp, _crystal_full(), _world_run.choices_before_last_move() > 1)
+		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, _heroes_full(), _crystal_full(), _world_run.choices_before_last_move() > 1)
 
 
 ## Free items to pick one from; none left: the fallback gold and its banner instead.
 ## While a « Plans » card is still to be obtained, one may take the place of an
-## item (towers T2a §8bis: at most one plan per treasure).
+## item (towers T2a §8bis: at most one plan per treasure). In co-op every player has his own
+## offer ([method CoopHost.begin_treasure_round]); the place ends once everyone chose.
 func _open_treasure() -> void:
-	var slots: int = _item_catalog.treasure_slots + _modifiers.treasure_choices_bonus()  # Fouineur (arbre B1).
-	var items: Array[ItemDef] = _item_pool.draw(slots, _choice_wave())
-	var plan: CardDef = _treasure_plan()
-	if plan != null and items.size() >= slots:
-		items.pop_back()
-	if items.is_empty() and plan == null:
+	var drawn: Dictionary = _draw_treasure(_modifiers, _item_pool, _card_pool)
+	var items: Array[ItemDef] = drawn["items"]
+	var plan: CardDef = drawn["plan"]
+	var nothing: bool = items.is_empty() and plan == null
+	if nothing:
 		_state.add_gold(_item_catalog.treasure_fallback_gold)
 		_hud.show_banner(TREASURE_GOLD_BANNER % _item_catalog.treasure_fallback_gold)
-		_end_place()
+	else:
+		_treasure_screen.open(items, plan)
+	if _coop_host == null:
+		if nothing:
+			_end_place()
 		return
-	_treasure_screen.open(items, plan)
+	var ids: Array = []
+	for item: ItemDef in items:
+		ids.append(item.id)
+	if plan != null:
+		ids.append(plan.id)
+	_coop_host.begin_treasure_round(ids)  # Ends the place (treasure_round_done) once everyone chose.
+
+
+## What a treasure offers to a hero with these [param modifiers]: [code]{items, plan}[/code], the
+## items drawn from [param item_pool] (slots + the Fouineur bonus) and a plan of [param card_pool] that
+## takes the place of the last item.
+func _draw_treasure(modifiers: PlayerModifiers, item_pool: ItemPool, card_pool: CardPool) -> Dictionary:
+	var slots: int = _item_catalog.treasure_slots + modifiers.treasure_choices_bonus()  # Fouineur (arbre B1).
+	var items: Array[ItemDef] = item_pool.draw(slots, _choice_wave())
+	var plan: CardDef = _treasure_plan(card_pool)
+	if plan != null and items.size() >= slots:
+		items.pop_back()
+	return {"items": items, "plan": plan}
 
 
 ## A « Plans » card still to be obtained, picked at random, with the chance
 ## [member CardCatalog.treasure_plan_chance]; [code]null[/code] otherwise.
-func _treasure_plan() -> CardDef:
-	var plans: Array[CardDef] = _card_pool.plans_left()
+func _treasure_plan(card_pool: CardPool) -> CardDef:
+	var plans: Array[CardDef] = card_pool.plans_left()
 	if plans.is_empty() or _rng.randf() >= _catalog.treasure_plan_chance:
 		return null
 	return plans[_rng.randi_range(0, plans.size() - 1)]
@@ -753,20 +895,68 @@ func _on_repair_requested() -> void:
 
 func _on_treasure_item_chosen(item: ItemDef) -> void:
 	_modifiers.take_item(item)
-	_end_place()
+	if _coop_host != null:
+		_coop_host.host_chose_treasure(item.id)  # The place ends when every player chose.
+	else:
+		_end_place()
 
 
 ## A plan taken at the treasure is taken as its card: the tower is unlocked and the
 ## card is never drawn again ([method CardPool.plans_left], max_stacks 1).
 func _on_treasure_plan_chosen(plan: CardDef) -> void:
 	_modifiers.take(plan)
+	if _coop_host != null:
+		_coop_host.host_chose_treasure(plan.id)
+	else:
+		_end_place()
+
+
+## Co-op host: his treasure pick was not made in time, the first of his offer is taken.
+func _on_host_treasure_expired(id: String) -> void:
+	_treasure_screen.visible = false
+	var item: ItemDef = _item_catalog.get_item(id)
+	if item != null:
+		_modifiers.take_item(item)
+		return
+	var plan: CardDef = _catalog.get_card(id)
+	if plan != null:
+		_modifiers.take(plan)
+
+
+## Co-op host: everyone took his treasure.
+func _on_treasure_round_done() -> void:
+	_waiting_label.visible = false
+	_treasure_screen.visible = false
 	_end_place()
 
 
+## Co-op host: a guest's treasure had nothing to give, the pot got the fallback gold.
+func _on_treasure_fallback(peer_id: int, gold: int) -> void:
+	_hud.show_banner("%s : %s" % [_coop_host.name_of(peer_id), TREASURE_GOLD_BANNER % gold])
+
+
+## « Soigner » : the hero is healed; in co-op every hero of the team is, by the same fraction of
+## its own maximum.
 func _on_rest_hero_chosen() -> void:
-	var health: HeroHealth = _hero.health()
-	health.heal(health.max_hp * _item_catalog.rest_hero_heal_fraction)
+	for hero: Hero in _healed_heroes():
+		var health: HeroHealth = hero.health()
+		health.heal(health.max_hp * _item_catalog.rest_hero_heal_fraction)
 	_end_place()
+
+
+## The heroes a rest heals: the played hero in solo, the whole roster in co-op.
+func _healed_heroes() -> Array[Hero]:
+	if _coop_host == null or _roster == null:
+		return [_hero]
+	return _roster.all()
+
+
+## True when no hero the rest would heal is hurt.
+func _heroes_full() -> bool:
+	for hero: Hero in _healed_heroes():
+		if hero.health().current < hero.health().max_hp:
+			return false
+	return true
 
 
 func _on_rest_crystal_chosen() -> void:
@@ -820,6 +1010,8 @@ func _on_wave_finished(_wave_number: int) -> void:
 ## The played hero gets its crystals, saved at once, and « +N cristaux » is shown
 ## before the card choice. A lost wave never gets here, so nothing is given for it.
 func _on_wave_won(wave_number: int) -> void:
+	if _coop_host != null and not _lost:
+		_coop_host.announce_wave_won(wave_number)  # The guests earn their own crystals.
 	if _lost or _spec_id.is_empty() or _crystal.max_hp <= 0.0:
 		return
 	var crystals: int = _web.crystals_for_wave(wave_number, _crystal.current_hp / _crystal.max_hp)
@@ -948,8 +1140,14 @@ func _on_crystals_given() -> void:
 func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	if _coop_host != null or _hero_stats == null:
 		return _coop_host
+	if _coop_rules == null:
+		_coop_rules = CoopRules.load_from(COOP_RULES_PATH)
+	if _coop_rules == null:
+		return null
 	_coop_host = CoopHost.new()
 	add_child(_coop_host)
+	if _card_pool != null:
+		_set_team_stacks(_card_pool)  # The host's own offers see what guests took for the team.
 	_coop_host.setup({
 		"roster": _roster,
 		"spawner": _spawner,
@@ -967,8 +1165,38 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"caster_for": caster_for,
 		"designator": _designator,
 		"team_colors": _team_colors,
+		"rules": _coop_rules,
+		"card_pool_factory": _make_guest_card_pool,
+		"unlock_card": func(hero: Hero) -> CardDef:
+			var caster: AbilityCaster = caster_for(hero)
+			return _unlock_card_if_due(caster) if caster != null else null,
+		"apply_card": apply_guest_card,
+		"item_pool_factory": _make_guest_item_pool,
+		"treasure_offer": func(hero: Hero, items: ItemPool, cards: CardPool) -> Dictionary:
+			return _draw_treasure(hero.modifiers(), items, cards),
+		"apply_item": apply_guest_item,
+		"treasure_fallback_gold": _item_catalog.treasure_fallback_gold,
 	}, players)
+	_waiting_label = Label.new()
+	_waiting_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_waiting_label.offset_top = 120.0
+	_waiting_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_waiting_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_waiting_label.add_theme_font_size_override(&"font_size", 36)
+	_waiting_label.add_theme_color_override(&"font_color", GuestBanner.TEXT_COLOR)
+	NeonFonts.style_label(_waiting_label, NeonFonts.title())
+	_waiting_label.visible = false
+	_hud.add_child(_waiting_label)
+	_coop_host.card_round_done.connect(_on_card_round_done)
+	_coop_host.card_round_waiting.connect(_on_card_round_waiting)
+	_coop_host.host_choice_expired.connect(_on_host_choice_expired)
+	_coop_host.treasure_round_done.connect(_on_treasure_round_done)
+	_coop_host.host_treasure_expired.connect(_on_host_treasure_expired)
+	_coop_host.treasure_fallback.connect(_on_treasure_fallback)
+	_coop_host.pot_spent_in_round.connect(_refresh_host_offer)
 	_coop_host.guest_left.connect(_on_guest_left)
+	_coop_host.respawn_paid.connect(_on_respawn_paid)
+	_hud.set_pot_label(true)
 	return _coop_host
 
 
@@ -989,6 +1217,9 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	if spec == null:
 		push_error("Main: unknown hero '%s' for the guest." % spec_id)
 		return null
+	_spec_id = spec.id  # The crystals of the won waves go to this hero.
+	_earned_at_start = _hero_earned(spec.id)
+	_crystals_this_game = 0
 	_start_menu.visible = false
 	_lobby.visible = false
 	# No local simulation: the wave cycle, the card and map screens and the tower placement must
@@ -997,6 +1228,12 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		var target: Object = (connection["callable"] as Callable).get_object()
 		if target == self or target == _cycle or target == _placer:
 			_state.phase_changed.disconnect(connection["callable"])
+	for card_signal: Signal in [_card_screen.card_chosen, _card_screen.reroll_requested]:  # The guest's screen talks to the host.
+		for connection: Dictionary in card_signal.get_connections():
+			card_signal.disconnect(connection["callable"])
+	for treasure_signal: Signal in [_treasure_screen.item_chosen, _treasure_screen.plan_chosen]:  # Same for the treasure.
+		for connection: Dictionary in treasure_signal.get_connections():
+			treasure_signal.disconnect(connection["callable"])
 	_placer.visible = false
 	_placer.set_process(false)
 	_placer.set_process_unhandled_input(false)
@@ -1004,6 +1241,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		_cheats.queue_free()
 		_cheats = null
 	_hud.set_guest_mode(true)
+	_hud.set_pot_label(true)
 	# The local hero: its weapon, shots visual only (set by the guest node), abilities not equipped.
 	var spec_sheet: SpriteSheet = _sheet_for(_visuals.hero_sheet(spec.id))
 	if spec_sheet != null:
@@ -1026,10 +1264,19 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	guest.set_players(players)
+	guest.respawn_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.
 	guest.set_caster(_caster)
+	guest.set_offer_delay(CrystalHud.BANNER_SECONDS)  # « +N cristaux » is seen before the cards, like in solo.
+	guest.wave_won_received.connect(_on_guest_wave_won)
+	guest.set_card_screen(_card_screen, _catalog, func(card_id: String) -> CardDef:
+		return _unlock_card_of(_caster, StringName(card_id.trim_prefix(UNLOCK_CARD_PREFIX))) if card_id.begins_with(UNLOCK_CARD_PREFIX) else null)
+	guest.card_received.connect(func(card: CardDef) -> void: _take_card(card, _modifiers))
+	guest.set_treasure_screen(_treasure_screen, _item_catalog, _catalog)
+	guest.item_received.connect(func(item: ItemDef) -> void: _modifiers.take_item(item))
 	guest.host_silent.connect(func() -> void: _on_coop_session_lost(CoopSession.MSG_HOST_LEFT))
 	guest.set_shots(_bullets, _field_rect, _hero_stats.bullet_radius)
 	guest.run_ended.connect(_on_guest_run_ended)
@@ -1075,13 +1322,45 @@ func _on_guest_path_changed(points: PackedVector2Array) -> void:
 	_path_view.show_path(path)
 
 
-## The crystal fell (or the run ended) on the host: the end screen with the wave reached, no crystals.
+## The host won a wave: the guest earns its crystals in its own save, like in solo.
+func _on_guest_wave_won(wave_number: int, crystal_ratio: float) -> void:
+	var earned_before: int = _hero_earned(_spec_id)
+	var crystals: int = guest_earn_crystals(wave_number, crystal_ratio)
+	if crystals < 0:
+		return
+	_show_wave_crystals(crystals, earned_before, _hero_earned(_spec_id))
+
+
+## Adds the crystals of the won wave [param wave_number] (the crystal at [param crystal_ratio] of its
+## life) to this guest's hero and saves them. A wave already counted gives nothing. Returns the crystals
+## added, or -1 when ignored. Logs « [coop] crystals +N ».
+func guest_earn_crystals(wave_number: int, crystal_ratio: float) -> int:
+	if _spec_id.is_empty() or _web == null or _progress == null or wave_number <= _guest_last_wave:
+		return -1
+	_guest_last_wave = wave_number
+	var crystals: int = _web.crystals_for_wave(wave_number, clampf(crystal_ratio, 0.0, 1.0))
+	_progress.add_crystals(_spec_id, crystals)
+	_progress.save_web(_save_path)
+	_crystals_this_game += crystals
+	print("[coop] crystals +%d" % crystals)
+	return crystals
+
+
+## Crystals the guest earned over this game's won waves (end screen).
+func guest_crystals_this_game() -> int:
+	return _crystals_this_game
+
+
+## The crystal fell (or the run ended) on the host: the solo end screen with the wave reached, the
+## crystals of the game and the hero's level bar.
 func _on_guest_run_ended(victory: bool, wave_number: int) -> void:
 	if _lost:
 		return
 	_lost = true
 	get_tree().paused = true
-	_death_screen.open_guest(("Victoire — vague %d" if victory else "Défaite — vague %d") % wave_number, wave_number)
+	var after: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_hero_earned(_spec_id))
+	var before: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_earned_at_start)
+	_death_screen.open(wave_number, _crystals_this_game, before, after, "Victoire" if victory else "Défaite")
 
 
 ## Builds the hero of a guest with the weapon of [param spec_id] (coop only). It has its own
@@ -1101,13 +1380,70 @@ func _make_guest_hero(spec_id: String) -> Hero:
 	var modifiers := PlayerModifiers.new(_rules)
 	hero.equip(spec, modifiers, _rng)
 	_add_guest_caster(hero, spec, modifiers)
+	_wire_guest_hero(hero, modifiers)
 	return hero
+
+
+## The hooks of the host's own hero, for the hero of a guest and its own modifiers: heals, max HP and
+## regeneration (on during a wave), second chance, heal per wave and on kill, Batterie (refund on
+## its own caster). The connections are kept in [member _guest_links] and cut when the guest leaves.
+func _wire_guest_hero(hero: Hero, modifiers: PlayerModifiers) -> void:
+	var links: Array = []  # [Signal, Callable]
+	var survival: Callable = _apply_hero_survival.bind(hero, modifiers)
+	var second_chance: Callable = _arm_second_chance.bind(hero, modifiers)
+	var wave_started: Callable = func(_wave_number: int) -> void:
+		if is_instance_valid(hero):
+			hero.health().set_regen_active(true)
+			hero.health().heal(modifiers.hero_heal_per_wave())
+	var wave_finished: Callable = func(_wave_number: int) -> void:
+		if is_instance_valid(hero):
+			hero.health().set_regen_active(false)
+	var tower_kill: Callable = func(_position: Vector2) -> void:
+		if not is_instance_valid(hero):
+			return
+		var caster: AbilityCaster = caster_for(hero)
+		if is_instance_valid(caster):
+			caster.reduce_cooldown(&"r", modifiers.ult_refund_on_tower_kill())
+	var kill: Callable = func(_position: Vector2) -> void:
+		if is_instance_valid(hero):
+			hero.health().heal(modifiers.hero_heal_on_kill())
+	links.append([modifiers.hero_heal_requested, hero.health().heal])
+	links.append([modifiers.changed, survival])
+	links.append([modifiers.items_changed, second_chance])
+	links.append([_spawner.wave_started, wave_started])
+	links.append([_spawner.wave_finished, wave_finished])
+	links.append([_spawner.enemy_killed_by_tower, tower_kill])
+	links.append([_spawner.enemy_killed, kill])
+	for link: Array in links:
+		(link[0] as Signal).connect(link[1] as Callable)
+	_guest_links[hero] = links
+
+
+## The card pool of the guest [param hero] (coop host): the cards and the offer bonus its [param progress]
+## unlock with the host's web, its own caster for the abilities, the team's towers for the « Plans ».
+func _make_guest_card_pool(hero: Hero, spec_id: String, progress: SaveProgress) -> CardPool:
+	var pool := CardPool.new(_catalog, hero.modifiers(), _rng, _web.unlocked_card_ids(spec_id, progress), _web.cards_offered_bonus(spec_id, progress), spec_id, _rarities, _ability_unlocked_check(spec_id, caster_for(hero)))
+	pool.set_tower_check(func(tower: StringName) -> bool: return _modifiers.is_tower_unlocked(tower))
+	_set_team_stacks(pool)
+	return pool
+
+
+## Team cards (every effect a team effect) count their stacks against the team in [param pool] (co-op).
+func _set_team_stacks(pool: CardPool) -> void:
+	pool.set_team_stacks(
+		func(card: CardDef) -> bool: return _coop_rules.all_team_effects(card.effects),
+		func(card_id: String) -> int: return _modifiers.team_stacks_of(card_id))
+
+
+## The item pool of the guest [param hero] (coop host): its own modifiers decide what it already owns.
+func _make_guest_item_pool(hero: Hero, spec_id: String) -> ItemPool:
+	return ItemPool.new(_item_catalog, hero.modifiers(), _rng, spec_id, _rarities)
 
 
 ## Gives the hero of a guest its own [AbilityCaster] (coop host): remote (no keyboard), "on screen"
 ## abilities centred on that hero with the host's screen size, no shake or hit-stop on this
-## screen, its ultimate boosting the towers like the host's. Its A, E, R slots start locked and
-## open by themselves after the waves of [member AbilityCatalog.unlock_after_waves].
+## screen, its ultimate boosting the towers like the host's. Its A, E, R slots start locked: the
+## « Nouvelle compétence » card of its card choice opens them ([method apply_guest_card]).
 func _add_guest_caster(hero: Hero, spec: SpecializationDef, modifiers: PlayerModifiers) -> void:
 	if _ability_catalog == null:
 		return
@@ -1133,16 +1469,13 @@ func caster_for(hero: Hero) -> AbilityCaster:
 	return _guest_casters.get(hero) as AbilityCaster
 
 
-## After a won wave: opens, for every guest hero, the next slots whose wave count is reached
-## (a guest has no cards yet, so it gets the "Nouvelle compétence" automatically).
-func _unlock_guest_abilities(_wave_number: int) -> void:
-	for hero: Hero in _guest_casters.keys():
-		if is_instance_valid(hero):
-			(_guest_casters[hero] as AbilityCaster).unlock_due(_state.waves_completed, _ability_catalog.unlock_after_waves)
-
-
-## A guest left: its caster goes with its hero.
+## A guest left: its signal connections and its caster go with its hero.
 func _on_guest_left(hero: Hero) -> void:
+	for link: Array in _guest_links.get(hero, []):
+		if (link[0] as Signal).is_connected(link[1] as Callable):
+			(link[0] as Signal).disconnect(link[1] as Callable)
+	_guest_links.erase(hero)
+	_applied_max_hp_bonus.erase(hero)
 	var caster: AbilityCaster = _guest_casters.get(hero) as AbilityCaster
 	_guest_casters.erase(hero)
 	if is_instance_valid(caster):

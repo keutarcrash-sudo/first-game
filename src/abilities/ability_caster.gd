@@ -144,15 +144,6 @@ func cast_slot(slot: StringName) -> bool:
 	return true
 
 
-## Opens, in order, the next locked slots among A, E, R whose wave count is reached:
-## [param thresholds] are the waves to have completed for A, E, R ([member AbilityCatalog.unlock_after_waves]).
-func unlock_due(waves_completed: int, thresholds: Array) -> void:
-	var slot: StringName = next_locked_slot()
-	while slot != &"" and waves_completed >= int(thresholds[AbilityCatalog.UNLOCK_SLOTS.find(slot)]):
-		unlock(slot)
-		slot = next_locked_slot()
-
-
 ## Sets the abilities of the chosen specialization, [code]{ slot: AbilityDef }[/code].
 ## All start ready, except A, E and R which start locked (the right click is open).
 func equip(abilities: Dictionary) -> void:
@@ -191,6 +182,19 @@ func reduce_cooldown(slot: StringName, seconds: float) -> void:
 	if left <= 0.0:
 		return
 	_cooldowns[slot] = maxf(left - seconds, 0.0)
+	cooldowns_changed.emit()
+
+
+## Restarts every unlocked slot at its full cooldown, cards included (a hero's return in coop:
+## its abilities come back in recharge). A locked slot stays at 0. Emits [signal cooldowns_changed].
+func start_all_cooldowns() -> void:
+	for slot: StringName in _abilities:
+		if not is_unlocked(slot):
+			continue
+		var def: AbilityDef = _abilities[slot]
+		var factor: float = _modifiers.ability_cooldown_factor(def.id) * _modifiers.ability_cooldown_global_factor()
+		_cooldowns[slot] = def.cooldown * maxf(factor, PlayerModifiers.MIN_COOLDOWN_FACTOR)
+		_cooldown_totals[slot] = _cooldowns[slot]
 	cooldowns_changed.emit()
 
 

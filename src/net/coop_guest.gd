@@ -13,8 +13,19 @@ extends CoopNetBase
 ## The run is over (the crystal fell). Relayed from the host's [code]run_ended[/code] event.
 signal run_ended(victory: bool, wave_number: int)
 
+## A hero came back at the crystal and the team paid for it: [param text] is the banner to show.
+signal respawn_announced(text: String)
+
+## The host confirmed the card of this guest: the caller gives it to the local hero (unlock card or take).
+signal card_received(card: CardDef)
+
+## The host confirmed the treasure item of this guest: the caller gives it to the local hero.
+signal item_received(item: ItemDef)
+
 ## The host has been silent for [constant LOST_MS]: it most likely left (or its tab sleeps).
 signal host_silent
+## The host won wave [param wave]; [param crystal_ratio] is the crystal's life fraction (0..1).
+signal wave_won_received(wave: int, crystal_ratio: float)
 
 ## Seconds between two inputs sent to the host (30 per second).
 const SEND_INTERVAL := 1.0 / 30.0
@@ -69,6 +80,15 @@ var _resyncs := 0
 var _lost_emitted := false
 var _visual_bullets: Array[HeroBullet] = []
 var _caster: AbilityCaster
+var _card_screen: CardChoiceScreen
+var _offer_delay := 0.0  # Seconds an offer received after a wave_won waits (the crystal banner).
+var _offers_held_until_ms: int = 0
+var _held_offer: Array = []  # cards_offered args waiting for the banner to go, [] when none.
+var _catalog: CardCatalog
+var _treasure_screen: TreasureScreen
+var _items: ItemCatalog
+var _special_card: Callable = Callable()  # Callable(card_id) -> CardDef for ids the catalog lacks (unlock cards).
+var _names: Dictionary = {}  # peer_id -> pseudo (from the lobby's players)
 var _fx_nodes: Dictionary = {}  # fx id -> visual copy
 var _fx_root: Node2D  # Enemies parent of the copies: always childless, so a copy can hurt nothing.
 var _fx_count := 0
@@ -112,6 +132,163 @@ func set_caster(caster: AbilityCaster) -> void:
 			send_cast(slot, aim))
 
 
+## Gives the guest the card screen (coop 3): the host's [code]cards_offered[/code] fill it, a click sends
+## the choice, the reroll button asks the host. [param special_card] is a
+## [code]func(card_id: String) -> CardDef[/code] for the ids [param catalog] does not know
+## (« Nouvelle compétence »). The card is only given to the hero when the host confirms it.
+func set_card_screen(screen: CardChoiceScreen, catalog: CardCatalog, special_card: Callable = Callable()) -> void:
+	_card_screen = screen
+	_catalog = catalog
+	_special_card = special_card
+	screen.card_chosen.connect(func(card: CardDef) -> void:
+		if _connected():
+			send_choice(&"card", [card.id]))
+	screen.reroll_requested.connect(func() -> void:
+		if _connected():
+			send_choice(&"reroll", []))
+	if _state != null and not _state.phase_changed.is_connected(_on_phase_changed):
+		_state.phase_changed.connect(_on_phase_changed)
+
+
+## How long (seconds) a card offer received right after [code]wave_won[/code] waits before it opens,
+## so « +N cristaux » is seen first, like in solo. 0 (default) shows offers at once.
+func set_offer_delay(seconds: float) -> void:
+	_offer_delay = seconds
+
+
+## Gives the guest the treasure screen (coop 3): the host's [code]treasure_offered[/code] fill it and a
+## click sends the pick ([code]treasure_item[/code] or [code]treasure_plan[/code]). The item or plan is
+## only given to the hero when the host confirms it ([signal item_received], [signal card_received]).
+## [param items] and [param cards] resolve the offered ids.
+func set_treasure_screen(screen: TreasureScreen, items: ItemCatalog, cards: CardCatalog) -> void:
+	_treasure_screen = screen
+	_items = items
+	_catalog = cards
+	screen.item_chosen.connect(func(item: ItemDef) -> void:
+		_set_treasure_open(false)
+		if _connected():
+			send_choice(&"treasure_item", [item.id]))
+	screen.plan_chosen.connect(func(plan: CardDef) -> void:
+		_set_treasure_open(false)
+		if _connected():
+			send_choice(&"treasure_plan", [plan.id]))
+	if _state != null and not _state.phase_changed.is_connected(_on_phase_changed):
+		_state.phase_changed.connect(_on_phase_changed)
+
+
+## The card and treasure screens close and the wait text goes when their phase is over.
+func _on_phase_changed(phase: GameState.Phase) -> void:
+	if phase != GameState.Phase.CARD_CHOICE:
+		_held_offer = []
+	if phase != GameState.Phase.CARD_CHOICE and _card_screen != null:
+		_card_screen.visible = false
+		if phase != GameState.Phase.PLACE:
+			_set_treasure_open(false)
+	if phase != GameState.Phase.PLACE and _treasure_screen != null:
+		_treasure_screen.visible = false
+		_set_treasure_open(false)
+	if phase != GameState.Phase.CARD_CHOICE and phase != GameState.Phase.PLACE and is_instance_valid(_banner):
+		_banner.set_waiting(false)
+
+
+func _set_treasure_open(open: bool) -> void:
+	if is_instance_valid(_banner):
+		_banner.set_screen_open(open)
+
+
+## [code]treasure_offered(item_ids, plan_id)[/code]: shows the guest's own treasure ([code]""[/code]: no plan).
+func _on_treasure_offered(args: Array) -> void:
+	if args.size() < 2 or not (args[0] is Array) or _treasure_screen == null or _items == null:
+		return
+	var items: Array[ItemDef] = []
+	for id: Variant in args[0]:
+		var item: ItemDef = _items.get_item(str(id))
+		if item != null:
+			items.append(item)
+	var plan: CardDef = null
+	if str(args[1]) != "" and _catalog != null:
+		plan = _catalog.get_card(str(args[1]))
+	if items.is_empty() and plan == null:
+		return
+	_treasure_screen.open(items, plan)
+	_set_treasure_open(true)
+
+
+## [code]item_taken(peer_id, item_id)[/code]: the guest's own item goes to its hero and its screen closes.
+func _on_item_taken(args: Array) -> void:
+	if args.size() < 2 or int(args[0]) != _peer_id():
+		return
+	if _treasure_screen != null:
+		_treasure_screen.visible = false
+	_set_treasure_open(false)
+	var item: ItemDef = _items.get_item(str(args[1])) if _items != null else null
+	if item != null:
+		item_received.emit(item)
+
+
+## The card of [param card_id]: from the catalog, else from the special resolver (null when unknown).
+func _resolve_card(card_id: String) -> CardDef:
+	var card: CardDef = _catalog.get_card(card_id) if _catalog != null else null
+	if card == null and _special_card.is_valid():
+		card = _special_card.call(card_id) as CardDef
+	return card
+
+
+## [code]cards_offered(card_ids, reroll_cost, can_reroll)[/code]: shows the guest's own offer.
+func _on_cards_offered(args: Array) -> void:
+	if args.size() < 3 or not (args[0] is Array) or _card_screen == null:
+		return
+	var cards: Array[CardDef] = []
+	for id: Variant in args[0]:
+		var card: CardDef = _resolve_card(str(id))
+		if card != null:
+			cards.append(card)
+	if cards.is_empty():
+		return
+	var wait_ms: int = _offers_held_until_ms - _now_ms()
+	if wait_ms > 0 and is_inside_tree():
+		var was_waiting: bool = not _held_offer.is_empty()
+		_held_offer = args  # A refreshed offer replaces the held one.
+		if not was_waiting:
+			get_tree().create_timer(wait_ms / 1000.0, false).timeout.connect(_show_held_offer)
+		return
+	_held_offer = []
+	_card_screen.show_cards(cards, int(args[1]), bool(args[2]))
+	_set_treasure_open(true)  # His own screen is open: « L'hôte prépare la suite… » stays hidden.
+
+
+func _show_held_offer() -> void:
+	if _held_offer.is_empty():
+		return
+	var args: Array = _held_offer
+	_held_offer = []
+	_offers_held_until_ms = 0
+	_on_cards_offered(args)
+
+
+## [code]card_taken(peer_id, card_id)[/code]: the guest's own card goes to its hero and its screen closes.
+func _on_card_taken(args: Array) -> void:
+	if args.size() < 2 or int(args[0]) != _peer_id():
+		return
+	if _card_screen != null:
+		_card_screen.visible = false
+		_set_treasure_open(false)
+	if _treasure_screen != null:  # A plan taken at the treasure comes back as a card.
+		_treasure_screen.visible = false
+		_set_treasure_open(false)
+	var card: CardDef = _resolve_card(str(args[1]))
+	if card != null:
+		card_received.emit(card)
+
+
+## [code]waiting(pending_peer_ids)[/code]: « En attente des autres joueurs… » once this guest chose.
+func _on_waiting(args: Array) -> void:
+	if args.is_empty() or not (args[0] is Array) or not is_instance_valid(_banner):
+		return
+	var pending: Array = args[0]
+	_banner.set_waiting(not pending.is_empty() and not pending.has(_peer_id()))
+
+
 ## Gives the guest the nodes the host's hits, deaths and pickups feed: the damage numbers, the gold
 ## pickup effect and the impact feedback (each optional, null = not shown).
 func set_feedback(numbers: DamageNumbers, gold_fx: GoldPickupFx, impact: ImpactFeedback) -> void:
@@ -151,6 +328,12 @@ func designate_at(point: Vector2) -> bool:
 		return false
 	send_designate(id)
 	return true
+
+
+## Gives the guest the pseudos of the players ([method LobbyState.players] entries), for the banners.
+func set_players(players: Array[Dictionary]) -> void:
+	for player: Dictionary in players:
+		_names[int(player["peer_id"])] = str(player.get("name", ""))
 
 
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.
@@ -269,9 +452,9 @@ func _log_tick() -> void:
 	if not is_instance_valid(_view) or _state == null:
 		return
 	var counts: Dictionary = _view.counts()
-	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d fx=%d hits=%d casts=%d" % [
+	print("[coop] tick heroes=%d enemies=%d coins=%d towers=%d phase=%d wave=%d fx=%d hits=%d casts=%d gold=%d" % [
 		int(counts["heroes"]) + 1, int(counts["enemies"]), int(counts["coins"]),
-		int(counts["towers"]), int(_state.phase), _state.wave_number, _fx_applied, _hits_applied, _casts_sent])
+		int(counts["towers"]), int(_state.phase), _state.wave_number, _fx_applied, _hits_applied, _casts_sent, _state.gold])
 
 
 ## Logs `[coop] got fx` / `[coop] got hit` when such an entry was just applied, at most twice a second
@@ -447,6 +630,22 @@ func _on_event(event_name: StringName, args: Array) -> void:
 				_hero.set_dead_state(false)
 				_hero.cancel_dash()
 				_hero.set_remote_position(Vector2(float(args[1]), float(args[2])))
+		&"respawn_paid":
+			_on_respawn_paid(args)
+		&"cards_offered":
+			_on_cards_offered(args)
+		&"card_taken":
+			_on_card_taken(args)
+		&"treasure_offered":
+			_on_treasure_offered(args)
+		&"item_taken":
+			_on_item_taken(args)
+		&"waiting":
+			_on_waiting(args)
+		&"wave_won":
+			if args.size() >= 2:
+				_offers_held_until_ms = _now_ms() + int(_offer_delay * 1000.0)
+				wave_won_received.emit(int(args[0]), float(args[1]))
 		&"cast_rejected":
 			if args.size() >= 2 and is_instance_valid(_caster):
 				_caster.correct_cooldown(StringName(args[0]), float(args[1]))
@@ -524,6 +723,17 @@ func _apply_hero(rows: Array) -> void:
 		if hp <= 0.0:
 			_hero.set_dead_state(true)  # Alive again only on hero_respawned.
 		return
+
+
+## [code]respawn_paid(peer_id, gold, crystal_hp)[/code]: the banner, and this guest's own abilities
+## restart their cooldowns when it is its hero that came back.
+func _on_respawn_paid(args: Array) -> void:
+	if args.size() < 3:
+		return
+	var peer_id: int = int(args[0])
+	if peer_id == _peer_id() and is_instance_valid(_caster):
+		_caster.start_all_cooldowns()
+	respawn_announced.emit(respawn_text(str(_names.get(peer_id, "")), int(args[1]), float(args[2])))
 
 
 ## [code]shot(peer_or_0, kind, x, y, dir_x, dir_y, speed, range, color)[/code]: a visual bullet,

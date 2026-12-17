@@ -214,15 +214,15 @@ func _run() -> String:
 	if guest.count(&"cast_rejected") != rejected_before + 3 or _arrows().size() != 1:
 		return "NaN aim ignored"
 
-	# After wave 1 'a' stays locked; after wave 2 it opens and the guest is told.
-	caster.unlock_due(1, _abilities.unlock_after_waves)
+	# Nothing opens a by itself (the « Nouvelle compétence » card does, see coop_choice_check): once the
+	# host unlocks it, the guest is told.
 	if caster.is_unlocked(&"a"):
-		return "a locked after wave 1"
+		return "a stays locked until a card opens it"
 	var unlocked_before: int = guest.count(&"ability_unlocked")
-	caster.unlock_due(2, _abilities.unlock_after_waves)
+	caster.unlock(&"a")
 	await _wait(0.3)
 	if not caster.is_unlocked(&"a") or caster.is_unlocked(&"e"):
-		return "a unlocked and e still locked after wave 2"
+		return "a unlocked and e still locked"
 	var unlocked: Array = guest.last(&"ability_unlocked")
 	if guest.count(&"ability_unlocked") != unlocked_before + 1 or unlocked.size() != 2 or int(unlocked[0]) != guest_id or unlocked[1] != &"a":
 		return "ability_unlocked(peer, a): %s" % str(unlocked)
