@@ -52,6 +52,9 @@ jobs:
 
       - name: Exporter le jeu web
         run: |
+          # The number shown in the start menu: one more at every run (v1, v2, …).
+          printf '{\n  "version": "v%s"\n}\n' "${{ github.run_number }}" > assets/data/version.json
+          cat assets/data/version.json
           # Same settings as the "Web 2" preset: threads off.
           cp tools/coop_test/export_presets.cfg export_presets.cfg
           "$GODOT" --headless --path . --import || true
@@ -72,4 +75,4 @@ jobs:
           curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
           unzip -q butler.zip -d "$RUNNER_TEMP/butler"
           chmod +x "$RUNNER_TEMP/butler/butler"
-          "$RUNNER_TEMP/butler/butler" push build/web "$ITCH_TARGET" --userversion "${GITHUB_SHA::7}"
+          "$RUNNER_TEMP/butler/butler" push build/web "$ITCH_TARGET" --userversion "v${{ github.run_number }}"
