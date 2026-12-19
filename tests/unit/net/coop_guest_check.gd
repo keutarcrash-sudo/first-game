@@ -125,8 +125,61 @@ func _run() -> String:
 	if banner.visible:
 		return "banner hidden in build"
 	state.begin_card_choice()
-	if not banner.visible:
-		return "banner visible in card choice"
+	if not banner.visible or banner.shown_text() != GuestBanner.TEXT:
+		return "banner visible in card choice with the usual text"
+	state.begin_map()
+	if banner.shown_text() != "L'hôte choisit la suite…":
+		return "banner on the map: %s" % banner.shown_text()
+	state.begin_place()
+	if not banner.visible or banner.shown_text() != GuestBanner.HOST_CHOOSES_TEXT:
+		return "banner in a place"
+	banner.set_screen_open(true)
+	if banner.visible:
+		return "banner hidden while the guest's own treasure screen is open"
+	banner.set_waiting(true)
+	if not banner.visible or banner.shown_text() != GuestBanner.WAITING_TEXT:
+		return "waiting wins over the open screen"
+	banner.set_waiting(false)
+	banner.set_screen_open(false)
+	if not banner.visible or banner.shown_text() != GuestBanner.HOST_CHOOSES_TEXT:
+		return "banner back once the screen is closed"
+	state.begin_build()
+
+	# The treasure of the guest: the offer fills its screen, a pick is sent, the host's item_taken gives it.
+	var rarities: CardRarities = CardRarities.load_from_file("res://assets/data/card_rarities.json")
+	var specs: SpecializationCatalog = SpecializationCatalog.load_from_file("res://assets/data/specializations.json", rules)
+	var abilities: AbilityCatalog = AbilityCatalog.load_from_file("res://assets/data/abilities.json", specs)
+	var items: ItemCatalog = ItemCatalog.load_from_file("res://assets/data/items.json", rarities, specs, rules, abilities)
+	var towers: TowerStats = TowerStats.load_from_file("res://assets/data/towers.json")
+	var cards: CardCatalog = CardCatalog.load_from_file("res://assets/data/cards.json", rules, specs, rarities, abilities, towers)
+	if items == null or cards == null:
+		return "load catalogs"
+	var treasure := TreasureScreen.new()
+	root.add_child(treasure)
+	treasure.setup(rarities)
+	guest.set_banner(banner)
+	guest.set_treasure_screen(treasure, items, cards)
+	var received: Array[String] = []
+	guest.item_received.connect(func(item: ItemDef) -> void: received.append(item.id))
+	state.begin_map()
+	state.begin_place()
+	var two: Array = [items.all()[0].id, items.all()[1].id]
+	guest._on_event(&"treasure_offered", [two, ""])
+	if not treasure.visible or banner.visible:
+		return "the offer opens the treasure screen and hides the banner"
+	guest._on_event(&"item_taken", [OTHER_PEER, two[0]])
+	if not treasure.visible or not received.is_empty():
+		return "the item of another player changes nothing here"
+	guest._on_event(&"item_taken", [LOCAL_PEER, two[1]])
+	if treasure.visible or received != [two[1]] or not banner.visible:
+		return "item_taken gives the item and closes the screen: %s" % str(received)
+	guest._on_event(&"treasure_offered", [[], ""])
+	if treasure.visible:
+		return "an empty offer opens nothing"
+	guest._on_event(&"treasure_offered", [two, ""])
+	state.begin_build()
+	if treasure.visible:
+		return "the treasure screen closes when the place ends"
 
 	# A shot of another player: a visual bullet that never hurts an enemy on its way.
 	var dummy := Dummy.new()
@@ -194,6 +247,16 @@ func _run() -> String:
 	if hero.global_position.distance_to(Vector2(800.0, 600.0)) > 1.0:
 		return "own respawn teleports"
 
+	# respawn_paid: the banner text on every screen, with the crystal part only when it paid.
+	var banners: Array[String] = []
+	guest.respawn_announced.connect(func(text: String) -> void: banners.append(text))
+	guest.set_players([{"peer_id": OTHER_PEER, "name": "Zoé"}] as Array[Dictionary])
+	guest._on_event(&"respawn_paid", [OTHER_PEER, 40, 0.0])
+	guest._on_event(&"respawn_paid", [OTHER_PEER, 12, 7.5])
+	guest._on_event(&"respawn_paid", [OTHER_PEER])  # Malformed: ignored.
+	if banners != ["Zoé revient : −40 or", "Zoé revient : −12 or · −8 PV cristal"]:
+		return "respawn banners: %s" % str(banners)
+
 	# A local hero at 0 HP in a snapshot dies on the guest: death clip, no input, no shot, until hero_respawned.
 	guest._on_snapshot(_snap(1200, GameState.Phase.COMBAT, 3, 90, 350.0, 0.0).to_wire())
 	if not hero.is_dead():
@@ -226,7 +289,61 @@ func _run() -> String:
 	var feedback: String = await _check_feedback()
 	if not feedback.is_empty():
 		return feedback
+	var crystals: String = await _check_crystals()
+	if not crystals.is_empty():
+		return crystals
 	return await _check_link()
+
+
+## wave_won is relayed; a card offer received during the crystal banner opens only after it.
+func _check_crystals() -> String:
+	var stats: HeroStats = HeroStats.load_from_file(STATS_PATH)
+	var rules: ProcRules = ProcRules.load_from_file(PROCS_PATH)
+	var bullets := Node2D.new()
+	root.add_child(bullets)
+	var hero := Hero.new()
+	root.add_child(hero)
+	hero.setup(stats, Rect2(Vector2.ZERO, stats.arena_size), bullets, rules)
+	var crystal := Crystal.new()
+	root.add_child(crystal)
+	crystal.setup(DefenceStats.load_from_file(DEFENCE_PATH), 0.0)
+	var state := GameState.new(0)
+	var view := WorldView.new()
+	root.add_child(view)
+	view.setup(null, {}, {}, {}, LOCAL_PEER)
+	var guest := CoopGuest.new()
+	root.add_child(guest)
+	guest.setup(view, hero, state, crystal, LOCAL_PEER)
+	var got: Array = []
+	guest.wave_won_received.connect(func(wave: int, ratio: float) -> void: got.append([wave, ratio]))
+	guest._on_event(&"wave_won", [3, 0.8])
+	if got != [[3, 0.8]]:
+		return "wave_won relayed: %s" % str(got)
+	var screen := CardChoiceScreen.new()
+	root.add_child(screen)
+	var rarities: CardRarities = CardRarities.load_from_file("res://assets/data/card_rarities.json")
+	var specs: SpecializationCatalog = SpecializationCatalog.load_from_file("res://assets/data/specializations.json", rules)
+	var abilities: AbilityCatalog = AbilityCatalog.load_from_file("res://assets/data/abilities.json", specs)
+	var towers: TowerStats = TowerStats.load_from_file("res://assets/data/towers.json")
+	var cards: CardCatalog = CardCatalog.load_from_file("res://assets/data/cards.json", rules, specs, rarities, abilities, towers)
+	if cards == null:
+		return "crystals: cards"
+	screen.setup(rarities, abilities, rules)
+	guest.set_card_screen(screen, cards)
+	guest.set_offer_delay(0.3)
+	guest._on_event(&"wave_won", [4, 1.0])
+	var ids: Array = ["canon_rapide"]
+	guest._on_event(&"cards_offered", [ids, 5, true])
+	if screen.visible:
+		return "offer held while the banner is up"
+	await create_timer(0.6).timeout
+	if not screen.visible:
+		return "offer shown after the banner"
+	screen.visible = false
+	guest._on_event(&"cards_offered", [ids, 5, true])  # No wave_won just now: shown at once.
+	if not screen.visible:
+		return "offer without banner shown at once"
+	return ""
 
 
 ## The link watch with an injected clock: banner, resync after a gap, rate limit, host silence.

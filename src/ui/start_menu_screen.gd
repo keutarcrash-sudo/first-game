@@ -15,6 +15,9 @@ const BUTTON_FONT_SIZE := 32
 const BUTTON_SIZE := Vector2(300.0, 64.0)
 const COLUMN_SPACING := 28
 const TEXT_COLOR := Color(0.9, 0.95, 1.0)
+const VERSION_FONT_SIZE := 20
+const VERSION_COLOR := Color(0.9, 0.95, 1.0, 0.6)
+const VERSION_MARGIN := 16.0
 
 var _coop_button: Button
 
@@ -52,6 +55,7 @@ func _ready() -> void:
 	column.add_child(_make_button("Solo", solo_pressed.emit))
 	_coop_button = _make_button("Coop", coop_pressed.emit)
 	column.add_child(_coop_button)
+	root.add_child(_make_version_label())
 
 
 ## Shows the menu.
@@ -62,6 +66,19 @@ func open() -> void:
 ## Enables or disables « Coop » (disabled when the network config failed to load).
 func set_coop_enabled(enabled: bool) -> void:
 	_coop_button.disabled = not enabled
+
+
+## Small « Version vN » text in the bottom-right corner, to tell builds apart.
+func _make_version_label() -> Label:
+	var label := Label.new()
+	label.text = GameVersion.label_text(GameVersion.read())
+	label.add_theme_font_size_override(&"font_size", VERSION_FONT_SIZE)
+	label.add_theme_color_override(&"font_color", VERSION_COLOR)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, int(VERSION_MARGIN))
+	label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	return label
 
 
 func _make_button(text: String, on_pressed: Callable) -> Button:

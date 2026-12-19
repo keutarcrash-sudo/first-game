@@ -91,8 +91,15 @@ func setup() -> void:
 ## earned [param crystals_earned] crystals over its won waves. The hero's level
 ## bar fills from [param progress_before] (at the hero choice) to
 ## [param progress_after] (now), both [method SkillWeb.level_progress]
-## dictionaries; it is hidden when [param progress_after] is empty.
-func open(wave_reached: int, crystals_earned: int, progress_before: Dictionary = {}, progress_after: Dictionary = {}) -> void:
+## dictionaries; it is hidden when [param progress_after] is empty. [param title] is the heading
+## (« Défaite » by default; a co-op guest may see « Victoire »).
+func open(wave_reached: int, crystals_earned: int, progress_before: Dictionary = {}, progress_after: Dictionary = {}, title: String = "Défaite") -> void:
+	_title_label.text = title
+	_wave_label.visible = true
+	_crystals_label.visible = true
+	_tree_button.visible = true
+	_replay_button.visible = true
+	_menu_button.visible = false
 	_wave_label.text = "Vague atteinte : %d" % wave_reached
 	_crystals_label.text = "Cristaux gagnés pendant la partie : %d" % crystals_earned
 	visible = true

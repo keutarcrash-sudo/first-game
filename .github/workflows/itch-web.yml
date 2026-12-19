@@ -1,0 +1,78 @@
+# Builds the Web version of the game and sends it to itch.io (keutar.itch.io/v1)
+# every time something is merged into main. Can also be started by hand from the
+# GitHub "Actions" tab (button "Run workflow").
+#
+# Needs one repository secret: BUTLER_API_KEY (an itch.io API key).
+# Without it the build still runs, but nothing is sent to itch.io.
+name: Envoi web sur itch.io
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: itch-web
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+  ITCH_TARGET: "keutar/v1:html5"
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Modèles d'export en cache
+        id: templates
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates
+          key: godot-web-templates-${{ env.GODOT_VERSION }}
+
+      - name: Télécharger Godot
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          curl -fsSL -o godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Télécharger les modèles d'export web
+        if: steps.templates.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          curl -fsSL -o templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          dest="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          unzip -q -j templates.tpz templates/version.txt templates/web_nothreads_release.zip -d "$dest"
+          rm templates.tpz
+
+      - name: Exporter le jeu web
+        run: |
+          # The number shown in the start menu: one more at every run (v1, v2, …).
+          printf '{\n  "version": "v%s"\n}\n' "${{ github.run_number }}" > assets/data/version.json
+          cat assets/data/version.json
+          # Same settings as the "Web 2" preset: threads off.
+          cp tools/coop_test/export_presets.cfg export_presets.cfg
+          "$GODOT" --headless --path . --import || true
+          mkdir -p build/web
+          "$GODOT" --headless --path . --export-release "Web" build/web/index.html
+          test -s build/web/index.html
+          test -s build/web/index.pck
+          ls -la build/web
+
+      - name: Envoyer sur itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "::warning::Secret BUTLER_API_KEY absent : le jeu est construit mais pas envoyé sur itch.io."
+            exit 0
+          fi
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+          "$RUNNER_TEMP/butler/butler" push build/web "$ITCH_TARGET" --userversion "v${{ github.run_number }}"
