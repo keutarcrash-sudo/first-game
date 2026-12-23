@@ -5,8 +5,8 @@ extends RefCounted
 ##  - heroes : [[peer_id, x, y, aim_x, aim_y, hp, max_hp, anim], ...]
 ##  - enemies : [[id, type_id, x, y, hp_ratio, flags], ...]
 ##  - crystal : [x, y, hp, max_hp]
-##  - state : [phase, wave_number, gold, countdown] (countdown : secondes restantes, -1 sans compte
-##    à rebours ; une ligne à 3 valeurs est acceptée)
+##  - state : [phase, wave_number, gold, countdown, waves_completed] (countdown : secondes restantes,
+##    -1 sans compte à rebours ; une ligne à 3 ou 4 valeurs est acceptée)
 
 const FLAG_BURNING: int = 1
 const FLAG_WET: int = 2
@@ -17,7 +17,7 @@ const FLAG_DESIGNATED: int = 16
 const HERO_FIELDS: int = 8
 const ENEMY_FIELDS: int = 6
 const CRYSTAL_FIELDS: int = 4
-const STATE_FIELDS: int = 4
+const STATE_FIELDS: int = 5
 const STATE_MIN_FIELDS: int = 3  # Sans le compte à rebours.
 const TOP_FIELDS: int = 5
 
@@ -29,7 +29,7 @@ var heroes: Array = []
 var enemies: Array = []
 ## Cristal : [x, y, hp, max_hp].
 var crystal: Array = []
-## État : [phase, wave_number, gold, countdown].
+## État : [phase, wave_number, gold, countdown, waves_completed] (la dernière absente d'un ancien hôte).
 var state: Array = []
 
 
@@ -82,7 +82,7 @@ static func from_wire(data: Variant) -> WorldSnapshot:
 	return snap
 
 
-# La ligne d'état : 3 ou 4 valeurs ; le compte à rebours absent, non entier ou abîmé vaut -1.
+# La ligne d'état : 3 à 5 valeurs ; le compte à rebours absent, non entier ou abîmé vaut -1.
 static func _clean_state(row: Variant) -> Variant:
 	if typeof(row) != TYPE_ARRAY:
 		return null
@@ -93,9 +93,11 @@ static func _clean_state(row: Variant) -> Variant:
 	if out == null:
 		return null
 	var countdown := -1
-	if src.size() == STATE_FIELDS and typeof(src[3]) == TYPE_INT:
+	if src.size() > STATE_MIN_FIELDS and typeof(src[3]) == TYPE_INT:
 		countdown = maxi(int(src[3]), -1)
 	(out as Array).append(countdown)
+	if src.size() == STATE_FIELDS and typeof(src[4]) == TYPE_INT:
+		(out as Array).append(maxi(int(src[4]), 0))
 	return out
 
 

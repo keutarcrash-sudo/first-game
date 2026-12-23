@@ -3,9 +3,13 @@
 ## Prints "WORLD SNAPSHOT OK" or "WORLD SNAPSHOT FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("WORLD SNAPSHOT OK")
 	else:
@@ -44,11 +48,17 @@ func _run() -> String:
 		var read: WorldSnapshot = WorldSnapshot.from_wire(broken)
 		if read == null or read.state != [1, 3, 150, -1]:
 			return "a countdown that is not a valid int reads -1: %s" % str(damaged)
-	for size: int in [2, 5]:
+	var five: Array = snap.to_wire()
+	(five[4] as Array).append(2)
+	var with_waves: WorldSnapshot = WorldSnapshot.from_wire(five)
+	if with_waves == null or with_waves.state != [1, 3, 150, 12, 2]:
+		return "a state row of 5 values keeps the waves completed"
+	for size: int in [2, 6]:
 		var wrong: Array = snap.to_wire()
 		(wrong[4] as Array).resize(size)
-		if size == 5:
+		if size == 6:
 			(wrong[4] as Array)[4] = 0
+			(wrong[4] as Array)[5] = 0
 		if WorldSnapshot.from_wire(wrong) != null:
 			return "a state row of %d values is null" % size
 	var wire: Array = snap.to_wire()

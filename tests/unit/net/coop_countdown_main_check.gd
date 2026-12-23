@@ -4,8 +4,19 @@
 ## Prints "COOP COUNTDOWN MAIN OK" or "COOP COUNTDOWN MAIN FAIL: <case>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 var _main_node: Node
 var _fake_ms := 1000
+
+
+## A run whose moves always fail.
+class StuckRun:
+	extends WorldRun
+
+	func move_to(_index: int) -> bool:
+		return false
 
 
 func _init() -> void:
@@ -14,6 +25,7 @@ func _init() -> void:
 
 func _main() -> void:
 	var failed: String = await _run()
+	failed = _errors.verdict(failed)
 	print("COOP COUNTDOWN MAIN %s" % ("OK" if failed.is_empty() else "FAIL: " + failed))
 	quit(0 if failed.is_empty() else 1)
 
@@ -252,6 +264,17 @@ func _run() -> String:
 	if hero.health().current != hero.health().max_hp - 30.0 or crystal.current_hp != crystal.max_hp - 30.0:
 		return "a rest signal outside a place does nothing"
 	host.set_countdown(main.get("_coop_rules"), true)
+
+	# The default move fails at zero on the choosing map: the map is left anyway.
+	var stuck := StuckRun.new(run.waves_per_world())
+	stuck.map = run.map
+	main.set("_world_run", stuck)
+	state.begin_map()
+	main.call("_open_map", true)
+	await _expire()
+	if state.phase != GameState.Phase.BUILD or map_screen.visible or host.countdown_left() != 45:
+		return "a failed move at zero leaves the map"
+	main.set("_world_run", run)
 
 	# Defeat: the countdown stops.
 	main.call("_lose")

@@ -4,12 +4,19 @@
 class_name CountdownLabel
 extends CanvasLayer
 
+## Canvas layer: above the map and place screens.
 const LAYER := ItemCard.SCREEN_LAYER + 1
+## Font size of the number.
 const FONT_SIZE := 40
+## Width of the number's black outline.
 const OUTLINE_SIZE := 8
+## Gap between the top of the screen and the number.
 const TOP_MARGIN := 0.0
+## Under this many seconds the number turns red.
 const URGENT_SECONDS := 10
+## Colour of the number.
 const TEXT_COLOR := Color(1.0, 1.0, 1.0)
+## Colour of the number under [constant URGENT_SECONDS].
 const URGENT_COLOR := Color(1.0, 0.3, 0.3)
 
 var _label: Label

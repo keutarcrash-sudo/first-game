@@ -470,7 +470,7 @@ func build_snapshot() -> WorldSnapshot:
 				continue
 			snap.enemies.append(_enemy_row(enemy))
 	snap.crystal = [_crystal.global_position.x, _crystal.global_position.y, _crystal.current_hp, _crystal.max_hp]
-	snap.state = [int(_state.phase), _state.wave_number, _state.gold, countdown_left()]
+	snap.state = [int(_state.phase), _state.wave_number, _state.gold, countdown_left(), _state.waves_completed]
 	return snap
 
 

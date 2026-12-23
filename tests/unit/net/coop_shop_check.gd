@@ -5,6 +5,9 @@
 ## Prints "COOP SHOP OK" or "COOP SHOP FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
@@ -46,6 +49,7 @@ func _main() -> void:
 	if failed.is_empty():
 		failed = await _run_main_scene()
 	DirAccess.remove_absolute(SAVE_PATH)  # Written by the F7 crystals.
+	failed = _errors.verdict(failed)
 	print("COOP SHOP %s" % ("OK" if failed.is_empty() else "FAIL: " + failed))
 	quit(0 if failed.is_empty() else 1)
 
@@ -222,6 +226,12 @@ func _run() -> String:
 		return "a host's gift: shop_given only"
 
 	# A team item: once given, the team has it, nobody else may get it.
+	main_stub.set("_item_catalog", items)
+	main_stub.set("_rng", RandomNumberGenerator.new())
+	main_stub.set("_rarities", rarities)
+	var guest2_pool: ItemPool = main_stub.call("_make_guest_item_pool", host.hero_of(guest2_id), "maitre_eau")
+	if not guest2_pool.draw(items.all().size(), 1).has(team_item):
+		return "the team item can be drawn before anybody has it"
 	if not host.give_shop_item(guest_id, team_item.id):
 		return "the team item to a guest"
 	await _wait()
@@ -236,6 +246,11 @@ func _run() -> String:
 		return "the tower discount applies once: %f" % team_modifiers.upgrade_cost_factor()
 	if not host.can_receive(guest2_id, generic[0]):
 		return "a hero item another player has is still allowed"
+	var drawn: Array[ItemDef] = guest2_pool.draw(items.all().size(), 1)
+	if drawn.has(team_item):
+		return "a team item the team owns is not offered to another player's treasure"
+	if not drawn.has(generic[0]):
+		return "a hero item another player has is still offered"
 	main_stub.free()
 
 	# The guest's banner.
@@ -341,5 +356,15 @@ func _run_main_scene() -> String:
 	(main.get("_coop_host") as CoopHost).guest_left.emit(main.get("_hero"))
 	if picker.visible:
 		return "main: a departure closes the choice"
+
+	# A team item a guest got: neither the host's treasure nor his stall draws it any more.
+	var host_pool: ItemPool = main.get("_item_pool")
+	var catalog: ItemCatalog = main.get("_item_catalog")
+	var team_item: ItemDef = catalog.get_item("plans_ingenieur")
+	if not modifiers.owns_item(team_item.id) and not host_pool.draw(catalog.all().size(), 1).has(team_item):
+		return "main: the team item is drawable"
+	modifiers.note_team_item(team_item.id)
+	if host_pool.draw(catalog.all().size(), 1).has(team_item):
+		return "main: a team item the team owns is not drawn again"
 	main.queue_free()
 	return ""

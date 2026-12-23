@@ -521,6 +521,7 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 	_state.add_gold(_web.starting_gold_bonus(spec.id, _progress))
 	_hud.refresh_stats()
 	_item_pool = ItemPool.new(_item_catalog, _modifiers, _rng, spec.id, _rarities)
+	_item_pool.set_taken_check(_team_has_item)
 	_card_pool = CardPool.new(_catalog, _modifiers, _rng, _web.unlocked_card_ids(spec.id, _progress), _web.cards_offered_bonus(spec.id, _progress), spec.id, _rarities, _ability_unlocked_check(spec.id, _caster))
 	if _web.has_start_card_choice(spec.id, _progress):
 		_state.begin_card_choice()
@@ -1081,6 +1082,9 @@ func _on_countdown_expired(kind: StringName) -> void:
 			var reachable: PackedInt32Array = _world_run.reachable()
 			if _map_choosing and not reachable.is_empty():
 				_on_place_chosen(reachable[_rng.randi_range(0, reachable.size() - 1)])
+				if _state.phase == GameState.Phase.MAP:  # The move failed: never wait with no countdown.
+					_map_screen.close()
+					_on_map_closed()
 			else:
 				_on_map_closed()
 		&"place":
@@ -1611,7 +1615,15 @@ func _set_team_stacks(pool: CardPool) -> void:
 
 ## The item pool of the guest [param hero] (coop host): its own modifiers decide what it already owns.
 func _make_guest_item_pool(hero: Hero, spec_id: String) -> ItemPool:
-	return ItemPool.new(_item_catalog, hero.modifiers(), _rng, spec_id, _rarities)
+	var pool := ItemPool.new(_item_catalog, hero.modifiers(), _rng, spec_id, _rarities)
+	pool.set_taken_check(_team_has_item)
+	return pool
+
+
+## Co-op: true when [param item] has only team effects and the team already has it, so no treasure
+## or stall offers it again. Always false in solo.
+func _team_has_item(item: ItemDef) -> bool:
+	return _coop_rules != null and _coop_rules.all_team_effects(item.effects) and _modifiers.team_owns_item(item.id)
 
 
 ## Gives the hero of a guest its own [AbilityCaster] (coop host): remote (no keyboard), "on screen"

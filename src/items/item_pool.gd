@@ -11,6 +11,7 @@ var _modifiers: PlayerModifiers
 var _rng: RandomNumberGenerator
 var _spec_id: String
 var _rarities: CardRarities
+var _taken_check: Callable = Callable()  # func(item: ItemDef) -> bool
 
 
 ## [param catalog] lists every item, [param modifiers] knows the items owned,
@@ -22,6 +23,12 @@ func _init(catalog: ItemCatalog, modifiers: PlayerModifiers, rng: RandomNumberGe
 	_rng = rng
 	_spec_id = spec_id
 	_rarities = rarities
+
+
+## Co-op: [param check], a [code]func(item: ItemDef) -> bool[/code], removes from every later draw the
+## items the team already has (team items a teammate got).
+func set_taken_check(check: Callable) -> void:
+	_taken_check = check
 
 
 ## Draws up to [param count] distinct items for wave [param wave]: for each slot a
@@ -51,7 +58,7 @@ func _available() -> Array[ItemDef]:
 			continue
 		if not item.requires_spec.is_empty() and item.requires_spec != _spec_id:
 			continue
-		if _modifiers.owns_item(item.id):
+		if _modifiers.owns_item(item.id) or (_taken_check.is_valid() and _taken_check.call(item)):
 			continue
 		available.append(item)
 	return available

@@ -10,6 +10,8 @@ signal cancelled
 
 const BUTTON_SIZE := Vector2(240.0, 64.0)
 const TITLE := "Pour qui ?"
+## Backdrop behind the choice: dark enough that the shop cards do not show through.
+const BACKDROP_COLOR := Color(0.02, 0.02, 0.05, 0.94)
 
 var _item_label: Label
 var _row: HBoxContainer
@@ -21,7 +23,7 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP  # The stall below cannot be clicked meanwhile.
 	var dim := ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = ItemCard.DIM_COLOR
+	dim.color = BACKDROP_COLOR
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dim)
 	var center := CenterContainer.new()

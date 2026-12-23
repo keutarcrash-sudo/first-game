@@ -47,7 +47,8 @@ const SNAPSHOT_GAP_MS := 1500
 const FRAME_GAP_MS := 1000
 ## Minimum milliseconds between two resync requests.
 const RESYNC_MIN_MS := 1000
-const COUNTDOWN_LOG_MS := 1000  # `[coop] got countdown` at most once a second.
+## Minimum milliseconds between two `[coop] got countdown` log lines.
+const COUNTDOWN_LOG_MS := 1000
 ## Radius of the visual bullets when none was given to [method set_shots].
 const DEFAULT_BULLET_RADIUS := 5.0
 ## A batch dated more than this many milliseconds before the latest snapshot (or, by arrival time,
@@ -784,8 +785,12 @@ func _apply_state(row: Array) -> void:
 	_show_countdown(int(row[3]) if row.size() > 3 else -1)
 	if phase < 0 or phase > GameState.Phase.PLACE:
 		return
-	# The wave counter reads « completed + 1 » outside COMBAT, so keep it consistent.
-	_state.waves_completed = maxi(wave - 1, 0) if phase == GameState.Phase.COMBAT else maxi(wave, 0)
+	# The wave counter reads « completed + 1 » outside COMBAT: the host's count is copied (before wave 1
+	# it is 0 while the wave number is already 1). A row without it: deduced from the wave number.
+	if row.size() > 4:
+		_state.waves_completed = int(row[4])
+	else:
+		_state.waves_completed = maxi(wave - 1, 0) if phase == GameState.Phase.COMBAT else maxi(wave, 0)
 	if wave != _state.wave_number:
 		_state.wave_number = wave
 		_state.wave_changed.emit(wave)
