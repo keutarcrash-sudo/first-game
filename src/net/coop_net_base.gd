@@ -22,6 +22,11 @@ static func respawn_text(player_name: String, gold: int, crystal_hp: float) -> S
 	return text
 
 
+## The banner shown on every screen when a shop item is given: « Pseudo reçoit Objet ».
+static func shop_text(player_name: String, item_name: String) -> String:
+	return "%s reçoit %s" % [player_name, item_name]
+
+
 ## Host to guests, 20 times a second: [method WorldSnapshot.to_wire] of the world.
 @rpc("authority", "call_remote", "unreliable_ordered")
 func _snapshot(data: Array) -> void:

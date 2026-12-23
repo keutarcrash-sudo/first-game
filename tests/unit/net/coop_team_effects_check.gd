@@ -177,7 +177,8 @@ func _check_rest_and_shop(main: Node, procs: ProcRules, host_hero: Hero, guest_h
 	state.add_gold(1000)
 	var item: ItemDef = items.all()[0]
 	var gold_before: int = state.gold
-	main.call("_on_item_bought", item)
+	main.set("_coop_host", null)  # The solo purchase; the co-op gift is in coop_shop_check.
+	main.call("_on_item_bought", item, 1)
 	if not host_mods.owns_item(item.id) or guest_mods.owns_item(item.id) or state.gold >= gold_before:
 		return "a purchase goes to the host's hero and the pot pays"
 	main.set("_coop_host", null)

@@ -380,6 +380,7 @@ func _ready() -> void:
 		_cheats.set_spawner(_spawner)  # F6 (towers T3).
 		_cheats.set_progress(_progress, _specs, SAVE_PATH)  # F7 (arbre A).
 		_cheats.set_roster(_roster)  # F8 (coop 3).
+		_cheats.set_shop_shortcut(_debug_enter_shop)  # F7 (coop 4a).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup()
@@ -834,6 +835,8 @@ func _on_place_chosen(index: int) -> void:
 	_state.begin_place()
 	var type: StringName = _world_run.map.type_of(_world_run.column, index)
 	if type == WorldMap.SHOP:
+		if _coop_host != null:
+			_refresh_shop_recipients()
 		_shop_screen.open(_item_pool.draw(_item_catalog.shop_slots, _choice_wave()), _item_catalog, _state.gold, _crystal_full(), _modifiers.shop_price)
 	elif type == WorldMap.TREASURE:
 		_open_treasure()
@@ -893,11 +896,40 @@ func _crystal_full() -> bool:
 	return _crystal.current_hp >= _crystal.max_hp
 
 
-## Shop purchase: the gold first, then the item (the screen already took it off the stall).
-func _on_item_bought(item: ItemDef) -> void:
-	if _state.spend_gold(_modifiers.shop_price(_item_catalog.price_of(item))):  # Bon client (arbre B1).
-		_modifiers.take_item(item)
+## Shop purchase: the gold first, then the item. Solo: the screen already took it off the stall.
+## Co-op: it goes to [param peer_id] ([method CoopHost.give_shop_item]) and leaves the stall only then.
+func _on_item_bought(item: ItemDef, peer_id: int) -> void:
+	if _coop_host == null:
+		if _state.spend_gold(_shop_item_price(item)):
+			_modifiers.take_item(item)
+	elif _coop_host.give_shop_item(peer_id, item.id):
+		_shop_screen.remove_item(item)
+		var text: String = CoopNetBase.shop_text(_coop_host.name_of(peer_id), item.display_name)
+		_hud.show_banner(text)
+		_shop_screen.show_notice(text)
 	_shop_screen.refresh(_state.gold, _crystal_full())
+
+
+## What the shop charges for [param item] (Bon client, arbre B1).
+func _shop_item_price(item: ItemDef) -> int:
+	return _modifiers.shop_price(_item_catalog.price_of(item))
+
+
+## Co-op host: who « Pour qui ? » lists (again when a guest leaves, which closes an open choice).
+func _refresh_shop_recipients() -> void:
+	_shop_screen.set_recipients(_coop_host.shop_recipients())
+
+
+## F7 (mode test) on the choosing map: enters the first reachable shop. False when there is none.
+func _debug_enter_shop() -> bool:
+	if _state.phase != GameState.Phase.MAP or not _map_choosing or not _map_screen.visible:
+		return false
+	for index: int in _world_run.reachable():
+		if _world_run.map.type_of(_world_run.column + 1, index) == WorldMap.SHOP:
+			_map_screen.close()
+			_on_place_chosen(index)
+			return true
+	return false
 
 
 ## Shop crystal repair: no limit, never above the maximum (refused when full).
@@ -1271,6 +1303,8 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 			return _draw_treasure(hero.modifiers(), items, cards),
 		"apply_item": apply_guest_item,
 		"treasure_fallback_gold": _item_catalog.treasure_fallback_gold,
+		"item_catalog": _item_catalog,
+		"shop_price": _shop_item_price,
 	}, players)
 	_waiting_label = Label.new()
 	_waiting_label.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1290,6 +1324,8 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 	_coop_host.treasure_fallback.connect(_on_treasure_fallback)
 	_coop_host.pot_spent_in_round.connect(_refresh_host_offer)
 	_coop_host.guest_left.connect(_on_guest_left)
+	_coop_host.guest_left.connect(func(_left: Hero) -> void: _refresh_shop_recipients())
+	_shop_screen.set_can_receive(_coop_host.can_receive)
 	_coop_host.respawn_paid.connect(_on_respawn_paid)
 	_coop_host.countdown_expired.connect(_on_countdown_expired)
 	var countdown_label := CountdownLabel.new()
@@ -1403,6 +1439,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	guest.set_players(players)
 	guest.set_map_screen(_map_screen, _world_run.waves_per_world(), _team_colors[0])  # Rank 0: the host.
 	guest.respawn_announced.connect(_hud.show_banner)
+	guest.shop_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.

@@ -15,6 +15,8 @@ signal run_ended(victory: bool, wave_number: int)
 
 ## A hero came back at the crystal and the team paid for it: [param text] is the banner to show.
 signal respawn_announced(text: String)
+## The host's shop gave an item to a player: [param text] is the banner to show.
+signal shop_announced(text: String)
 
 ## The host confirmed the card of this guest: the caller gives it to the local hero (unlock card or take).
 signal card_received(card: CardDef)
@@ -272,6 +274,15 @@ func _on_item_taken(args: Array) -> void:
 	var item: ItemDef = _items.get_item(str(args[1])) if _items != null else null
 	if item != null:
 		item_received.emit(item)
+
+
+## [code]shop_given(peer_id, item_id)[/code]: « Pseudo reçoit Objet ».
+func _on_shop_given(args: Array) -> void:
+	if args.size() < 2 or not args[0] is int or not args[1] is String or _items == null:
+		return
+	var item: ItemDef = _items.get_item(args[1])
+	if item != null:
+		shop_announced.emit(shop_text(str(_names.get(args[0], "")), item.display_name))
 
 
 ## The card of [param card_id]: from the catalog, else from the special resolver (null when unknown).
@@ -723,6 +734,8 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_on_treasure_offered(args)
 		&"item_taken":
 			_on_item_taken(args)
+		&"shop_given":
+			_on_shop_given(args)
 		&"waiting":
 			_on_waiting(args)
 		&"map_shown":

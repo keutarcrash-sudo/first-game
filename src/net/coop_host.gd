@@ -155,6 +155,10 @@ var _host_offer: Array[CardDef] = []  # What the host's own screen shows.
 var _fx_batch: Array = []  # [kind, args] queued for the next snapshot (see queue_fx).
 var _designator: TargetDesignator  # Holds the designated enemy, the host's and the guests' alike (optional).
 var _team_colors: PackedColorArray = PackedColorArray()  # Colour of the rank-n player (peers sorted).
+var _ranks: Array[int] = []  # The lobby's peer ids, sorted.
+var _spec_ids: Dictionary = {}  # peer_id -> specialization id
+var _item_catalog: ItemCatalog  # The shop's items (optional).
+var _shop_price: Callable = Callable()  # Callable(item: ItemDef) -> int, what the shop charges.
 var _tags: Dictionary = {}  # peer_id -> NameTag above that guest hero.
 var _fx_sent := 0  # Effect entries (hits excluded) sent since the start, for the `fx=` log field.
 var _hits_sent := 0  # Hit entries sent since the start (`hits=`).
@@ -189,6 +193,8 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_treasure_offer = world.get("treasure_offer", Callable())
 	_apply_item = world.get("apply_item", Callable())
 	_treasure_fallback_gold = int(world.get("treasure_fallback_gold", 0))
+	_item_catalog = world.get("item_catalog") as ItemCatalog
+	_shop_price = world.get("shop_price", Callable())
 	_enemies_parent = world.get("enemies_parent")
 	_towers_parent = world.get("towers_parent")
 	_hazards_parent = world.get("hazards")
@@ -197,11 +203,11 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_designator = world.get("designator") as TargetDesignator
 	var colors: Variant = world.get("team_colors")
 	_team_colors = colors if colors is PackedColorArray else NetConfig.default_team_colors()
-	var ranks: Array[int] = []
 	for player: Dictionary in players:
-		ranks.append(int(player["peer_id"]))
+		_ranks.append(int(player["peer_id"]))
 		_names[int(player["peer_id"])] = str(player.get("name", ""))
-	ranks.sort()
+		_spec_ids[int(player["peer_id"])] = str(player.get("spec_id", ""))
+	_ranks.sort()
 	if _enemy_types != null:
 		var index := 0
 		for type: Dictionary in _enemy_types.all():
@@ -230,7 +236,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		var tag := NameTag.new()
 		tag.name = "NameTag"
 		tag.position = Vector2(0.0, -hero.body_radius() - 30.0)
-		tag.setup(str(player.get("name", "")), _team_colors[clampi(ranks.find(peer_id), 0, _team_colors.size() - 1)])
+		tag.setup(str(player.get("name", "")), _color_of(peer_id))
 		hero.add_child(tag)
 		_tags[peer_id] = tag
 		var caster: AbilityCaster = _caster_of(hero)
@@ -337,6 +343,54 @@ func hero_of(peer_id: int) -> Hero:
 	if not _guests.has(peer_id):
 		return null
 	return _guests[peer_id]["hero"] as Hero
+
+
+## The players a shop item can go to, the host first: [code]{peer_id, name, color, spec_id}[/code]
+## entries (see [method ShopScreen.set_recipients]). A guest who left is not listed.
+func shop_recipients() -> Array[Dictionary]:
+	var peers: Array[int] = [1]
+	peers.append_array(guest_peers())
+	peers.sort()
+	var result: Array[Dictionary] = []
+	for peer_id: int in peers:
+		result.append({"peer_id": peer_id, "name": name_of(peer_id), "color": _color_of(peer_id), "spec_id": str(_spec_ids.get(peer_id, ""))})
+	return result
+
+
+## True when a hero with these [param modifiers] and the specialization [param spec_id] may get
+## [param item]: not owned yet, and not reserved to another specialization.
+static func eligible(item: ItemDef, modifiers: PlayerModifiers, spec_id: String) -> bool:
+	return item != null and modifiers != null and not modifiers.owns_item(item.id) and (item.requires_spec.is_empty() or item.requires_spec == spec_id)
+
+
+## True when the player [param peer_id] (1: the host) may receive [param item] now. A guest must
+## still be connected and ready.
+func can_receive(peer_id: int, item: ItemDef) -> bool:
+	var hero: Hero = null
+	if peer_id == 1:
+		hero = _roster.local()
+	elif _ready_peers().has(peer_id):
+		hero = hero_of(peer_id)
+	return is_instance_valid(hero) and eligible(item, hero.modifiers(), str(_spec_ids.get(peer_id, "")))
+
+
+## The host gives the shop item [param item_id] to [param peer_id]: the pot pays the shop price, the
+## hero gets it and every screen is told ([code]shop_given(peer_id, item_id)[/code]). False, with
+## nothing spent or given, outside a place, when he may not receive it or the pot is too small.
+func give_shop_item(peer_id: int, item_id: String) -> bool:
+	if _ended or _state.phase != GameState.Phase.PLACE or _item_catalog == null or not _shop_price.is_valid():
+		return false
+	var item: ItemDef = _item_catalog.get_item(item_id)
+	if not can_receive(peer_id, item) or not _state.spend_gold(int(_shop_price.call(item))):
+		return false
+	if peer_id == 1:
+		_roster.local().modifiers().take_item(item)
+	elif _apply_item.is_valid():
+		_apply_item.call(hero_of(peer_id), item)
+		_send_event(&"item_taken", [peer_id, item_id])
+	_send_event(&"shop_given", [peer_id, item_id])
+	print("[coop] shop_give peer=%d item=%s" % [peer_id, item_id])
+	return true
 
 
 ## How many heroes died so far in this game (the whole team, the host included): each death
@@ -499,6 +553,10 @@ func _flush_map_hover() -> void:
 func _update_countdown_label() -> void:
 	if is_instance_valid(_countdown_label):
 		_countdown_label.show_seconds(countdown_left())
+
+
+func _color_of(peer_id: int) -> Color:
+	return _team_colors[clampi(_ranks.find(peer_id), 0, _team_colors.size() - 1)]
 
 
 func _update_tags() -> void:
