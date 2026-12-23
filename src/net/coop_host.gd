@@ -21,6 +21,10 @@ signal guest_hero_died(peer_id: int)
 ## the team paid for it: [param gold] from the pot and [param crystal_hp] hit points of the crystal.
 signal respawn_paid(peer_id: int, gold: int, crystal_hp: float)
 
+## Emitted once when the countdown of the decision screen [param kind] reaches zero: the caller
+## applies that screen's default choice.
+signal countdown_expired(kind: StringName)
+
 ## Emitted once when every awaited player has chosen his card (or was decided for, or left).
 signal card_round_done
 
@@ -108,6 +112,10 @@ var _last_snapshot_ms: int = -1
 var _log_elapsed := 0.0
 var _ended := false
 var _rules: CoopRules  # Prices and waits of the co-op (optional: without it a return is free).
+var _countdown := PhaseCountdown.new()
+var _countdown_rules: CoopRules
+var _countdown_enabled := false
+var _countdown_label: CountdownLabel  # The host's own number (optional).
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
@@ -233,6 +241,43 @@ func set_clock(clock: Callable) -> void:
 	_clock = clock
 
 
+## Gives the lengths of the countdowns ([param rules]) and whether the lobby left them on
+## ([param enabled], [member LobbyState.countdown_enabled]). Off: nothing is ever counted.
+func set_countdown(rules: CoopRules, enabled: bool) -> void:
+	_countdown_rules = rules
+	_countdown_enabled = enabled
+	if not enabled:
+		stop_countdown()
+
+
+## The host's own on-screen number, kept up to date by this node.
+func set_countdown_label(label: CountdownLabel) -> void:
+	_countdown_label = label
+	_update_countdown_label()
+
+
+## A decision screen of kind [param kind] ([code]&"map"[/code], [code]&"place"[/code] or
+## [code]&"build"[/code]) was entered: its countdown starts over.
+func begin_countdown(kind: StringName) -> void:
+	_countdown.stop()
+	var seconds: float = 0.0 if not _countdown_enabled or _countdown_rules == null or _ended else _countdown_rules.countdown_seconds(kind)
+	if seconds > 0.0:
+		_countdown.begin(kind, seconds, _now_ms())
+		print("[coop] countdown kind=%s left=%d" % [kind, countdown_left()])
+	_update_countdown_label()
+
+
+## Nothing to decide any more (combat, cards, treasure, end of the run).
+func stop_countdown() -> void:
+	_countdown.stop()
+	_update_countdown_label()
+
+
+## Seconds left to decide, -1 when no countdown runs.
+func countdown_left() -> int:
+	return _countdown.seconds_left(_now_ms())
+
+
 ## Peers (other than the host) that have a hero, in join order.
 func guest_peers() -> Array[int]:
 	var result: Array[int] = []
@@ -271,6 +316,7 @@ func announce_run_end(victory: bool) -> void:
 	if _ended:
 		return
 	_ended = true
+	stop_countdown()
 	_result_victory = victory
 	_result_wave = _state.wave_number
 	_send_event(&"run_ended", [victory, _result_wave])
@@ -290,7 +336,7 @@ func build_snapshot() -> WorldSnapshot:
 				continue
 			snap.enemies.append(_enemy_row(enemy))
 	snap.crystal = [_crystal.global_position.x, _crystal.global_position.y, _crystal.current_hp, _crystal.max_hp]
-	snap.state = [int(_state.phase), _state.wave_number, _state.gold]
+	snap.state = [int(_state.phase), _state.wave_number, _state.gold, countdown_left()]
 	return snap
 
 
@@ -314,6 +360,11 @@ func send_snapshot() -> void:
 func _process(delta: float) -> void:
 	if _round_active and _round_deadline_ms > 0 and _now_ms() >= _round_deadline_ms:
 		_expire_round()
+	if _countdown.poll(_now_ms()):
+		var kind: StringName = _countdown.kind()
+		print("[coop] countdown_expired kind=%s" % kind)
+		countdown_expired.emit(kind)  # May start the next screen's countdown.
+	_update_countdown_label()
 	_log_elapsed += delta
 	_update_tags()
 	if _log_elapsed >= LOG_INTERVAL:
@@ -328,6 +379,11 @@ func _process(delta: float) -> void:
 		# Keep the cadence, but never try to catch up on a long pause.
 		_last_snapshot_ms = now if now - _last_snapshot_ms >= 2 * interval_ms else _last_snapshot_ms + interval_ms
 		send_snapshot()
+
+
+func _update_countdown_label() -> void:
+	if is_instance_valid(_countdown_label):
+		_countdown_label.show_seconds(countdown_left())
 
 
 func _update_tags() -> void:

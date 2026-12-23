@@ -165,6 +165,13 @@ func open(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: Str
 	_canvas.queue_redraw()
 
 
+## Hides the screen without emitting anything (the co-op host decides at zero).
+func close() -> void:
+	_choosing = false
+	visible = false
+	set_process(false)
+
+
 ## Every place of the columns ahead that can still be reached from the player's place.
 static func _places_ahead(run: WorldRun) -> Dictionary:
 	var result: Dictionary = {}

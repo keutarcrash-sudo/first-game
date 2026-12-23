@@ -72,6 +72,11 @@ func open(items: Array[ItemDef], catalog: ItemCatalog, gold: int, crystal_full: 
 	visible = true
 
 
+## Hides the screen without emitting anything (the co-op host decides at zero).
+func close() -> void:
+	visible = false
+
+
 ## Redraws the stall and the repair button for [param gold] and [param crystal_full]
 ## (after a purchase or a repair).
 func refresh(gold: int, crystal_full: bool) -> void:

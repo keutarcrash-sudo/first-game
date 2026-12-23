@@ -133,6 +133,7 @@ var _designator: TargetDesignator  # The enemy designation (host clicks and, in 
 var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
 var _coop_rules: CoopRules  # Loaded when a co-op game starts, host or guest (never in solo).
+var _map_choosing := false  # The map on screen waits for a place (not a consultation).
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
 @onready var _towers: Node2D = $Towers
@@ -451,7 +452,7 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 			if spec.id == my_spec_id:
 				_start_menu.visible = false
 				_on_spec_chosen(spec)
-				if start_coop_host(players) == null:
+				if start_coop_host(players, state.countdown_enabled) == null:
 					_abort_coop("Règles de la coop illisibles : la partie ne peut pas démarrer", "Main: the co-op rules could not be loaded (%s)." % COOP_RULES_PATH)
 				return
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: unknown hero '%s' for the co-op host." % my_spec_id)
@@ -537,6 +538,9 @@ func _ability_unlocked_check(spec_id: String, caster: AbilityCaster) -> Callable
 
 
 func _on_phase_changed(phase: GameState.Phase) -> void:
+	if phase == GameState.Phase.MAP:
+		_map_choosing = false  # Until [method _open_map] says so.
+	_sync_countdown()
 	if phase == GameState.Phase.CARD_CHOICE:
 		if _banner_before_cards:
 			# A won wave's « +N cristaux » banner is on the HUD, which the card screen covers:
@@ -768,6 +772,7 @@ func _open_map(choosing: bool) -> void:
 	var preview: String = "Vague %d : %s" % [wave, _enemy_types.preview_text(_spawner.composition_for(wave))]
 	if _world_run.is_final_wave(wave):
 		preview += " — " + FINAL_WAVE_BANNER
+	_map_choosing = choosing
 	_map_screen.open(_world_run, preview, choosing, _rest_tooltip())
 
 
@@ -980,6 +985,68 @@ func _on_rest_back_requested() -> void:
 	_open_map(true)
 
 
+## Co-op host: starts the countdown of the decision screen of the current phase (map, shop or
+## rest, build; the treasure has its own wait), or stops it. Does nothing in solo.
+func _sync_countdown() -> void:
+	if _coop_host == null:
+		return
+	var kind: StringName = &""
+	match _state.phase:
+		GameState.Phase.MAP:
+			kind = &"map"
+		GameState.Phase.PLACE:
+			if _open_place_type() != WorldMap.TREASURE:
+				kind = &"place"
+		GameState.Phase.BUILD:
+			kind = &"build"
+	if kind == &"" or _lost:
+		_coop_host.stop_countdown()
+	else:
+		_coop_host.begin_countdown(kind)
+
+
+## The type of the place the player is in (empty at the start of a map).
+func _open_place_type() -> StringName:
+	if _world_run.map == null or _world_run.column < 0:
+		return &""
+	return _world_run.map.type_of(_world_run.column, _world_run.node)
+
+
+## Co-op host: the countdown of the screen [param kind] reached zero. The screen's default choice is
+## made through the very functions of its buttons, which check the phase: a click and the zero in the
+## same frame move on only once.
+func _on_countdown_expired(kind: StringName) -> void:
+	if _lost:
+		return
+	match kind:
+		&"map":
+			if _state.phase != GameState.Phase.MAP:
+				return
+			_map_screen.close()
+			var reachable: PackedInt32Array = _world_run.reachable()
+			if _map_choosing and not reachable.is_empty():
+				_on_place_chosen(reachable[_rng.randi_range(0, reachable.size() - 1)])
+			else:
+				_on_map_closed()
+		&"place":
+			if _state.phase != GameState.Phase.PLACE:
+				return
+			var type: StringName = _open_place_type()
+			if type == WorldMap.SHOP:
+				_shop_screen.close()
+				_end_place()
+			elif type == WorldMap.REST:
+				_rest_screen.close()
+				if not _heroes_full():
+					_on_rest_hero_chosen()
+				elif not _crystal_full():
+					_on_rest_crystal_chosen()
+				else:
+					_end_place()
+		&"build":
+			_cycle.request_next_wave()
+
+
 ## The place is left (shop « Partir », treasure item, rest choice): the build phase.
 func _end_place() -> void:
 	if _state.phase == GameState.Phase.PLACE:
@@ -1092,6 +1159,8 @@ func _lose() -> void:
 	if _lost:
 		return
 	_lost = true
+	if _coop_host != null:
+		_coop_host.stop_countdown()
 	get_tree().paused = true
 	var after: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_hero_earned(_spec_id))
 	var before: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_earned_at_start)
@@ -1137,7 +1206,8 @@ func _on_crystals_given() -> void:
 ## ([method LobbyState.players] entries, with their [code]spec_id[/code]) and begins sending the
 ## world to them. Never called in solo. The host's own hero must already be chosen (the game running).
 ## The [CoopHost] node is added under this node, named "CoopNet" like the guest's.
-func start_coop_host(players: Array[Dictionary]) -> CoopHost:
+## [param countdown_enabled] is the lobby's choice ([member LobbyState.countdown_enabled]).
+func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false) -> CoopHost:
 	if _coop_host != null or _hero_stats == null:
 		return _coop_host
 	if _coop_rules == null:
@@ -1198,6 +1268,12 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	_coop_host.pot_spent_in_round.connect(_refresh_host_offer)
 	_coop_host.guest_left.connect(_on_guest_left)
 	_coop_host.respawn_paid.connect(_on_respawn_paid)
+	_coop_host.countdown_expired.connect(_on_countdown_expired)
+	var countdown_label := CountdownLabel.new()
+	add_child(countdown_label)
+	_coop_host.set_countdown_label(countdown_label)
+	_coop_host.set_countdown(_coop_rules, countdown_enabled)
+	_sync_countdown()  # The opening map may already be on screen.
 	_hud.set_pot_label(true)
 	return _coop_host
 
@@ -1282,6 +1358,9 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	var countdown_label := CountdownLabel.new()
+	add_child(countdown_label)
+	guest.set_countdown_label(countdown_label)
 	guest.set_players(players)
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)

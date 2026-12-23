@@ -5,7 +5,8 @@ extends RefCounted
 ##  - heroes : [[peer_id, x, y, aim_x, aim_y, hp, max_hp, anim], ...]
 ##  - enemies : [[id, type_id, x, y, hp_ratio, flags], ...]
 ##  - crystal : [x, y, hp, max_hp]
-##  - state : [phase, wave_number, gold]
+##  - state : [phase, wave_number, gold, countdown] (countdown : secondes restantes, -1 sans compte
+##    à rebours ; une ligne à 3 valeurs est acceptée)
 
 const FLAG_BURNING: int = 1
 const FLAG_WET: int = 2
@@ -16,7 +17,8 @@ const FLAG_DESIGNATED: int = 16
 const HERO_FIELDS: int = 8
 const ENEMY_FIELDS: int = 6
 const CRYSTAL_FIELDS: int = 4
-const STATE_FIELDS: int = 3
+const STATE_FIELDS: int = 4
+const STATE_MIN_FIELDS: int = 3  # Sans le compte à rebours.
 const TOP_FIELDS: int = 5
 
 ## Horodatage de l'hôte, en millisecondes.
@@ -27,7 +29,7 @@ var heroes: Array = []
 var enemies: Array = []
 ## Cristal : [x, y, hp, max_hp].
 var crystal: Array = []
-## État : [phase, wave_number, gold].
+## État : [phase, wave_number, gold, countdown].
 var state: Array = []
 
 
@@ -70,7 +72,7 @@ static func from_wire(data: Variant) -> WorldSnapshot:
 	var h: Variant = _clean_rows(arr[1], HERO_FIELDS, [0, 7])
 	var e: Variant = _clean_rows(arr[2], ENEMY_FIELDS, [0, 1, 5])
 	var c: Variant = _clean_row(arr[3], CRYSTAL_FIELDS, [])
-	var s: Variant = _clean_row(arr[4], STATE_FIELDS, [0, 1, 2])
+	var s: Variant = _clean_state(arr[4])
 	if h == null or e == null or c == null or s == null:
 		return null
 	snap.heroes = h
@@ -78,6 +80,23 @@ static func from_wire(data: Variant) -> WorldSnapshot:
 	snap.crystal = c
 	snap.state = s
 	return snap
+
+
+# La ligne d'état : 3 ou 4 valeurs ; le compte à rebours absent, non entier ou abîmé vaut -1.
+static func _clean_state(row: Variant) -> Variant:
+	if typeof(row) != TYPE_ARRAY:
+		return null
+	var src: Array = row
+	if src.size() < STATE_MIN_FIELDS or src.size() > STATE_FIELDS:
+		return null
+	var out: Variant = _clean_row(src.slice(0, STATE_MIN_FIELDS), STATE_MIN_FIELDS, [0, 1, 2])
+	if out == null:
+		return null
+	var countdown := -1
+	if src.size() == STATE_FIELDS and typeof(src[3]) == TYPE_INT:
+		countdown = maxi(int(src[3]), -1)
+	(out as Array).append(countdown)
+	return out
 
 
 static func _is_num(v: Variant) -> bool:

@@ -45,6 +45,7 @@ const SNAPSHOT_GAP_MS := 1500
 const FRAME_GAP_MS := 1000
 ## Minimum milliseconds between two resync requests.
 const RESYNC_MIN_MS := 1000
+const COUNTDOWN_LOG_MS := 1000  # `[coop] got countdown` at most once a second.
 ## Radius of the visual bullets when none was given to [method set_shots].
 const DEFAULT_BULLET_RADIUS := 5.0
 ## A batch dated more than this many milliseconds before the latest snapshot (or, by arrival time,
@@ -72,6 +73,8 @@ var _since_ready := 0.0
 var _profile: Dictionary = {}
 var _since_log := 0.0
 var _banner: GuestBanner
+var _countdown_label: CountdownLabel  # Seconds left to decide, from the snapshots (optional).
+var _countdown_log_ms: int = -COUNTDOWN_LOG_MS
 var _clock: Callable = Callable()
 var _last_snapshot_ms: int = 0
 var _last_frame_ms: int = 0
@@ -339,6 +342,11 @@ func set_players(players: Array[Dictionary]) -> void:
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.
 func set_banner(banner: GuestBanner) -> void:
 	_banner = banner
+
+
+## The number of seconds left to decide, fed by the host's snapshots.
+func set_countdown_label(label: CountdownLabel) -> void:
+	_countdown_label = label
 
 
 ## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used to measure the gaps.
@@ -657,6 +665,7 @@ func _on_event(event_name: StringName, args: Array) -> void:
 				_view.clear_world()
 		&"run_ended":
 			if args.size() >= 2:
+				_show_countdown(-1)  # No snapshot follows the end of the run.
 				run_ended.emit(bool(args[0]), int(args[1]))
 		_:
 			if is_instance_valid(_view):
@@ -669,6 +678,7 @@ func _apply_state(row: Array) -> void:
 	var phase: int = int(row[0])
 	var wave: int = int(row[1])
 	var gold: int = int(row[2])
+	_show_countdown(int(row[3]) if row.size() > 3 else -1)
 	if phase < 0 or phase > GameState.Phase.PLACE:
 		return
 	# The wave counter reads « completed + 1 » outside COMBAT, so keep it consistent.
@@ -693,6 +703,15 @@ func _apply_state(row: Array) -> void:
 			_state.begin_map()
 		GameState.Phase.PLACE:
 			_state.begin_place()
+
+
+func _show_countdown(seconds: int) -> void:
+	if is_instance_valid(_countdown_label):
+		_countdown_label.show_seconds(seconds)
+	var now: int = _now_ms()
+	if seconds >= 0 and now - _countdown_log_ms >= COUNTDOWN_LOG_MS:
+		_countdown_log_ms = now
+		print("[coop] got countdown=%d" % seconds)
 
 
 func _apply_crystal(row: Array) -> void:

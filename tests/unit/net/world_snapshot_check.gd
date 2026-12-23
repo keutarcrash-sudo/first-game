@@ -19,7 +19,7 @@ func _sample() -> WorldSnapshot:
 	s.heroes = [[1, 10.5, 20.0, 30.0, 40.0, 80.0, 100.0, 2], [7, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 0]]
 	s.enemies = [[3, 1, 100.0, 200.0, 0.5, 5], [4, 2, 0.0, 0.0, 1.0, 0]]
 	s.crystal = [320.0, 240.0, 900.0, 1000.0]
-	s.state = [1, 3, 150]
+	s.state = [1, 3, 150, 12]
 	return s
 
 
@@ -31,6 +31,26 @@ func _run() -> String:
 	if back.t != snap.t or back.heroes != snap.heroes or back.enemies != snap.enemies \
 			or back.crystal != snap.crystal or back.state != snap.state:
 		return "round trip identical"
+	if back.state[3] != 12:
+		return "countdown round trip"
+	var old: Array = snap.to_wire()
+	old[4] = [1, 3, 150]
+	var from_old: WorldSnapshot = WorldSnapshot.from_wire(old)
+	if from_old == null or from_old.state != [1, 3, 150, -1]:
+		return "a state row of 3 values reads countdown -1"
+	for damaged: Variant in [12.5, 12.0, "12", null, -7]:
+		var broken: Array = snap.to_wire()
+		(broken[4] as Array)[3] = damaged
+		var read: WorldSnapshot = WorldSnapshot.from_wire(broken)
+		if read == null or read.state != [1, 3, 150, -1]:
+			return "a countdown that is not a valid int reads -1: %s" % str(damaged)
+	for size: int in [2, 5]:
+		var wrong: Array = snap.to_wire()
+		(wrong[4] as Array).resize(size)
+		if size == 5:
+			(wrong[4] as Array)[4] = 0
+		if WorldSnapshot.from_wire(wrong) != null:
+			return "a state row of %d values is null" % size
 	var wire: Array = snap.to_wire()
 	if WorldSnapshot.from_wire(wire.slice(0, 3)) != null:
 		return "truncated array is null"

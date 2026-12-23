@@ -61,6 +61,11 @@ func open(hero_heal: float, crystal_heal: float, hero_full: bool, crystal_full: 
 	visible = true
 
 
+## Hides the screen without emitting anything (the co-op host decides at zero).
+func close() -> void:
+	visible = false
+
+
 func _make_choice(color: Color) -> Button:
 	var button: Button = ItemCard.make_button("", CHOICE_SIZE)
 	button.add_theme_color_override(&"font_color", color)
