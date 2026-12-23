@@ -3,11 +3,15 @@
 ## Prints "CRYSTAL_PATH OK" or "CRYSTAL_PATH FAIL: <name>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const EPS := 0.001
 
 
 func _init() -> void:
 	var failed := _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("CRYSTAL_PATH OK")
 	else:

@@ -3,6 +3,9 @@
 ## Prints "RARITY OK" or "RARITY FAIL: <name>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
 const TOWERS_PATH := "res://assets/data/towers.json"
 const COPIES := 10  # Cards per rarity in the big catalog.
@@ -10,6 +13,7 @@ const COPIES := 10  # Cards per rarity in the big catalog.
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("RARITY OK")
 	else:

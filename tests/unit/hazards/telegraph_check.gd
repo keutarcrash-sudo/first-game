@@ -3,6 +3,9 @@
 ## Prints "TELEGRAPH OK" or "TELEGRAPH FAIL: <name>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const CENTER := Vector2(10.0, 20.0)
 const RADIUS := 100.0
 const BODY_RADIUS := 20.0
@@ -10,6 +13,7 @@ const BODY_RADIUS := 20.0
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("TELEGRAPH OK")
 	else:

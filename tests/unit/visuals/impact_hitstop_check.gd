@@ -4,6 +4,9 @@
 ## Prints "IMPACT HITSTOP OK" or "IMPACT HITSTOP FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const IMPACT_PATH := "res://assets/data/impact.json"
 
 
@@ -14,6 +17,7 @@ func _init() -> void:
 func _start() -> void:
 	var failed: String = _run()
 	Engine.time_scale = 1.0
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("IMPACT HITSTOP OK")
 	else:

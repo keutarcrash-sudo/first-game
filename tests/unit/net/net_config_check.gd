@@ -4,11 +4,15 @@
 ## Errors printed while it runs are expected (invalid data cases).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const NET_PATH := "res://assets/data/net.json"
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("NET CONFIG OK")
 	else:

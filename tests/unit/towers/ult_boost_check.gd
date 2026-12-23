@@ -4,6 +4,9 @@
 ## Prints "ULT_BOOST OK" or "ULT_BOOST FAIL: <reason>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const PATH := "res://assets/data/towers.json"
 const NEAR := 250.0  # Boundary values of spec §3: inside and outside the 300 px radius.
 const FAR := 350.0
@@ -13,6 +16,7 @@ const MISS_ROLL := 0.3  # Above it.
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("ULT_BOOST OK")
 	else:

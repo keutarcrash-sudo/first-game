@@ -3,6 +3,9 @@
 ## Prints "WORLD_RUN OK" or "WORLD_RUN FAIL: <name>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const WAVES_PATH := "res://assets/data/waves.json"
 const WAVES_PER_WORLD := 8
 const FINAL_COUNT_MULT := 1.15
@@ -10,6 +13,7 @@ const FINAL_COUNT_MULT := 1.15
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("WORLD_RUN OK")
 	else:

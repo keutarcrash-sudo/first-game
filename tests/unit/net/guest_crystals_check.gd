@@ -4,12 +4,16 @@
 ## Prints "GUEST CRYSTALS OK" or "GUEST CRYSTALS FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const SAVE := "user://guest_crystals_check.json"
 
 
 func _init() -> void:
 	var failed: String = _run()
 	DirAccess.remove_absolute(SAVE)
+	failed = _errors.verdict(failed)
 	print("GUEST CRYSTALS OK" if failed.is_empty() else "GUEST CRYSTALS FAIL: %s" % failed)
 	quit(0 if failed.is_empty() else 1)
 

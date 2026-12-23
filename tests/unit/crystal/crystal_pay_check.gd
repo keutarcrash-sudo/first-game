@@ -4,11 +4,15 @@
 ## Prints "CRYSTAL PAY OK" or "CRYSTAL PAY FAIL: <case>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("CRYSTAL PAY OK")
 	else:

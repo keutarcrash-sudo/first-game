@@ -3,11 +3,15 @@
 ## Prints "ABILITY_BAR_STYLE OK" or "ABILITY_BAR_STYLE FAIL: <reason>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const PATH := "res://assets/data/ability_bar.json"
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("ABILITY_BAR_STYLE OK")
 	else:

@@ -4,6 +4,9 @@
 ## Prints "RECIPIENT PICKER OK" or "RECIPIENT PICKER FAIL: <case>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const PROCS_PATH := "res://assets/data/procs.json"
 const SPECS_PATH := "res://assets/data/specializations.json"
 const ABILITIES_PATH := "res://assets/data/abilities.json"
@@ -17,6 +20,7 @@ func _init() -> void:
 
 func _main() -> void:
 	var failed: String = await _run()
+	failed = _errors.verdict(failed)
 	print("RECIPIENT PICKER %s" % ("OK" if failed.is_empty() else "FAIL: " + failed))
 	quit(0 if failed.is_empty() else 1)
 

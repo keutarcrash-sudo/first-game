@@ -4,6 +4,9 @@
 ## Prints "COOP TEAM EFFECTS OK" or "COOP TEAM EFFECTS FAIL: <case>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
 const COOP_PATH := "res://assets/data/coop.json"
@@ -23,6 +26,7 @@ class StubShop:
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	print("COOP TEAM EFFECTS %s" % ("OK" if failed.is_empty() else "FAIL: " + failed))
 	quit(0 if failed.is_empty() else 1)
 

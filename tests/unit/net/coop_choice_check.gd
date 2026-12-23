@@ -5,6 +5,9 @@
 ## Prints "COOP CHOICE OK" or "COOP CHOICE FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
@@ -60,6 +63,7 @@ func _init() -> void:
 
 func _main() -> void:
 	var failed: String = await _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("COOP CHOICE OK")
 	else:

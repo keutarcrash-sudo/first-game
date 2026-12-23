@@ -3,9 +3,13 @@
 ## Prints "READY BOARD OK" or "READY BOARD FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	print("READY BOARD %s" % ("OK" if failed.is_empty() else "FAIL: " + failed))
 	quit(0 if failed.is_empty() else 1)
 

@@ -3,6 +3,9 @@
 ## Prints "SKILL WEB OK" or "SKILL WEB FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const WEB_PATH := "res://assets/data/skill_web.json"
 const CARDS_PATH := "res://assets/data/cards.json"
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
@@ -42,6 +45,7 @@ var _abilities: AbilityCatalog
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("SKILL WEB OK")
 	else:

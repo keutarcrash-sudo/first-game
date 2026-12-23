@@ -4,6 +4,9 @@
 ## Prints "SIGNALING CLIENT OK" or "SIGNALING CLIENT FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 var _pid: int = -1
 
 
@@ -15,6 +18,7 @@ func _main() -> void:
 	var failed: String = await _run()
 	if _pid > 0:
 		OS.kill(_pid)
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("SIGNALING CLIENT OK")
 	else:

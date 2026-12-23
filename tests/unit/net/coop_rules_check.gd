@@ -5,12 +5,16 @@
 ## Errors printed while it runs are expected (invalid data cases).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const COOP_PATH := "res://assets/data/coop.json"
 const DATA_FILES: Array[String] = ["res://assets/data/cards.json", "res://assets/data/items.json", "res://assets/data/skill_web.json"]
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("COOP RULES OK")
 	else:

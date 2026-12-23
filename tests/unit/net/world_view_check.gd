@@ -3,12 +3,16 @@
 ## Affiche "WORLD VIEW OK" ou "WORLD VIEW FAIL: <cas>" puis quitte (code 1 en cas d'échec).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const LOCAL_PEER := 2
 const OTHER_PEER := 3
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("WORLD VIEW OK")
 	else:

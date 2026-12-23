@@ -3,12 +3,16 @@
 ## Prints "ENEMY TYPES OK" or "ENEMY TYPES FAIL: <name>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const TYPES_PATH := "res://assets/data/enemy_types.json"
 const GOBLIN_BASE := 7  # Stands for the wave's own enemy_count.
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("ENEMY TYPES OK")
 	else:
