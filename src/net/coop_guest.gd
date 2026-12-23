@@ -80,6 +80,10 @@ var _own_screen_open := false  # His card or treasure screen: the banner hides f
 var _map_screen: WorldMapScreen  # The host's map, read only (optional).
 var _map_waves_per_world := 1
 var _map_color := Color.WHITE  # The host's team colour: the place he hovers.
+var _rest_screen: RestScreen  # Démocrachie only: with it, the guest votes on the map and at the rest.
+var _ranks: Array[int] = []  # The lobby's peer ids, sorted (colours of the voters' dots).
+var _team_colors: PackedColorArray = PackedColorArray()
+var _vote_seq := -1  # Number of the screen voted on, from the latest `votes` event.
 var _countdown_label: CountdownLabel  # Seconds left to decide, from the snapshots (optional).
 var _countdown_log_ms: int = -COUNTDOWN_LOG_MS
 var _ready_button: ReadyButton  # « Prêt », only when the lobby turned the countdown off (optional).
@@ -198,6 +202,54 @@ func set_map_screen(screen: WorldMapScreen, waves_per_world: int = 1, host_color
 	_map_color = host_color
 
 
+## Démocrachie: the guest votes. Call after [method set_map_screen]: a choosing map becomes
+## clickable, the host's [code]rest_shown[/code] opens [param rest_screen] in vote mode, and
+## [code]votes[/code] puts the voters' dots ([param team_colors] by rank of [param players]) on both.
+func set_vote_mode(rest_screen: RestScreen, players: Array[Dictionary], team_colors: PackedColorArray) -> void:
+	_rest_screen = rest_screen
+	_team_colors = team_colors
+	_ranks.clear()
+	for player: Dictionary in players:
+		_ranks.append(int(player["peer_id"]))
+	_ranks.sort()
+	_map_screen.place_voted.connect(func(index: int) -> void: _send_vote(str(index)))
+	rest_screen.rest_voted.connect(_send_vote)
+
+
+func _send_vote(option: String) -> void:
+	if _connected():
+		send_choice(&"vote", [_vote_seq, option])
+
+
+## [code]votes(seq, tally)[/code]: damaged data is ignored.
+func _on_votes(args: Array) -> void:
+	if _rest_screen == null or args.size() < 2 or not args[0] is int or not args[1] is Dictionary:
+		return
+	_vote_seq = args[0]
+	var dots: Dictionary = VoteDots.colors_by_option(args[1], _ranks, _team_colors)
+	var places: Dictionary = {}
+	for option: String in dots:
+		if option.is_valid_int():
+			places[option.to_int()] = dots[option]
+	_map_screen.set_vote_dots(places)
+	_rest_screen.set_vote_dots(dots)
+
+
+## [code]rest_shown(hero_heal, crystal_heal, hero_full, crystal_full)[/code]; damaged data is ignored.
+func _on_rest_shown(args: Array) -> void:
+	if _rest_screen == null or args.size() < 4 or not args[0] is float or not args[1] is float or not args[2] is bool or not args[3] is bool:
+		return
+	_rest_screen.open(args[0], args[1], args[2], args[3], false, true)
+	_refresh_banner_screen()
+	print("[coop] rest_shown")
+
+
+func _set_rest_open(open: bool) -> void:
+	if not open and _rest_screen != null:
+		_rest_screen.close()
+	_refresh_banner_screen()
+
+
 ## [code]map_shown(map_wire, run, preview, choosing)[/code]; damaged data is ignored.
 func _on_map_shown(args: Array) -> void:
 	if _map_screen == null or args.size() < 4 or not args[0] is Array or not args[1] is Array or not args[2] is String or not args[3] is bool:
@@ -209,7 +261,10 @@ func _on_map_shown(args: Array) -> void:
 	run.start_world(map)
 	if not run.apply_wire(args[1]):
 		return
-	_map_screen.open_read_only(run, args[2], "")
+	if _rest_screen != null and args[3]:
+		_map_screen.open(run, args[2], true, "", true)  # Démocrachie: he votes.
+	else:
+		_map_screen.open_read_only(run, args[2], "")
 	_refresh_banner_screen()
 	print("[coop] map_shown choosing=%s" % str(args[3]))
 
@@ -244,7 +299,7 @@ func _set_treasure_open(open: bool) -> void:
 ## closed by a phase change here: the map may arrive before the snapshot of its phase).
 func _refresh_banner_screen() -> void:
 	if is_instance_valid(_banner):
-		_banner.set_screen_open(_own_screen_open or (_map_screen != null and _map_screen.visible))
+		_banner.set_screen_open(_own_screen_open or (_map_screen != null and _map_screen.visible) or (_rest_screen != null and _rest_screen.visible))
 
 
 ## [code]treasure_offered(item_ids, plan_id)[/code]: shows the guest's own treasure ([code]""[/code]: no plan).
@@ -746,6 +801,15 @@ func _on_event(event_name: StringName, args: Array) -> void:
 				_map_screen.set_highlight(args[0], _map_color)
 		&"map_closed":
 			_set_map_open(false)
+		&"votes":
+			_on_votes(args)
+		&"vote_resolved":
+			if args.size() >= 3:
+				print("[coop] got vote_resolved kind=%s result=%s tie=%s" % [args[0], args[1], str(args[2])])
+		&"rest_shown":
+			_on_rest_shown(args)
+		&"rest_closed":
+			_set_rest_open(false)
 		&"ready_count":
 			if args.size() >= 4:
 				_ready_args = [int(args[0]), int(args[1]), int(args[2]), int(args[3])]
@@ -762,12 +826,14 @@ func _on_event(event_name: StringName, args: Array) -> void:
 				_caster.unlock(StringName(args[1]))
 		&"world_reset":
 			_set_map_open(false)  # Sent again by the host if still open.
+			_set_rest_open(false)
 			if is_instance_valid(_view):
 				_view.clear_world()
 		&"run_ended":
 			if args.size() >= 2:
 				_show_countdown(-1)  # No snapshot follows the end of the run.
 				_set_map_open(false)
+				_set_rest_open(false)
 				if is_instance_valid(_ready_button):
 					_ready_button.hide_button()
 				run_ended.emit(bool(args[0]), int(args[1]))

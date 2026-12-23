@@ -6,6 +6,8 @@ extends CanvasLayer
 
 ## The player clicked: he is ([param ready]) or is no longer ready.
 signal toggled(ready: bool)
+## The host clicked « Forcer » (Démocrachie, countdown off): the vote is decided now.
+signal force_pressed
 ## Emitted each time the count shown changes.
 signal count_changed
 
@@ -19,11 +21,13 @@ const OUTLINE_SIZE := 6
 const BUTTON_MIN_SIZE := Vector2(140.0, 52.0)
 const TEXT := "Prêt"
 const PRESSED_TEXT := "Prêt !"
+const FORCE_TEXT := "Forcer"
 const COUNT_TEXT := "Prêts : %d/%d"
 const PRESSED_MODULATE := Color(0.5, 1.0, 0.55)
 
 var _button: Button
 var _label: Label
+var _force_button: Button
 var _wanted := false  # A decision screen is open.
 var _total := -1  # Players awaited: -1 unknown yet, 0 nothing to be ready for.
 
@@ -57,6 +61,14 @@ func _init() -> void:
 	_button.add_theme_font_size_override(&"font_size", FONT_SIZE)
 	_button.toggled.connect(_on_button_toggled)
 	box.add_child(_button)
+	_force_button = Button.new()
+	_force_button.text = FORCE_TEXT
+	_force_button.focus_mode = Control.FOCUS_NONE
+	_force_button.custom_minimum_size = BUTTON_MIN_SIZE
+	_force_button.add_theme_font_size_override(&"font_size", FONT_SIZE)
+	_force_button.visible = false
+	_force_button.pressed.connect(func() -> void: force_pressed.emit())
+	box.add_child(_force_button)
 
 
 func _ready() -> void:
@@ -64,6 +76,7 @@ func _ready() -> void:
 	if font != null:
 		_label.add_theme_font_override(&"font", font)
 		_button.add_theme_font_override(&"font", font)
+		_force_button.add_theme_font_override(&"font", font)
 
 
 ## A new decision screen: « not ready » again, and shown.
@@ -78,6 +91,11 @@ func show_for_screen() -> void:
 func hide_button() -> void:
 	_wanted = false
 	_refresh_visible()
+
+
+## Shows or hides « Forcer » (the host only, while a vote is open).
+func set_force_visible(shown: bool) -> void:
+	_force_button.visible = shown
 
 
 ## [param ready] players of [param total] are ready. A [param total] of 0 hides the button (the

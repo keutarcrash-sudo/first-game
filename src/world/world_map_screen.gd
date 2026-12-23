@@ -6,7 +6,9 @@
 ## « Monde X » as title. In choosing mode the reachable places blink and a click
 ## on one enters it ([signal place_chosen]); in consultation mode a « C'est parti ! »
 ## button closes it ([signal closed]). A co-op guest sees it read only ([method open_read_only]),
-## with the host's hovered place circled ([method set_highlight]). Owns no game state: it reads
+## with the host's hovered place circled ([method set_highlight]). In vote mode (co-op Démocrachie,
+## host and guests) a click on a reachable place emits [signal place_voted] and leaves the screen
+## open, with the dots of the voters under each place ([method set_vote_dots]). Owns no game state: it reads
 ## the [WorldRun].
 class_name WorldMapScreen
 extends CanvasLayer
@@ -14,6 +16,9 @@ extends CanvasLayer
 ## Emitted in choosing mode when the player clicks a reachable place of the next
 ## column ([param index] in that column). The screen hides itself first.
 signal place_chosen(index: int)
+## Emitted in vote mode when the player clicks a reachable place ([param index] in its column).
+## The screen stays open.
+signal place_voted(index: int)
 ## Emitted in consultation mode when the player clicks « C'est parti ! ». The screen hides itself first.
 signal closed
 ## The mouse entered a place, or left it ([param index] = -1). [param index] counts every place of
@@ -22,6 +27,8 @@ signal closed
 signal place_hovered(index: int)
 
 const WAITING_TEXT := "L'hôte choisit…"
+const VOTE_TEXT := "Votez !"
+const DOTS_GAP := 18.0  # From the place's edge down to the voters' dots.
 const WAITING_TOP := 88.0
 const HIGHLIGHT_GAP := 13.0
 const HIGHLIGHT_WIDTH := 5.0
@@ -83,6 +90,8 @@ var _hint_label: Label
 var _go_button: Button
 var _waiting_label: Label
 var _read_only := false
+var _voting := false
+var _vote_dots: Dictionary = {}  # Place index of the next column -> Array[Color].
 var _highlight := -1  # Place circled for a guest (flat index, see [signal place_hovered]).
 var _highlight_color := Color.WHITE
 
@@ -168,15 +177,16 @@ func _process(_delta: float) -> void:
 ## reachable places blink and a click on one emits [signal place_chosen];
 ## [code]false[/code]: consultation, closed by « C'est parti ! » ([signal closed]).
 ## [param rest_tooltip] is the rest places' tooltip (built by the caller, with the
-## current hit points); empty = the generic line. The screen must be in the tree.
-func open(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: String = "") -> void:
-	_show(run, preview_text, choosing, rest_tooltip, false)
+## current hit points); empty = the generic line. [param voting] (with [param choosing]): a click
+## votes instead of entering the place, « Votez ! » under the title. The screen must be in the tree.
+func open(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: String = "", voting: bool = false) -> void:
+	_show(run, preview_text, choosing, rest_tooltip, false, voting and choosing)
 
 
 ## Shows the map to a co-op guest: nothing blinks or can be clicked, no « C'est parti ! », and
 ## « L'hôte choisit… » under the title. Closed with [method close].
 func open_read_only(run: WorldRun, preview_text: String, rest_tooltip: String) -> void:
-	_show(run, preview_text, false, rest_tooltip, true)
+	_show(run, preview_text, false, rest_tooltip, true, false)
 
 
 ## Circles place [param index] (see [signal place_hovered]) in [param color]; an index with no
@@ -188,9 +198,18 @@ func set_highlight(index: int, color: Color) -> void:
 		_canvas.queue_redraw()
 
 
-func _show(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: String, read_only: bool) -> void:
+## Dots under the places of the next column: [code]{place index: Array[Color]}[/code].
+func set_vote_dots(dots: Dictionary) -> void:
+	_vote_dots = dots.duplicate()
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
+func _show(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: String, read_only: bool, voting: bool) -> void:
 	_run = run
 	_read_only = read_only
+	_voting = voting
+	_vote_dots = {}
 	_highlight = -1
 	_rest_tooltip = rest_tooltip
 	_choosing = choosing
@@ -201,7 +220,8 @@ func _show(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: St
 	_preview_label.text = "Prochaine — %s" % preview_text
 	_hint_label.visible = choosing
 	_go_button.visible = not choosing and not read_only
-	_waiting_label.visible = read_only
+	_waiting_label.visible = read_only or voting
+	_waiting_label.text = VOTE_TEXT if voting else WAITING_TEXT
 	_rebuild_buttons()
 	visible = true
 	set_process(choosing)
@@ -317,6 +337,11 @@ func _draw_map() -> void:
 	for column: int in map.columns.size():
 		for index: int in map.size_of(column):
 			_draw_place(column, index)
+	for index: int in _vote_dots:
+		if _voting and _reachable.has(index):
+			var colors: Array[Color] = []
+			colors.assign(_vote_dots[index])
+			VoteDots.draw_dots(_canvas, _place_position(_run.column + 1, index) + Vector2(0.0, PLACE_RADIUS + DOTS_GAP), colors)
 	if _highlight >= 0:
 		var place: Vector2i = _button_places[_highlight]
 		_canvas.draw_arc(_place_position(place.x, place.y), PLACE_RADIUS + HIGHLIGHT_GAP, 0.0, TAU, ARC_POINTS, _highlight_color, HIGHLIGHT_WIDTH, true)
@@ -442,6 +467,9 @@ func _on_place_hovered(place: Vector2i, entered: bool) -> void:
 
 func _on_place_pressed(place: Vector2i) -> void:
 	if not _is_choosable(place):
+		return
+	if _voting:
+		place_voted.emit(place.y)
 		return
 	_choosing = false
 	visible = false

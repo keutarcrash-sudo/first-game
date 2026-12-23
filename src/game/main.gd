@@ -41,6 +41,7 @@ const ENEMY_TYPES_PATH := "res://assets/data/enemy_types.json"
 const IMPACT_PATH := "res://assets/data/impact.json"
 const WORLD_MAP_PATH := "res://assets/data/world_map.json"
 const ITEMS_PATH := "res://assets/data/items.json"
+const DEMOCRACY_MODE := "democrachie"  # Lobby mode id (net.json) where the players vote.
 const COOP_RULES_PATH := "res://assets/data/coop.json"
 const ABILITY_BAR_PATH := "res://assets/data/ability_bar.json"
 const DAMAGE_NUMBERS_PATH := "res://assets/data/damage_numbers.json"
@@ -455,11 +456,11 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 			if spec.id == my_spec_id:
 				_start_menu.visible = false
 				_on_spec_chosen(spec)
-				if start_coop_host(players, state.countdown_enabled) == null:
+				if start_coop_host(players, state.countdown_enabled, state.mode_id == DEMOCRACY_MODE) == null:
 					_abort_coop("Règles de la coop illisibles : la partie ne peut pas démarrer", "Main: the co-op rules could not be loaded (%s)." % COOP_RULES_PATH)
 				return
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: unknown hero '%s' for the co-op host." % my_spec_id)
-	elif start_coop_guest(my_peer_id, my_spec_id, players, state.countdown_enabled) == null:
+	elif start_coop_guest(my_peer_id, my_spec_id, players, state.countdown_enabled, state.mode_id == DEMOCRACY_MODE) == null:
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: the co-op guest could not start (hero '%s')." % my_spec_id)
 
 
@@ -548,6 +549,8 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 		_rest_return_used = false
 	if phase != GameState.Phase.MAP and _coop_host != null:
 		_coop_host.announce_map_closed()  # Every way out of the map changes the phase.
+	if phase != GameState.Phase.PLACE and _coop_host != null:
+		_coop_host.announce_rest_closed()
 	_sync_countdown()
 	if phase == GameState.Phase.CARD_CHOICE:
 		if _banner_before_cards:
@@ -782,9 +785,15 @@ func _open_map(choosing: bool) -> void:
 		preview += " — " + FINAL_WAVE_BANNER
 	_map_choosing = choosing
 	_map_preview = preview
-	_map_screen.open(_world_run, preview, choosing, _rest_tooltip())
+	var voting: bool = choosing and _coop_host != null and _coop_host.mode_is_democracy()
+	_map_screen.open(_world_run, preview, choosing, _rest_tooltip(), voting)
 	if _coop_host != null:
 		_coop_host.announce_map(_world_run, preview, choosing)
+	if voting:
+		var options: Array[String] = []
+		for index: int in _world_run.reachable():
+			options.append(str(index))
+		_coop_host.begin_vote(&"map", options)
 
 
 ## The rest places' tooltip on the map, with the current hit points (rounded down,
@@ -842,8 +851,28 @@ func _on_place_chosen(index: int) -> void:
 	elif type == WorldMap.TREASURE:
 		_open_treasure()
 	else:
-		var health: HeroHealth = _hero.health()
-		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, _heroes_full(), _crystal_full(), _can_leave_rest_for_map())
+		_open_rest()
+
+
+## The rest screen; in co-op Démocrachie it is voted, by the host and the guests.
+func _open_rest() -> void:
+	var hero_heal: float = _hero.health().max_hp * _item_catalog.rest_hero_heal_fraction
+	var crystal_heal: float = _item_catalog.rest_crystal_heal
+	var hero_full: bool = _heroes_full()
+	var crystal_full: bool = _crystal_full()
+	if _coop_host == null or not _coop_host.mode_is_democracy():
+		_rest_screen.open(hero_heal, crystal_heal, hero_full, crystal_full, _can_leave_rest_for_map())
+		return
+	_rest_screen.open(hero_heal, crystal_heal, hero_full, crystal_full, false, true)
+	_coop_host.announce_rest(hero_heal, crystal_heal, hero_full, crystal_full)
+	var options: Array[String] = []
+	if not hero_full:
+		options.append(RestScreen.HEAL)
+	if not crystal_full:
+		options.append(RestScreen.REPAIR)
+	if options.is_empty():
+		options.append(RestScreen.CONTINUE)
+	_coop_host.begin_vote(&"rest", options)
 
 
 ## Free items to pick one from; none left: the fallback gold and its banner instead.
@@ -1068,11 +1097,15 @@ func _open_place_type() -> StringName:
 	return _world_run.map.type_of(_world_run.column, _world_run.node)
 
 
-## Co-op host: the countdown of the screen [param kind] reached zero, or everybody said « Prêt ».
-## The screen's default choice is made through the very functions of its buttons, which check the phase: a click and the zero in the
+## Co-op host: the countdown of the screen [param kind] reached zero, or everybody said « Prêt »
+## (or, in Démocrachie, he clicked « Forcer »). An open vote is decided by its result. Otherwise the
+## screen's default choice is made through the very functions of its buttons, which check the phase: a click and the zero in the
 ## same frame move on only once.
 func _on_countdown_expired(kind: StringName) -> void:
 	if _lost:
+		return
+	if _coop_host != null and _coop_host.vote_kind() != &"":
+		_apply_vote()
 		return
 	match kind:
 		&"map":
@@ -1104,6 +1137,42 @@ func _on_countdown_expired(kind: StringName) -> void:
 					_end_place()
 		&"build":
 			_cycle.request_next_wave()
+
+
+## Co-op host, Démocrachie: closes the open vote and does what the majority (or the draw) chose,
+## through the very functions of the buttons.
+func _apply_vote() -> void:
+	var kind: StringName = _coop_host.vote_kind()
+	var option: String = _coop_host.resolve_vote(_rng)["option"]
+	if kind == &"map":
+		if _state.phase != GameState.Phase.MAP:
+			return
+		_map_screen.close()
+		_on_place_chosen(option.to_int())
+		if _state.phase == GameState.Phase.MAP:  # The move failed: never wait with no screen.
+			_map_screen.close()
+			_on_map_closed()
+		return
+	if _state.phase != GameState.Phase.PLACE:
+		return
+	_rest_screen.close()
+	if option == RestScreen.HEAL:
+		_on_rest_hero_chosen()
+	elif option == RestScreen.REPAIR:
+		_on_rest_crystal_chosen()
+	else:
+		_end_place()
+
+
+## Co-op host: the voters' dots on the host's own screens.
+func _on_votes_changed(_kind: StringName, tally: Dictionary) -> void:
+	var dots: Dictionary = VoteDots.colors_by_option(tally, _coop_host.ranks(), _team_colors)
+	var places: Dictionary = {}
+	for option: String in dots:
+		if option.is_valid_int():
+			places[option.to_int()] = dots[option]
+	_map_screen.set_vote_dots(places)
+	_rest_screen.set_vote_dots(dots)
 
 
 ## The place is left (shop « Partir », treasure item, rest choice): the build phase.
@@ -1266,7 +1335,8 @@ func _on_crystals_given() -> void:
 ## world to them. Never called in solo. The host's own hero must already be chosen (the game running).
 ## The [CoopHost] node is added under this node, named "CoopNet" like the guest's.
 ## [param countdown_enabled] is the lobby's choice ([member LobbyState.countdown_enabled]).
-func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false) -> CoopHost:
+## [param democracy]: the lobby chose Démocrachie, the map and the rest are voted.
+func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false, democracy: bool = false) -> CoopHost:
 	if _coop_host != null or _hero_stats == null:
 		return _coop_host
 	if _coop_rules == null:
@@ -1275,6 +1345,7 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 		return null
 	_coop_host = CoopHost.new()
 	add_child(_coop_host)
+	_coop_host.set_democracy(democracy)
 	_impact.set_hitstop_enabled(false)  # A slowed host would slow every guest's game.
 	_add_battle_grid()
 	if _card_pool != null:
@@ -1332,6 +1403,9 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 	_shop_screen.set_can_receive(_coop_host.can_receive)
 	_coop_host.respawn_paid.connect(_on_respawn_paid)
 	_coop_host.countdown_expired.connect(_on_countdown_expired)
+	_coop_host.votes_changed.connect(_on_votes_changed)
+	_map_screen.place_voted.connect(func(index: int) -> void: _coop_host.host_vote(str(index)))
+	_rest_screen.rest_voted.connect(_coop_host.host_vote)
 	var countdown_label := CountdownLabel.new()
 	add_child(countdown_label)
 	_coop_host.set_countdown_label(countdown_label)
@@ -1367,7 +1441,8 @@ func _add_battle_grid() -> void:
 ## connection to the host to be up and the host's [CoopHost] node to exist. Never called in solo.
 ## [param countdown_enabled] is the lobby's choice: without a countdown the guest has a « Prêt » button.
 ## Returns the [CoopGuest] node (named "CoopNet"), or [code]null[/code] when it cannot start.
-func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = [], countdown_enabled: bool = false) -> CoopGuest:
+## [param democracy]: the lobby chose Démocrachie, the guest votes on the map and at the rest.
+func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = [], countdown_enabled: bool = false, democracy: bool = false) -> CoopGuest:
 	if _coop_guest != null or _coop_host != null or _hero_stats == null:
 		return _coop_guest
 	var spec: SpecializationDef = null
@@ -1391,6 +1466,9 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	for map_signal: Signal in [_map_screen.closed, _map_screen.place_chosen]:  # His map is read only.
 		for connection: Dictionary in map_signal.get_connections():
 			map_signal.disconnect(connection["callable"])
+	for rest_signal: Signal in [_rest_screen.hero_chosen, _rest_screen.crystal_chosen, _rest_screen.back_requested]:  # His rest only votes.
+		for connection: Dictionary in rest_signal.get_connections():
+			rest_signal.disconnect(connection["callable"])
 	for card_signal: Signal in [_card_screen.card_chosen, _card_screen.reroll_requested]:  # The guest's screen talks to the host.
 		for connection: Dictionary in card_signal.get_connections():
 			card_signal.disconnect(connection["callable"])
@@ -1442,6 +1520,8 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		guest.set_ready_button(ready_button)
 	guest.set_players(players)
 	guest.set_map_screen(_map_screen, _world_run.waves_per_world(), _team_colors[0])  # Rank 0: the host.
+	if democracy:
+		guest.set_vote_mode(_rest_screen, players, _team_colors)
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.shop_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)

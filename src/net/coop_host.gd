@@ -29,6 +29,10 @@ signal countdown_expired(kind: StringName)
 ## caller applies that screen's default choice.
 signal all_ready(kind: StringName)
 
+## Démocrachie: the votes of the open screen [param kind] changed; [param tally] is
+## [code]{option: [peer_id, ...]}[/code].
+signal votes_changed(kind: StringName, tally: Dictionary)
+
 ## Emitted once when every awaited player has chosen his card (or was decided for, or left).
 signal card_round_done
 
@@ -128,9 +132,13 @@ var _hover_sent := -1  # Last value sent to the guests.
 var _hover_ms: int = -MAP_HOVER_MIN_MS
 var _ready_board := ReadyBoard.new()
 var _ready_kind: StringName = &""  # The screen awaiting « Prêt », empty: none.
-var _ready_seq := 0  # Number of the latest screen awaiting « Prêt »: a guest's click carries it.
+var _ready_seq := 0  # Number of the latest decision screen: a guest's « Prêt » or vote carries it.
 var _ready_phase := -1  # [enum GameState.Phase] of that screen.
 var _ready_button: ReadyButton  # The host's own button (optional).
+var _democracy := false  # Mode Démocrachie: the decision screens are voted.
+var _vote := SingleVote.new()
+var _vote_kind: StringName = &""  # The open vote (&"map" or &"rest"), empty: none.
+var _rest_args: Array = []  # The `rest_shown` arguments while the rest is open, [] otherwise.
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
@@ -282,6 +290,74 @@ func set_countdown_label(label: CountdownLabel) -> void:
 func set_ready_button(button: ReadyButton) -> void:
 	_ready_button = button
 	button.toggled.connect(host_set_ready)
+	button.force_pressed.connect(host_force)
+
+
+## The lobby's mode: [param democracy] true for Démocrachie (the players vote), false for Dictat pur.
+func set_democracy(democracy: bool) -> void:
+	_democracy = democracy
+
+
+## True in Démocrachie.
+func mode_is_democracy() -> bool:
+	return _democracy
+
+
+## Opens the vote [param kind] ([code]&"map"[/code] or [code]&"rest"[/code]) on [param options] for
+## the connected players, once its screen is shown (after [method begin_countdown], which numbers
+## it), and tells everyone ([code]votes(seq, tally)[/code]).
+func begin_vote(kind: StringName, options: Array[String]) -> void:
+	var voters: Array[int] = [1]
+	voters.append_array(guest_peers())
+	_vote.begin(options, voters)
+	_vote_kind = kind
+	_set_force_visible(true)
+	_publish_votes()
+
+
+## The open vote, empty when none.
+func vote_kind() -> StringName:
+	return _vote_kind
+
+
+## The host votes (or changes its vote) for [param option]. Ignored when no vote is open.
+func host_vote(option: String) -> void:
+	_cast_vote(1, option)
+
+
+## « Forcer »: the host decides the open vote now, as if everybody were ready (countdown off only).
+func host_force() -> void:
+	if _vote_kind == &"" or _ready_kind == &"":
+		return
+	print("[coop] force kind=%s" % _vote_kind)
+	all_ready.emit(_ready_kind)
+
+
+## Closes the open vote and tells everyone its result ([code]vote_resolved(kind, option, tie)[/code]);
+## [param rng] draws the ties. Returns [method SingleVote.resolve]'s result, empty when no vote is open.
+func resolve_vote(rng: RandomNumberGenerator) -> Dictionary:
+	if _vote_kind == &"":
+		return {}
+	var result: Dictionary = _vote.resolve(rng)
+	var kind: String = String(_vote_kind)
+	_close_vote()
+	print("[coop] vote_resolved kind=%s result=%s tie=%s" % [kind, result["option"], str(result["tie"])])
+	_send_event(&"vote_resolved", [kind, result["option"], result["tie"]])
+	return result
+
+
+## Démocrachie: the guests open their rest screen (same amounts and full targets as the host's).
+func announce_rest(hero_heal: float, crystal_heal: float, hero_full: bool, crystal_full: bool) -> void:
+	_rest_args = [hero_heal, crystal_heal, hero_full, crystal_full]
+	_send_event(&"rest_shown", _rest_args)
+
+
+## The rest is over: the guests close theirs. Nothing when none was open.
+func announce_rest_closed() -> void:
+	if _rest_args.is_empty():
+		return
+	_rest_args = []
+	_send_event(&"rest_closed", [])
 
 
 ## The host is (or is no longer) ready. Ignored outside a screen awaiting « Prêt ».
@@ -295,9 +371,11 @@ func host_set_ready(ready: bool) -> void:
 func begin_countdown(kind: StringName) -> void:
 	_countdown.stop()
 	_ready_kind = &""
+	_close_vote()
+	if not _ended:
+		_ready_seq += 1
 	if not _countdown_enabled and not _ended:
 		_ready_kind = kind
-		_ready_seq += 1
 		_ready_phase = int(_state.phase)
 		var peers: Array[int] = [1]
 		peers.append_array(guest_peers())
@@ -316,6 +394,7 @@ func begin_countdown(kind: StringName) -> void:
 func stop_countdown() -> void:
 	_countdown.stop()
 	_ready_kind = &""
+	_close_vote()
 	_publish_ready()
 	_update_countdown_label()
 
@@ -323,6 +402,11 @@ func stop_countdown() -> void:
 ## Seconds left to decide, -1 when no countdown runs.
 func countdown_left() -> int:
 	return _countdown.seconds_left(_now_ms())
+
+
+## The lobby's peer ids, sorted: a player's rank gives its colour.
+func ranks() -> Array[int]:
+	return _ranks.duplicate()
 
 
 ## Peers (other than the host) that have a hero, in join order.
@@ -451,6 +535,7 @@ func announce_run_end(victory: bool) -> void:
 	_ended = true
 	stop_countdown()
 	announce_map_closed()
+	announce_rest_closed()
 	_result_victory = victory
 	_result_wave = _state.wave_number
 	_send_event(&"run_ended", [victory, _result_wave])
@@ -550,6 +635,41 @@ func _on_all_became_ready() -> void:
 	_publish_ready()  # « 2/2 » is seen before the next screen.
 	print("[coop] all_ready kind=%s" % kind)
 	all_ready.emit(kind)  # May start the next screen.
+
+
+func _cast_vote(peer_id: int, option: String) -> bool:
+	if _vote_kind == &"" or not _vote.cast(peer_id, option):
+		return false
+	print("[coop] vote peer=%d kind=%s option=%s" % [peer_id, _vote_kind, option])
+	_publish_votes()
+	return true
+
+
+## The arguments of the [code]votes[/code] event: the screen number and the tally (plain arrays).
+func _votes_args() -> Array:
+	var tally: Dictionary = _vote.tally()
+	var plain: Dictionary = {}
+	for option: String in tally:
+		var peers: Array = []
+		peers.assign(tally[option])
+		plain[option] = peers
+	return [_ready_seq, plain]
+
+
+func _publish_votes() -> void:
+	var args: Array = _votes_args()
+	votes_changed.emit(_vote_kind, args[1])
+	_send_event(&"votes", args)
+
+
+func _close_vote() -> void:
+	_vote_kind = &""
+	_set_force_visible(false)
+
+
+func _set_force_visible(shown: bool) -> void:
+	if is_instance_valid(_ready_button):
+		_ready_button.set_force_visible(shown)
 
 
 func _flush_map_hover() -> void:
@@ -776,6 +896,10 @@ func _send_world_to(peer_id: int) -> void:
 	if not _map_args.is_empty():
 		_event.rpc_id(peer_id, &"map_shown", _map_args)
 		_event.rpc_id(peer_id, &"map_hover", [_hover_sent])
+	if not _rest_args.is_empty():
+		_event.rpc_id(peer_id, &"rest_shown", _rest_args)
+	if _vote_kind != &"":
+		_event.rpc_id(peer_id, &"votes", _votes_args())
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -809,6 +933,10 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		_hero_peers.erase(hero)
 		_roster.remove(hero)
 		hero.queue_free()
+	# Its vote goes before it can end the screen below.
+	_vote.drop(peer_id)
+	if _vote_kind != &"":
+		_publish_votes()
 	# Last: everybody may now be ready, and the screen moves on without him.
 	_ready_board.drop(peer_id)
 	_publish_ready()
@@ -942,6 +1070,12 @@ func _accept_choice(peer_id: int, kind: StringName, payload: Array) -> bool:
 		if payload[1] != _ready_seq:
 			return false  # Clicked on a previous screen.
 		return _set_ready(peer_id, payload[0])
+	if kind == &"vote":
+		if payload.size() != 2 or not payload[0] is int or not payload[1] is String or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+			return false
+		if payload[0] != _ready_seq:
+			return false  # Voted on a previous screen.
+		return _cast_vote(peer_id, payload[1])
 	var phase: GameState.Phase = GameState.Phase.CARD_CHOICE if _round_kind == &"card" else GameState.Phase.PLACE
 	if not _round_active or _state.phase != phase or not _guests.has(peer_id):
 		return false
