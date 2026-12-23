@@ -122,6 +122,8 @@ var _countdown_enabled := false
 var _countdown_label: CountdownLabel  # The host's own number (optional).
 var _ready_board := ReadyBoard.new()
 var _ready_kind: StringName = &""  # The screen awaiting « Prêt », empty: none.
+var _ready_seq := 0  # Number of the latest screen awaiting « Prêt »: a guest's click carries it.
+var _ready_phase := -1  # [enum GameState.Phase] of that screen.
 var _ready_button: ReadyButton  # The host's own button (optional).
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
@@ -283,6 +285,8 @@ func begin_countdown(kind: StringName) -> void:
 	_ready_kind = &""
 	if not _countdown_enabled and not _ended:
 		_ready_kind = kind
+		_ready_seq += 1
+		_ready_phase = int(_state.phase)
 		var peers: Array[int] = [1]
 		peers.append_array(guest_peers())
 		_ready_board.begin(peers)
@@ -421,11 +425,12 @@ func _set_ready(peer_id: int, ready: bool) -> bool:
 	return true
 
 
-## [ready, total] of the current screen, [0, 0] when nothing awaits « Prêt ».
+## [ready, total, seq, phase] of the current screen (the arguments of [code]ready_count[/code]),
+## [0, 0, seq, -1] when nothing awaits « Prêt ».
 func _ready_args() -> Array:
 	if _ready_kind == &"":
-		return [0, 0]
-	return [_ready_board.ready_count(), _ready_board.total()]
+		return [0, 0, _ready_seq, -1]
+	return [_ready_board.ready_count(), _ready_board.total(), _ready_seq, _ready_phase]
 
 
 func _publish_ready() -> void:
@@ -816,8 +821,10 @@ func _on_guest_choice(peer_id: int, kind: StringName, payload: Array) -> void:
 
 func _accept_choice(peer_id: int, kind: StringName, payload: Array) -> bool:
 	if kind == &"ready":
-		if payload.size() != 1 or not payload[0] is bool or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+		if payload.size() != 2 or not payload[0] is bool or not payload[1] is int or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
 			return false
+		if payload[1] != _ready_seq:
+			return false  # Clicked on a previous screen.
 		return _set_ready(peer_id, payload[0])
 	var phase: GameState.Phase = GameState.Phase.CARD_CHOICE if _round_kind == &"card" else GameState.Phase.PLACE
 	if not _round_active or _state.phase != phase or not _guests.has(peer_id):

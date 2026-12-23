@@ -76,6 +76,8 @@ var _banner: GuestBanner
 var _countdown_label: CountdownLabel  # Seconds left to decide, from the snapshots (optional).
 var _countdown_log_ms: int = -COUNTDOWN_LOG_MS
 var _ready_button: ReadyButton  # « Prêt », only when the lobby turned the countdown off (optional).
+var _ready_args: Array = [0, 0, -1, -1]  # Latest [code]ready_count[/code]: ready, total, seq, phase.
+var _ready_seq := -1  # Number of the screen the button is shown for, sent with each click.
 var _clock: Callable = Callable()
 var _last_snapshot_ms: int = 0
 var _last_frame_ms: int = 0
@@ -351,29 +353,33 @@ func set_countdown_label(label: CountdownLabel) -> void:
 
 
 ## The guest's « Prêt » button (countdown off): its clicks are sent to the host, whose
-## [code]ready_count(ready, total)[/code] events feed it.
+## [code]ready_count(ready, total, seq, phase)[/code] events show and feed it.
 func set_ready_button(button: ReadyButton) -> void:
 	_ready_button = button
 	button.toggled.connect(_send_ready_choice)
-	_state.phase_changed.connect(_on_ready_screen)
-	_on_ready_screen(_state.phase)
+	_state.phase_changed.connect(_refresh_ready_button.unbind(1))
+	_refresh_ready_button()
 
 
-## A decision screen opens « not ready ». The host is told so too: a click made on the previous
-## screen may reach it after it moved on, and must not count here.
-func _on_ready_screen(phase: GameState.Phase) -> void:
+## Shows the button only when the screen of the latest [code]ready_count[/code] is the one seen here:
+## the event and the snapshot that changes the phase arrive in either order. A new screen number
+## opens « not ready ».
+func _refresh_ready_button() -> void:
 	if not is_instance_valid(_ready_button):
 		return
-	if phase in [GameState.Phase.MAP, GameState.Phase.PLACE, GameState.Phase.BUILD]:
-		_ready_button.show_for_screen()
-		_send_ready_choice(false)
-	else:
+	var total: int = _ready_args[1]
+	if total <= 0 or _ready_args[3] != int(_state.phase):
 		_ready_button.hide_button()
+		return
+	if _ready_args[2] != _ready_seq:
+		_ready_seq = _ready_args[2]
+		_ready_button.show_for_screen()
+	_ready_button.set_count(_ready_args[0], total)
 
 
 func _send_ready_choice(ready: bool) -> void:
 	if _connected():
-		send_choice(&"ready", [ready])
+		send_choice(&"ready", [ready, _ready_seq])
 
 
 ## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used to measure the gaps.
@@ -678,8 +684,9 @@ func _on_event(event_name: StringName, args: Array) -> void:
 		&"waiting":
 			_on_waiting(args)
 		&"ready_count":
-			if args.size() >= 2 and is_instance_valid(_ready_button):
-				_ready_button.set_count(int(args[0]), int(args[1]))
+			if args.size() >= 4:
+				_ready_args = [int(args[0]), int(args[1]), int(args[2]), int(args[3])]
+				_refresh_ready_button()
 		&"wave_won":
 			if args.size() >= 2:
 				_offers_held_until_ms = _now_ms() + int(_offer_delay * 1000.0)
