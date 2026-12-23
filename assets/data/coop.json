@@ -3,6 +3,8 @@
 	"respawn_min_gold": 15,
 	"crystal_hp_per_gold": 0.5,
 	"choice_timeout_seconds": 60,
+	"countdown_seconds": {"map": 45, "place": 45, "build": 45},
+	"grid_cell_size": 200,
 	"team_effect_types": [
 		"cannon_fire_rate_bonus",
 		"frost_slow_factor_mult",

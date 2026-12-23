@@ -1146,6 +1146,7 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		return null
 	_coop_host = CoopHost.new()
 	add_child(_coop_host)
+	_impact.set_hitstop_enabled(false)  # A slowed host would slow every guest's game.
 	if _card_pool != null:
 		_set_team_stacks(_card_pool)  # The host's own offers see what guests took for the team.
 	_coop_host.setup({
