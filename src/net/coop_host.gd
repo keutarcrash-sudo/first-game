@@ -364,14 +364,24 @@ static func eligible(item: ItemDef, modifiers: PlayerModifiers, spec_id: String)
 
 
 ## True when the player [param peer_id] (1: the host) may receive [param item] now. A guest must
-## still be connected and ready.
+## still be connected and ready. An item whose every effect is a team effect belongs to the team:
+## nobody gets it once the host or a guest has it ([method PlayerModifiers.team_owns_item]).
 func can_receive(peer_id: int, item: ItemDef) -> bool:
+	if item == null or _team_has_item(item):
+		return false
 	var hero: Hero = null
 	if peer_id == 1:
 		hero = _roster.local()
 	elif _ready_peers().has(peer_id):
 		hero = hero_of(peer_id)
 	return is_instance_valid(hero) and eligible(item, hero.modifiers(), str(_spec_ids.get(peer_id, "")))
+
+
+func _team_has_item(item: ItemDef) -> bool:
+	var local: Hero = _roster.local()
+	if _rules == null or local == null or local.modifiers() == null:
+		return false
+	return _rules.all_team_effects(item.effects) and local.modifiers().team_owns_item(item.id)
 
 
 ## The host gives the shop item [param item_id] to [param peer_id]: the pot pays the shop price, the

@@ -12,6 +12,8 @@ const SPECS_PATH := "res://assets/data/specializations.json"
 const ABILITIES_PATH := "res://assets/data/abilities.json"
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
 const ITEMS_PATH := "res://assets/data/items.json"
+const COOP_PATH := "res://assets/data/coop.json"
+const SAVE_PATH := "user://coop_shop_check.json"
 
 
 ## Minimal guest: records what the host sends.
@@ -43,6 +45,7 @@ func _main() -> void:
 	var failed: String = await _run()
 	if failed.is_empty():
 		failed = await _run_main_scene()
+	DirAccess.remove_absolute(SAVE_PATH)  # Written by the F7 crystals.
 	print("COOP SHOP %s" % ("OK" if failed.is_empty() else "FAIL: " + failed))
 	quit(0 if failed.is_empty() else 1)
 
@@ -84,11 +87,17 @@ func _run() -> String:
 	var items: ItemCatalog = ItemCatalog.load_from_file(ITEMS_PATH, rarities, specs, _rules, abilities)
 	if items == null or defence == null:
 		return "load data"
+	var coop: CoopRules = CoopRules.load_from(COOP_PATH)
+	if coop == null:
+		return "load coop rules"
 	_field = Rect2(Vector2.ZERO, _stats.arena_size)
+	var team_item: ItemDef = items.get_item("plans_ingenieur")
+	if team_item == null or not coop.all_team_effects(team_item.effects):
+		return "plans_ingenieur is a team item"
 	var generic: Array[ItemDef] = []
 	var reserved: ItemDef = null
 	for item: ItemDef in items.all():
-		if item.requires_spec.is_empty():
+		if item.requires_spec.is_empty() and not coop.all_team_effects(item.effects):
 			generic.append(item)
 		elif item.requires_spec == specs.specs[0].id and reserved == null:
 			reserved = item
@@ -123,6 +132,19 @@ func _run() -> String:
 		await process_frame
 		waited += 1
 
+	var client2 := ENetMultiplayerPeer.new()
+	if client2.create_client("127.0.0.1", port) != OK:
+		return "second client create"
+	var guest2_branch: Node = _branch("Guest2", client2)
+	var guest2 := RecordingGuest.new()
+	guest2.name = CoopNetBase.NODE_NAME
+	guest2_branch.add_child(guest2)
+	waited = 0
+	while (client2.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED or host_branch.multiplayer.get_peers().size() < 2) and waited < 300:
+		await process_frame
+		waited += 1
+	var guest2_id: int = client2.get_unique_id()
+
 	var crystal := Crystal.new()
 	host_branch.add_child(crystal)
 	crystal.setup(defence, 0.0)
@@ -136,20 +158,31 @@ func _run() -> String:
 	host.name = CoopNetBase.NODE_NAME
 	host_branch.add_child(host)
 	var spec_id: String = specs.specs[0].id
-	var players: Array[Dictionary] = [{"peer_id": 1, "name": "Hôte", "spec_id": spec_id}, {"peer_id": guest_id, "name": "Zoé", "spec_id": "maitre_feu"}]
+	var players: Array[Dictionary] = [{"peer_id": 1, "name": "Hôte", "spec_id": spec_id}, {"peer_id": guest_id, "name": "Zoé", "spec_id": "maitre_feu"},
+		{"peer_id": guest2_id, "name": "Max", "spec_id": "maitre_eau"}]
+	var team_modifiers: PlayerModifiers = host_hero.modifiers()  # The host's: the team's.
+	var main_stub: Node = (load("res://src/game/main.gd") as GDScript).new()  # For its real team share.
+	main_stub.set("_coop_rules", coop)
+	main_stub.set("_modifiers", team_modifiers)
 	host.setup({
+		"rules": coop,
 		"roster": roster, "crystal": crystal, "state": state,
 		"hero_factory": func(_spec: String) -> Hero: return _make_hero(host_branch),
 		"item_catalog": items,
 		"shop_price": func(item: ItemDef) -> int: return items.price_of(item) - 1,
-		"apply_item": func(hero: Hero, item: ItemDef) -> void: hero.modifiers().take_item(item),
+		"apply_item": Callable(main_stub, "apply_guest_item"),
 	}, players)
 	guest.send_ready()
+	guest2.send_ready()
 	await create_timer(0.4).timeout
 	var guest_hero: Hero = host.hero_of(guest_id)
 
 	var recipients: Array[Dictionary] = host.shop_recipients()
-	if recipients.size() != 2 or recipients[0]["peer_id"] != 1 or recipients[1]["peer_id"] != guest_id or recipients[1]["name"] != "Zoé" or recipients[1]["spec_id"] != "maitre_feu":
+	var zoe: Dictionary = {}
+	for player: Dictionary in recipients:
+		if player["peer_id"] == guest_id:
+			zoe = player
+	if recipients.size() != 3 or recipients[0]["peer_id"] != 1 or zoe.get("name") != "Zoé" or zoe.get("spec_id") != "maitre_feu":
 		return "recipients: %s" % str(recipients)
 	if recipients[0]["color"] == recipients[1]["color"]:
 		return "team colours"
@@ -188,6 +221,23 @@ func _run() -> String:
 	if guest.of(&"item_taken").size() != 1 or guest.of(&"shop_given").size() != 2:
 		return "a host's gift: shop_given only"
 
+	# A team item: once given, the team has it, nobody else may get it.
+	if not host.give_shop_item(guest_id, team_item.id):
+		return "the team item to a guest"
+	await _wait()
+	gold = state.gold
+	var cost_factor: float = team_modifiers.upgrade_cost_factor()
+	for peer_id: int in [1, guest_id, guest2_id]:
+		if host.can_receive(peer_id, team_item) or host.give_shop_item(peer_id, team_item.id):
+			return "a team item is not given twice (peer %d)" % peer_id
+	if state.gold != gold:
+		return "the refused team item costs nothing"
+	if not is_equal_approx(cost_factor, 0.8) or team_modifiers.upgrade_cost_factor() != cost_factor:
+		return "the tower discount applies once: %f" % team_modifiers.upgrade_cost_factor()
+	if not host.can_receive(guest2_id, generic[0]):
+		return "a hero item another player has is still allowed"
+	main_stub.free()
+
 	# The guest's banner.
 	var coop_guest := CoopGuest.new()
 	root.add_child(coop_guest)
@@ -212,12 +262,15 @@ func _run() -> String:
 		await process_frame
 		waited += 1
 	await _wait()
+	gold = state.gold
 	if host.give_shop_item(guest_id, generic[1].id) or state.gold != gold:
 		return "a departed guest gets nothing and costs nothing"
-	if host.shop_recipients().size() != 1:
+	if host.shop_recipients().size() != 2:
 		return "a departed guest has no button"
 	host_branch.queue_free()
 	guest_branch.queue_free()
+	client2.close()
+	guest2_branch.queue_free()
 	await _wait()
 	return ""
 
@@ -247,10 +300,14 @@ func _run_main_scene() -> String:
 	f7.pressed = true
 
 	# The consulted map: F7 keeps giving crystals.
-	cheats.set("_save_path", "user://coop_shop_check.json")
+	cheats.set("_save_path", SAVE_PATH)
+	var progress: SaveProgress = cheats.get("_progress")
+	var saved_before: String = JSON.stringify(progress.to_data())
 	cheats.call("_input", f7)
 	if state.phase != GameState.Phase.MAP or shop.visible:
 		return "main: F7 on a consulted map enters nothing"
+	if JSON.stringify(progress.to_data()) == saved_before or ((main.get("_hud") as CrystalHud).get("_banner_label") as Label).text != DebugCheats.BANNER_CRYSTALS % DebugCheats.CRYSTAL_AMOUNT:
+		return "main: F7 on a consulted map gives crystals"
 	# Choosing map: F7 enters the shop.
 	main.call("_open_map", true)
 	cheats.call("_input", f7)
@@ -258,6 +315,7 @@ func _run_main_scene() -> String:
 		return "main: F7 enters the reachable shop"
 
 	state.gold = 1000
+	shop.refresh(state.gold, true)  # The stall only lets a click buy what it was last told the team can pay.
 	var item: ItemDef = (shop.get("_items") as Array)[0]
 	var stall_size: int = (shop.get("_items") as Array).size()
 	shop.call("_on_item_pressed", item)
