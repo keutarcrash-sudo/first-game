@@ -38,19 +38,44 @@ static func draw_dots(canvas: CanvasItem, center: Vector2, colors: Array[Color])
 
 ## Turns a [code]votes[/code] tally ([code]{option: [peer_id, ...]}[/code]) into
 ## [code]{option: Array[Color]}[/code]: the colour of a player is [param team_colors] at its rank in
-## [param ranks] (the lobby's peer ids, sorted). Damaged entries are skipped.
+## [param ranks] (the lobby's peer ids, sorted). An entry may also be [code]{peer_id: count}[/code]
+## (the shop): one dot per copy asked. Damaged entries are skipped.
 static func colors_by_option(tally: Dictionary, ranks: Array[int], team_colors: PackedColorArray) -> Dictionary:
 	var out: Dictionary = {}
 	for option: Variant in tally:
-		if not option is String or not tally[option] is Array or team_colors.is_empty():
+		if not option is String or team_colors.is_empty():
 			continue
-		var peers: Array = (tally[option] as Array).filter(func(peer: Variant) -> bool: return peer is int)
+		var peers: Array = []
+		if tally[option] is Array:
+			peers = (tally[option] as Array).filter(func(peer: Variant) -> bool: return peer is int)
+		elif tally[option] is Dictionary:
+			for peer: Variant in tally[option]:
+				var count: Variant = tally[option][peer]
+				if peer is int and count is int:
+					for copy: int in clampi(count, 0, MajorityVote.MAX_COPIES):
+						peers.append(peer)
+		else:
+			continue
 		peers.sort()
 		var colors: Array[Color] = []
 		for peer: int in peers:
 			colors.append(team_colors[clampi(ranks.find(peer), 0, team_colors.size() - 1)])
 		out[option] = colors
 	return out
+
+
+## Puts the voters' dots of a [code]votes[/code] tally on the screens that are voted: the map (its
+## options are place numbers), the rest and, when given, the shop. Shared by the host and the guests.
+static func show_tally(tally: Dictionary, ranks: Array[int], team_colors: PackedColorArray, map_screen: WorldMapScreen, rest_screen: RestScreen, shop_screen: ShopScreen) -> void:
+	var dots: Dictionary = colors_by_option(tally, ranks, team_colors)
+	var places: Dictionary = {}
+	for option: String in dots:
+		if option.is_valid_int():
+			places[option.to_int()] = dots[option]
+	map_screen.set_vote_dots(places)
+	rest_screen.set_vote_dots(dots)
+	if shop_screen != null:
+		shop_screen.set_votes(tally, dots)
 
 
 func _draw() -> void:

@@ -313,13 +313,13 @@ func _run() -> String:
 			return "not everybody is ready yet"
 	if _state.phase != GameState.Phase.PLACE or _run_map.node != 2:
 		return "all ready: the vote is decided"
-	if force.visible:
-		return "no « Forcer » outside a vote (shop)"
+	if _host.vote_kind() != &"shop" or not force.visible:
+		return "the shop entered is voted too, with its « Forcer »"
 
-	# « Forcer »: at once.
+	# « Forcer »: at once (once armed, 0.6 s after the vote opened).
 	await _open_map(WorldMap.SHOP)
 	_click_place(1, 1)
-	await _wait()
+	await create_timer(0.8).timeout
 	force.pressed.emit()
 	if _state.phase != GameState.Phase.PLACE or _run_map.node != 1:
 		return "« Forcer » decides at once"

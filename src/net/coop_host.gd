@@ -137,8 +137,10 @@ var _ready_phase := -1  # [enum GameState.Phase] of that screen.
 var _ready_button: ReadyButton  # The host's own button (optional).
 var _democracy := false  # Mode Démocrachie: the decision screens are voted.
 var _vote := SingleVote.new()
-var _vote_kind: StringName = &""  # The open vote (&"map" or &"rest"), empty: none.
+var _vote_kind: StringName = &""  # The open vote (&"map", &"rest" or &"shop"), empty: none.
 var _rest_args: Array = []  # The `rest_shown` arguments while the rest is open, [] otherwise.
+var _shop_args: Array = []  # The `shop_shown` arguments while the voted shop is open, [] otherwise.
+var _ballots := BallotBox.new()  # The shop's vote.
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
@@ -293,6 +295,11 @@ func set_ready_button(button: ReadyButton) -> void:
 	button.force_pressed.connect(host_force)
 
 
+## The host's own « Prêt » button, or null (countdown on, or not set).
+func ready_button() -> ReadyButton:
+	return _ready_button if is_instance_valid(_ready_button) else null
+
+
 ## The lobby's mode: [param democracy] true for Démocrachie (the players vote), false for Dictat pur.
 func set_democracy(democracy: bool) -> void:
 	_democracy = democracy
@@ -303,7 +310,7 @@ func mode_is_democracy() -> bool:
 	return _democracy
 
 
-## Opens the vote [param kind] ([code]&"map"[/code] or [code]&"rest"[/code]) on [param options] for
+## Opens the vote [param kind] ([code]&"map"[/code] or [code]&"rest"[/code]; see [method begin_shop_vote]) on [param options] for
 ## the connected players, once its screen is shown (after [method begin_countdown], which numbers
 ## it), and tells everyone ([code]votes(seq, tally)[/code]).
 func begin_vote(kind: StringName, options: Array[String]) -> void:
@@ -336,7 +343,7 @@ func host_force() -> void:
 ## Closes the open vote and tells everyone its result ([code]vote_resolved(kind, option, tie)[/code]);
 ## [param rng] draws the ties. Returns [method SingleVote.resolve]'s result, empty when no vote is open.
 func resolve_vote(rng: RandomNumberGenerator) -> Dictionary:
-	if _vote_kind == &"":
+	if _vote_kind == &"" or _vote_kind == &"shop":
 		return {}
 	var result: Dictionary = _vote.resolve(rng)
 	var kind: String = String(_vote_kind)
@@ -358,6 +365,64 @@ func announce_rest_closed() -> void:
 		return
 	_rest_args = []
 	_send_event(&"rest_closed", [])
+
+
+## Démocrachie: the guests open the voted shop with the items [param item_ids] still on the stall, their
+## [param prices], the repair numbers and who may receive each item. Sent again when a guest leaves.
+func announce_shop(item_ids: Array, prices: Array, repair_cost: int, repair_hp: float, crystal_full: bool) -> void:
+	_shop_args = [_ready_seq, item_ids, repair_cost, repair_hp, crystal_full, prices, [], {}]
+	_refresh_shop_args()
+	_send_event(&"shop_shown", _shop_args)
+
+
+## The voted shop is over: the guests close theirs. Nothing when none was open.
+func announce_shop_closed() -> void:
+	if _shop_args.is_empty():
+		return
+	_shop_args = []
+	_send_event(&"shop_closed", [])
+
+
+## Opens the shop's vote for the connected players, after [method announce_shop]: the articles are the
+## items on sale for each player and, unless the crystal is full, the repair.
+func begin_shop_vote() -> void:
+	if _shop_args.is_empty():
+		return
+	var offered: Dictionary = {}
+	for item_id: String in _shop_args[1]:
+		for peer_id: int in _shop_args[6]:
+			offered[BallotBox.item_article(item_id, peer_id)] = 1
+	if not _shop_args[4]:
+		offered[BallotBox.REPAIR] = MajorityVote.MAX_COPIES
+	var voters: Array[int] = [1]
+	voters.append_array(guest_peers())
+	_ballots.begin(offered, voters)
+	_vote_kind = &"shop"
+	_set_force_visible(true)
+	_publish_votes()
+
+
+## The host's own ballot at the shop. Ignored when no shop vote is open.
+func host_ballot(ballot: Dictionary) -> void:
+	_cast_ballot(1, ballot)
+
+
+## Closes the shop's vote and returns the copies that have the majority, in buying order
+## ([method MajorityVote.buy_order], ties drawn by [param rng]). The caller buys them one by one,
+## as far as the pot goes, then calls [method announce_shop_result]. Empty when no shop vote is open.
+func take_shop_order(rng: RandomNumberGenerator) -> Array[Dictionary]:
+	if _vote_kind != &"shop":
+		return []
+	var order: Array[Dictionary] = MajorityVote.buy_order(MajorityVote.passing_copies(_ballots.ballots()), rng)
+	_close_vote()
+	return order
+
+
+## Tells everyone what the shop vote bought ([code]vote_resolved("shop", "article,article", tie)[/code]).
+func announce_shop_result(bought: PackedStringArray, tie: bool) -> void:
+	var result: String = ",".join(bought)
+	print("[coop] vote_resolved kind=shop result=%s tie=%s" % [result, str(tie)])
+	_send_event(&"vote_resolved", ["shop", result, tie])
 
 
 ## The host is (or is no longer) ready. Ignored outside a screen awaiting « Prêt ».
@@ -536,6 +601,7 @@ func announce_run_end(victory: bool) -> void:
 	stop_countdown()
 	announce_map_closed()
 	announce_rest_closed()
+	announce_shop_closed()
 	_result_victory = victory
 	_result_wave = _state.wave_number
 	_send_event(&"run_ended", [victory, _result_wave])
@@ -637,8 +703,32 @@ func _on_all_became_ready() -> void:
 	all_ready.emit(kind)  # May start the next screen.
 
 
+## The players still there and, for each item, who may receive it, into the `shop_shown` arguments.
+func _refresh_shop_args() -> void:
+	var peers: Array = []
+	peers.append(1)
+	peers.append_array(guest_peers())
+	var receivers: Dictionary = {}
+	for item_id: String in _shop_args[1]:
+		var item: ItemDef = _item_catalog.get_item(item_id) if _item_catalog != null else null
+		receivers[item_id] = peers.filter(func(peer_id: int) -> bool: return can_receive(peer_id, item))
+	_shop_args[6] = peers
+	_shop_args[7] = receivers
+
+
+func _cast_ballot(peer_id: int, ballot: Variant) -> bool:
+	if _vote_kind != &"shop" or not _ballots.cast(peer_id, ballot):
+		return false
+	var articles: PackedStringArray = []
+	for article: String in ballot:
+		articles.append("%sx%d" % [article, ballot[article]])
+	print("[coop] vote peer=%d kind=shop option=%s" % [peer_id, ",".join(articles)])
+	_publish_votes()
+	return true
+
+
 func _cast_vote(peer_id: int, option: String) -> bool:
-	if _vote_kind == &"" or not _vote.cast(peer_id, option):
+	if _vote_kind == &"" or _vote_kind == &"shop" or not _vote.cast(peer_id, option):
 		return false
 	print("[coop] vote peer=%d kind=%s option=%s" % [peer_id, _vote_kind, option])
 	_publish_votes()
@@ -647,6 +737,8 @@ func _cast_vote(peer_id: int, option: String) -> bool:
 
 ## The arguments of the [code]votes[/code] event: the screen number and the tally (plain arrays).
 func _votes_args() -> Array:
+	if _vote_kind == &"shop":
+		return [_ready_seq, _ballots.tally()]
 	var tally: Dictionary = _vote.tally()
 	var plain: Dictionary = {}
 	for option: String in tally:
@@ -898,6 +990,8 @@ func _send_world_to(peer_id: int) -> void:
 		_event.rpc_id(peer_id, &"map_hover", [_hover_sent])
 	if not _rest_args.is_empty():
 		_event.rpc_id(peer_id, &"rest_shown", _rest_args)
+	if not _shop_args.is_empty():
+		_event.rpc_id(peer_id, &"shop_shown", _shop_args)
 	if _vote_kind != &"":
 		_event.rpc_id(peer_id, &"votes", _votes_args())
 	if not _last_path.is_empty():
@@ -935,6 +1029,10 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		hero.queue_free()
 	# Its vote goes before it can end the screen below.
 	_vote.drop(peer_id)
+	_ballots.drop(peer_id)
+	if not _shop_args.is_empty():
+		_refresh_shop_args()
+		_send_event(&"shop_shown", _shop_args)
 	if _vote_kind != &"":
 		_publish_votes()
 	# Last: everybody may now be ready, and the screen moves on without him.
@@ -1071,10 +1169,13 @@ func _accept_choice(peer_id: int, kind: StringName, payload: Array) -> bool:
 			return false  # Clicked on a previous screen.
 		return _set_ready(peer_id, payload[0])
 	if kind == &"vote":
-		if payload.size() != 2 or not payload[0] is int or not payload[1] is String or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+		# One option (map, rest) or a whole ballot (shop).
+		if payload.size() != 2 or not payload[0] is int or not (payload[1] is String or payload[1] is Dictionary) or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
 			return false
 		if payload[0] != _ready_seq:
 			return false  # Voted on a previous screen.
+		if payload[1] is Dictionary:
+			return _cast_ballot(peer_id, payload[1])
 		return _cast_vote(peer_id, payload[1])
 	var phase: GameState.Phase = GameState.Phase.CARD_CHOICE if _round_kind == &"card" else GameState.Phase.PLACE
 	if not _round_active or _state.phase != phase or not _guests.has(peer_id):

@@ -83,7 +83,9 @@ var _map_color := Color.WHITE  # The host's team colour: the place he hovers.
 var _rest_screen: RestScreen  # Démocrachie only: with it, the guest votes on the map and at the rest.
 var _ranks: Array[int] = []  # The lobby's peer ids, sorted (colours of the voters' dots).
 var _team_colors: PackedColorArray = PackedColorArray()
-var _vote_seq := -1  # Number of the screen voted on, from the latest `votes` event.
+var _vote_seq := -1  # Number of the screen voted on, from the latest `votes` or `shop_shown`.
+var _shop_screen: ShopScreen  # Démocrachie only: the voted shop.
+var _shop_items: ItemCatalog
 var _countdown_label: CountdownLabel  # Seconds left to decide, from the snapshots (optional).
 var _countdown_log_ms: int = -COUNTDOWN_LOG_MS
 var _ready_button: ReadyButton  # « Prêt », only when the lobby turned the countdown off (optional).
@@ -216,6 +218,65 @@ func set_vote_mode(rest_screen: RestScreen, players: Array[Dictionary], team_col
 	rest_screen.rest_voted.connect(_send_vote)
 
 
+## Démocrachie: the guest votes at the shop. The host's [code]shop_shown[/code] opens [param screen]
+## in vote mode, his ballot goes to the host at each change and « Partir » says « Prêt ». Call after
+## [method set_vote_mode] and [method set_ready_button].
+func set_shop_screen(screen: ShopScreen, items: ItemCatalog) -> void:
+	_shop_screen = screen
+	_shop_items = items
+	screen.ballot_changed.connect(func(ballot: Dictionary) -> void:
+		if _connected():
+			send_choice(&"vote", [_vote_seq, ballot]))
+	screen.ready_requested.connect(func() -> void:
+		if is_instance_valid(_ready_button):
+			_ready_button.toggle())
+	if is_instance_valid(_ready_button):
+		_ready_button.toggled.connect(func(ready: bool) -> void: screen.set_leave_state(true, ready))
+	_state.gold_changed.connect(func(gold: int) -> void:
+		if screen.visible:
+			screen.refresh(gold, screen.crystal_full()))
+
+
+## [code]shop_shown(seq, item_ids, repair_cost, repair_hp, crystal_full, prices, peers, receivers)[/code];
+## damaged data is ignored.
+func _on_shop_shown(args: Array) -> void:
+	if _shop_screen == null or args.size() < 8 or not args[0] is int or not args[1] is Array or not args[2] is int or not args[3] is float \
+			or not args[4] is bool or not args[5] is Array or not args[6] is Array or not args[7] is Dictionary or args[1].size() != args[5].size():
+		return
+	var items: Array[ItemDef] = []
+	var prices: Dictionary = {}
+	for i: int in args[1].size():
+		var item: ItemDef = _shop_items.get_item(args[1][i]) if args[1][i] is String else null
+		if item == null or not args[5][i] is int:
+			return
+		items.append(item)
+		prices[item.id] = args[5][i]
+	var players: Array[Dictionary] = []
+	for peer_id: Variant in args[6]:
+		if not peer_id is int:
+			return
+		var color: Color = _team_colors[clampi(_ranks.find(peer_id), 0, _team_colors.size() - 1)]
+		players.append({"peer_id": peer_id, "name": str(_names.get(peer_id, "")), "color": color, "spec_id": ""})
+	players.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["peer_id"] < b["peer_id"])
+	var receivers: Dictionary = args[7]
+	_vote_seq = args[0]
+	_shop_screen.set_recipients(players)
+	_shop_screen.set_can_receive(func(peer_id: int, item: ItemDef) -> bool:
+		var allowed: Variant = receivers.get(item.id)
+		return allowed is Array and (allowed as Array).has(peer_id))
+	_shop_screen.open_vote(items, _shop_items, _state.gold, args[4], _peer_id(), prices, args[2], args[3])
+	var can_say_ready: bool = is_instance_valid(_ready_button)
+	_shop_screen.set_leave_state(can_say_ready, can_say_ready and _ready_button.is_ready_pressed())
+	_refresh_banner_screen()
+	print("[coop] shop_shown")
+
+
+func _set_shop_open(open: bool) -> void:
+	if not open and _shop_screen != null:
+		_shop_screen.close()
+	_refresh_banner_screen()
+
+
 func _send_vote(option: String) -> void:
 	if _connected():
 		send_choice(&"vote", [_vote_seq, option])
@@ -226,13 +287,7 @@ func _on_votes(args: Array) -> void:
 	if _rest_screen == null or args.size() < 2 or not args[0] is int or not args[1] is Dictionary:
 		return
 	_vote_seq = args[0]
-	var dots: Dictionary = VoteDots.colors_by_option(args[1], _ranks, _team_colors)
-	var places: Dictionary = {}
-	for option: String in dots:
-		if option.is_valid_int():
-			places[option.to_int()] = dots[option]
-	_map_screen.set_vote_dots(places)
-	_rest_screen.set_vote_dots(dots)
+	VoteDots.show_tally(args[1], _ranks, _team_colors, _map_screen, _rest_screen, _shop_screen)
 
 
 ## [code]rest_shown(hero_heal, crystal_heal, hero_full, crystal_full)[/code]; damaged data is ignored.
@@ -299,7 +354,7 @@ func _set_treasure_open(open: bool) -> void:
 ## closed by a phase change here: the map may arrive before the snapshot of its phase).
 func _refresh_banner_screen() -> void:
 	if is_instance_valid(_banner):
-		_banner.set_screen_open(_own_screen_open or (_map_screen != null and _map_screen.visible) or (_rest_screen != null and _rest_screen.visible))
+		_banner.set_screen_open(_own_screen_open or (_map_screen != null and _map_screen.visible) or (_rest_screen != null and _rest_screen.visible) or (_shop_screen != null and _shop_screen.visible))
 
 
 ## [code]treasure_offered(item_ids, plan_id)[/code]: shows the guest's own treasure ([code]""[/code]: no plan).
@@ -810,6 +865,10 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_on_rest_shown(args)
 		&"rest_closed":
 			_set_rest_open(false)
+		&"shop_shown":
+			_on_shop_shown(args)
+		&"shop_closed":
+			_set_shop_open(false)
 		&"ready_count":
 			if args.size() >= 4:
 				_ready_args = [int(args[0]), int(args[1]), int(args[2]), int(args[3])]

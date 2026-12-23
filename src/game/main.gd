@@ -551,6 +551,8 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 		_coop_host.announce_map_closed()  # Every way out of the map changes the phase.
 	if phase != GameState.Phase.PLACE and _coop_host != null:
 		_coop_host.announce_rest_closed()
+	if phase != GameState.Phase.PLACE and _coop_host != null:
+		_coop_host.announce_shop_closed()
 	_sync_countdown()
 	if phase == GameState.Phase.CARD_CHOICE:
 		if _banner_before_cards:
@@ -845,13 +847,33 @@ func _on_place_chosen(index: int) -> void:
 	_state.begin_place()
 	var type: StringName = _world_run.map.type_of(_world_run.column, index)
 	if type == WorldMap.SHOP:
-		if _coop_host != null:
-			_refresh_shop_recipients()
-		_shop_screen.open(_item_pool.draw(_item_catalog.shop_slots, _choice_wave()), _item_catalog, _state.gold, _crystal_full(), _modifiers.shop_price)
+		_open_shop(_item_pool.draw(_item_catalog.shop_slots, _choice_wave()))
 	elif type == WorldMap.TREASURE:
 		_open_treasure()
 	else:
 		_open_rest()
+
+
+## The shop with [param items] on sale; in co-op Démocrachie it is voted, by the host and the guests.
+func _open_shop(items: Array[ItemDef]) -> void:
+	if _coop_host != null:
+		_refresh_shop_recipients()
+	if _coop_host == null or not _coop_host.mode_is_democracy():
+		_shop_screen.open(items, _item_catalog, _state.gold, _crystal_full(), _modifiers.shop_price)
+		return
+	var ids: Array = []
+	var prices: Array = []
+	var price_of: Dictionary = {}
+	for item: ItemDef in items:
+		ids.append(item.id)
+		prices.append(_shop_item_price(item))
+		price_of[item.id] = _shop_item_price(item)
+	var repair_cost: int = _modifiers.shop_price(_item_catalog.crystal_repair_cost)
+	_shop_screen.open_vote(items, _item_catalog, _state.gold, _crystal_full(), 1, price_of, repair_cost, _item_catalog.crystal_repair_hp)
+	var button: ReadyButton = _coop_host.ready_button()
+	_shop_screen.set_leave_state(button != null, button != null and button.is_ready_pressed())
+	_coop_host.announce_shop(ids, prices, repair_cost, _item_catalog.crystal_repair_hp, _crystal_full())
+	_coop_host.begin_shop_vote()
 
 
 ## The rest screen; in co-op Démocrachie it is voted, by the host and the guests.
@@ -932,12 +954,21 @@ func _on_item_bought(item: ItemDef, peer_id: int) -> void:
 	if _coop_host == null:
 		if _state.spend_gold(_shop_item_price(item)):
 			_modifiers.take_item(item)
-	elif _coop_host.give_shop_item(peer_id, item.id):
-		_shop_screen.remove_item(item)
-		var text: String = CoopNetBase.shop_text(_coop_host.name_of(peer_id), item.display_name)
-		_hud.show_banner(text)
-		_shop_screen.show_notice(text)
+	else:
+		_give_in_shop(item, peer_id)
 	_shop_screen.refresh(_state.gold, _crystal_full())
+
+
+## Co-op host: [param peer_id] buys [param item] with the pot; off the stall and told to everyone.
+## False, with nothing spent, when he may not receive it or the pot is too small.
+func _give_in_shop(item: ItemDef, peer_id: int) -> bool:
+	if not _coop_host.give_shop_item(peer_id, item.id):
+		return false
+	_shop_screen.remove_item(item)
+	var text: String = CoopNetBase.shop_text(_coop_host.name_of(peer_id), item.display_name)
+	_hud.show_banner(text)
+	_shop_screen.show_notice(text)
+	return true
 
 
 ## What the shop charges for [param item] (Bon client, arbre B1).
@@ -964,9 +995,16 @@ func _debug_enter_shop() -> bool:
 
 ## Shop crystal repair: no limit, never above the maximum (refused when full).
 func _on_repair_requested() -> void:
-	if not _crystal_full() and _state.spend_gold(_modifiers.shop_price(_item_catalog.crystal_repair_cost)):  # Bon client.
-		_crystal.heal(_item_catalog.crystal_repair_hp)
+	_try_repair()
 	_shop_screen.refresh(_state.gold, _crystal_full())
+
+
+## Repairs the crystal once, paid by the pot. False, with nothing spent, when full or too dear.
+func _try_repair() -> bool:
+	if _crystal_full() or not _state.spend_gold(_modifiers.shop_price(_item_catalog.crystal_repair_cost)):  # Bon client.
+		return false
+	_crystal.heal(_item_catalog.crystal_repair_hp)
+	return true
 
 
 func _on_treasure_item_chosen(item: ItemDef) -> void:
@@ -1143,6 +1181,9 @@ func _on_countdown_expired(kind: StringName) -> void:
 ## through the very functions of the buttons.
 func _apply_vote() -> void:
 	var kind: StringName = _coop_host.vote_kind()
+	if kind == &"shop":
+		_apply_shop_vote()
+		return
 	var option: String = _coop_host.resolve_vote(_rng)["option"]
 	if kind == &"map":
 		if _state.phase != GameState.Phase.MAP:
@@ -1164,15 +1205,50 @@ func _apply_vote() -> void:
 		_end_place()
 
 
+## Co-op host, Démocrachie: buys what the majority asked, copy by copy in voting order, through the
+## very checks of a purchase (a copy that cannot be bought is skipped, the next one is tried), then
+## leaves the shop.
+func _apply_shop_vote() -> void:
+	if _state.phase != GameState.Phase.PLACE:
+		return
+	var on_sale: Dictionary = {}
+	for item: ItemDef in _shop_screen.items():
+		on_sale[item.id] = item
+	var order: Array[Dictionary] = _coop_host.take_shop_order(_rng)
+	_shop_screen.close()
+	var bought: PackedStringArray = []
+	var bought_votes: Array[int] = []
+	var missed_votes: Array[int] = []  # Lost to the pot or to another recipient: a draw if as voted.
+	for copy: Dictionary in order:
+		var article: String = copy["article"]
+		var ok := false
+		var lost := false
+		if article == BallotBox.REPAIR:
+			ok = _try_repair()
+			lost = not ok and not _crystal_full()
+		else:
+			var parsed: Dictionary = BallotBox.parse_item(article)
+			var item: ItemDef = on_sale.get(parsed.get("item_id", ""))
+			if item == null:
+				continue
+			if _shop_screen.has_item(item.id):
+				lost = _coop_host.can_receive(parsed["peer_id"], item)
+				ok = _give_in_shop(item, parsed["peer_id"])
+			else:
+				lost = true  # Already sold to someone else.
+		if ok:
+			bought.append(article)
+			bought_votes.append(copy["votes"])
+		elif lost:
+			missed_votes.append(copy["votes"])
+	var tie: bool = missed_votes.any(func(votes: int) -> bool: return bought_votes.has(votes))
+	_coop_host.announce_shop_result(bought, tie)
+	_end_place()
+
+
 ## Co-op host: the voters' dots on the host's own screens.
 func _on_votes_changed(_kind: StringName, tally: Dictionary) -> void:
-	var dots: Dictionary = VoteDots.colors_by_option(tally, _coop_host.ranks(), _team_colors)
-	var places: Dictionary = {}
-	for option: String in dots:
-		if option.is_valid_int():
-			places[option.to_int()] = dots[option]
-	_map_screen.set_vote_dots(places)
-	_rest_screen.set_vote_dots(dots)
+	VoteDots.show_tally(tally, _coop_host.ranks(), _team_colors, _map_screen, _rest_screen, _shop_screen)
 
 
 ## The place is left (shop « Partir », treasure item, rest choice): the build phase.
@@ -1335,7 +1411,7 @@ func _on_crystals_given() -> void:
 ## world to them. Never called in solo. The host's own hero must already be chosen (the game running).
 ## The [CoopHost] node is added under this node, named "CoopNet" like the guest's.
 ## [param countdown_enabled] is the lobby's choice ([member LobbyState.countdown_enabled]).
-## [param democracy]: the lobby chose Démocrachie, the map and the rest are voted.
+## [param democracy]: the lobby chose Démocrachie, the map, the rest and the shop are voted.
 func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false, democracy: bool = false) -> CoopHost:
 	if _coop_host != null or _hero_stats == null:
 		return _coop_host
@@ -1414,6 +1490,11 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 		var ready_button := ReadyButton.new()
 		add_child(ready_button)
 		_coop_host.set_ready_button(ready_button)
+		ready_button.toggled.connect(func(ready: bool) -> void: _shop_screen.set_leave_state(true, ready))
+	_shop_screen.ballot_changed.connect(_coop_host.host_ballot)
+	_shop_screen.ready_requested.connect(func() -> void:
+		if _coop_host.ready_button() != null:
+			_coop_host.ready_button().toggle())
 	_coop_host.set_countdown(_coop_rules, countdown_enabled)
 	_sync_countdown()  # The opening map may already be on screen.
 	_map_screen.place_hovered.connect(_coop_host.announce_map_hover)
@@ -1441,7 +1522,7 @@ func _add_battle_grid() -> void:
 ## connection to the host to be up and the host's [CoopHost] node to exist. Never called in solo.
 ## [param countdown_enabled] is the lobby's choice: without a countdown the guest has a « Prêt » button.
 ## Returns the [CoopGuest] node (named "CoopNet"), or [code]null[/code] when it cannot start.
-## [param democracy]: the lobby chose Démocrachie, the guest votes on the map and at the rest.
+## [param democracy]: the lobby chose Démocrachie, the guest votes on the map, at the rest and at the shop.
 func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = [], countdown_enabled: bool = false, democracy: bool = false) -> CoopGuest:
 	if _coop_guest != null or _coop_host != null or _hero_stats == null:
 		return _coop_guest
@@ -1469,6 +1550,9 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	for rest_signal: Signal in [_rest_screen.hero_chosen, _rest_screen.crystal_chosen, _rest_screen.back_requested]:  # His rest only votes.
 		for connection: Dictionary in rest_signal.get_connections():
 			rest_signal.disconnect(connection["callable"])
+	for shop_signal: Signal in [_shop_screen.item_bought, _shop_screen.repair_requested, _shop_screen.left]:  # His shop only votes.
+		for connection: Dictionary in shop_signal.get_connections():
+			shop_signal.disconnect(connection["callable"])
 	for card_signal: Signal in [_card_screen.card_chosen, _card_screen.reroll_requested]:  # The guest's screen talks to the host.
 		for connection: Dictionary in card_signal.get_connections():
 			card_signal.disconnect(connection["callable"])
@@ -1522,6 +1606,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	guest.set_map_screen(_map_screen, _world_run.waves_per_world(), _team_colors[0])  # Rank 0: the host.
 	if democracy:
 		guest.set_vote_mode(_rest_screen, players, _team_colors)
+		guest.set_shop_screen(_shop_screen, _item_catalog)
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.shop_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)

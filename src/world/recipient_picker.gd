@@ -51,18 +51,19 @@ func _init() -> void:
 
 ## Shows the choice for [param item] among [param players] ([code]{peer_id, name, color, spec_id}[/code]
 ## entries). [param can_receive], a [code]func(peer_id: int, item: ItemDef) -> bool[/code], greys the
-## players it refuses (invalid: nobody is greyed).
-func open(item: ItemDef, players: Array[Dictionary], can_receive: Callable) -> void:
+## players it refuses (invalid: nobody is greyed). The [param marked] players are already proposed
+## (vote mode): ticked, and clickable to take the proposal back.
+func open(item: ItemDef, players: Array[Dictionary], can_receive: Callable, marked: Array[int] = []) -> void:
 	_item_label.text = item.display_name
 	ItemCard.clear(_row)
 	for player: Dictionary in players:
 		var peer_id: int = player["peer_id"]
 		var color: Color = player["color"]
-		var button: Button = ItemCard.make_button(str(player["name"]), BUTTON_SIZE)
+		var button: Button = ItemCard.make_button(("✓ " if marked.has(peer_id) else "") + str(player["name"]), BUTTON_SIZE)
 		ItemCard.apply_frame(button, color)
 		for theme_color: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color"]:
 			button.add_theme_color_override(theme_color, color)
-		button.disabled = can_receive.is_valid() and not can_receive.call(peer_id, item)
+		button.disabled = not marked.has(peer_id) and can_receive.is_valid() and not can_receive.call(peer_id, item)
 		button.pressed.connect(_on_player_pressed.bind(peer_id))
 		_row.add_child(button)
 	visible = true

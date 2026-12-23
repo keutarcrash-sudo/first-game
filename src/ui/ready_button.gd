@@ -22,6 +22,9 @@ const BUTTON_MIN_SIZE := Vector2(140.0, 52.0)
 const TEXT := "Prêt"
 const PRESSED_TEXT := "Prêt !"
 const FORCE_TEXT := "Forcer"
+## « Forcer » stays locked this long after it (re)appears: a double click must not decide the next
+## vote before anyone could vote.
+const FORCE_ARM_SECONDS := 0.6
 const COUNT_TEXT := "Prêts : %d/%d"
 const PRESSED_MODULATE := Color(0.5, 1.0, 0.55)
 
@@ -29,6 +32,7 @@ var _button: Button
 var _label: Label
 var _force_button: Button
 var _wanted := false  # A decision screen is open.
+var _force_arming := 0  # Latest arming of « Forcer »: an older timer unlocks nothing.
 var _total := -1  # Players awaited: -1 unknown yet, 0 nothing to be ready for.
 
 
@@ -67,7 +71,7 @@ func _init() -> void:
 	_force_button.custom_minimum_size = BUTTON_MIN_SIZE
 	_force_button.add_theme_font_size_override(&"font_size", FONT_SIZE)
 	_force_button.visible = false
-	_force_button.pressed.connect(func() -> void: force_pressed.emit())
+	_force_button.pressed.connect(_on_force_pressed)
 	box.add_child(_force_button)
 
 
@@ -93,9 +97,33 @@ func hide_button() -> void:
 	_refresh_visible()
 
 
-## Shows or hides « Forcer » (the host only, while a vote is open).
+## Shows or hides « Forcer » (the host only, while a vote is open). Each call that shows it is a new
+## vote: it is locked for [constant FORCE_ARM_SECONDS].
 func set_force_visible(shown: bool) -> void:
 	_force_button.visible = shown
+	_force_arming += 1
+	_force_button.disabled = shown
+	if shown and is_inside_tree():
+		var arming: int = _force_arming
+		get_tree().create_timer(FORCE_ARM_SECONDS, true, false, true).timeout.connect(func() -> void:
+			if arming == _force_arming:
+				_force_button.disabled = false)
+
+
+## True when this player is « Prêt ».
+func is_ready_pressed() -> bool:
+	return _button.button_pressed
+
+
+## Same as a click on « Prêt » (the shop's « Partir » in Démocrachie). Nothing when hidden.
+func toggle() -> void:
+	if visible:
+		_button.button_pressed = not _button.button_pressed
+
+
+func _on_force_pressed() -> void:
+	if not _force_button.disabled:
+		force_pressed.emit()
 
 
 ## [param ready] players of [param total] are ready. A [param total] of 0 hides the button (the
