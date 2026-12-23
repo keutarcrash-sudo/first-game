@@ -25,6 +25,10 @@ signal respawn_paid(peer_id: int, gold: int, crystal_hp: float)
 ## applies that screen's default choice.
 signal countdown_expired(kind: StringName)
 
+## Emitted when every player said « Prêt » on the decision screen [param kind] (countdown off): the
+## caller applies that screen's default choice.
+signal all_ready(kind: StringName)
+
 ## Emitted once when every awaited player has chosen his card (or was decided for, or left).
 signal card_round_done
 
@@ -116,6 +120,9 @@ var _countdown := PhaseCountdown.new()
 var _countdown_rules: CoopRules
 var _countdown_enabled := false
 var _countdown_label: CountdownLabel  # The host's own number (optional).
+var _ready_board := ReadyBoard.new()
+var _ready_kind: StringName = &""  # The screen awaiting « Prêt », empty: none.
+var _ready_button: ReadyButton  # The host's own button (optional).
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
@@ -221,6 +228,7 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		var caster: AbilityCaster = _caster_of(hero)
 		if caster != null:
 			caster.slot_unlocked.connect(_on_guest_slot_unlocked.bind(peer_id))
+	_ready_board.all_became_ready.connect(_on_all_became_ready)
 	_crystal.destroyed.connect(_on_crystal_destroyed)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	if _gold_field != null:
@@ -256,10 +264,31 @@ func set_countdown_label(label: CountdownLabel) -> void:
 	_update_countdown_label()
 
 
+## The host's own « Prêt » button, shown and fed by this node; its clicks come back here.
+func set_ready_button(button: ReadyButton) -> void:
+	_ready_button = button
+	button.toggled.connect(host_set_ready)
+
+
+## The host is (or is no longer) ready. Ignored outside a screen awaiting « Prêt ».
+func host_set_ready(ready: bool) -> void:
+	_set_ready(1, ready)
+
+
 ## A decision screen of kind [param kind] ([code]&"map"[/code], [code]&"place"[/code] or
-## [code]&"build"[/code]) was entered: its countdown starts over.
+## [code]&"build"[/code]) was entered: its countdown starts over, or without a countdown everybody
+## is « not ready » again.
 func begin_countdown(kind: StringName) -> void:
 	_countdown.stop()
+	_ready_kind = &""
+	if not _countdown_enabled and not _ended:
+		_ready_kind = kind
+		var peers: Array[int] = [1]
+		peers.append_array(guest_peers())
+		_ready_board.begin(peers)
+		if is_instance_valid(_ready_button):
+			_ready_button.show_for_screen()
+	_publish_ready()
 	var seconds: float = 0.0 if not _countdown_enabled or _countdown_rules == null or _ended else _countdown_rules.countdown_seconds(kind)
 	if seconds > 0.0:
 		_countdown.begin(kind, seconds, _now_ms())
@@ -270,6 +299,8 @@ func begin_countdown(kind: StringName) -> void:
 ## Nothing to decide any more (combat, cards, treasure, end of the run).
 func stop_countdown() -> void:
 	_countdown.stop()
+	_ready_kind = &""
+	_publish_ready()
 	_update_countdown_label()
 
 
@@ -379,6 +410,41 @@ func _process(delta: float) -> void:
 		# Keep the cadence, but never try to catch up on a long pause.
 		_last_snapshot_ms = now if now - _last_snapshot_ms >= 2 * interval_ms else _last_snapshot_ms + interval_ms
 		send_snapshot()
+
+
+func _set_ready(peer_id: int, ready: bool) -> bool:
+	if _ready_kind == &"" or _state.phase not in [GameState.Phase.MAP, GameState.Phase.PLACE, GameState.Phase.BUILD]:
+		return false
+	if not _ready_board.set_ready(peer_id, ready):
+		return false
+	_publish_ready()
+	return true
+
+
+## [ready, total] of the current screen, [0, 0] when nothing awaits « Prêt ».
+func _ready_args() -> Array:
+	if _ready_kind == &"":
+		return [0, 0]
+	return [_ready_board.ready_count(), _ready_board.total()]
+
+
+func _publish_ready() -> void:
+	var args: Array = _ready_args()
+	if is_instance_valid(_ready_button):
+		if _ready_kind == &"":
+			_ready_button.hide_button()
+		else:
+			_ready_button.set_count(args[0], args[1])
+	_send_event(&"ready_count", args)
+
+
+func _on_all_became_ready() -> void:
+	if _ready_kind == &"":
+		return
+	var kind: StringName = _ready_kind
+	_publish_ready()  # « 2/2 » is seen before the next screen.
+	print("[coop] all_ready kind=%s" % kind)
+	all_ready.emit(kind)  # May start the next screen.
 
 
 func _update_countdown_label() -> void:
@@ -588,6 +654,7 @@ func _send_world_to(peer_id: int) -> void:
 		for slot: StringName in AbilityCatalog.UNLOCK_SLOTS:
 			if caster.is_unlocked(slot):
 				_event.rpc_id(peer_id, &"ability_unlocked", [peer_id, slot])
+	_event.rpc_id(peer_id, &"ready_count", _ready_args())
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -621,6 +688,9 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		_hero_peers.erase(hero)
 		_roster.remove(hero)
 		hero.queue_free()
+	# Last: everybody may now be ready, and the screen moves on without him.
+	_ready_board.drop(peer_id)
+	_publish_ready()
 	print("[coop] guest left peer=%d heroes=%d" % [peer_id, _roster.all().size()])
 
 
@@ -745,6 +815,10 @@ func _on_guest_choice(peer_id: int, kind: StringName, payload: Array) -> void:
 
 
 func _accept_choice(peer_id: int, kind: StringName, payload: Array) -> bool:
+	if kind == &"ready":
+		if payload.size() != 1 or not payload[0] is bool or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+			return false
+		return _set_ready(peer_id, payload[0])
 	var phase: GameState.Phase = GameState.Phase.CARD_CHOICE if _round_kind == &"card" else GameState.Phase.PLACE
 	if not _round_active or _state.phase != phase or not _guests.has(peer_id):
 		return false

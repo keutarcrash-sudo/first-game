@@ -457,7 +457,7 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 					_abort_coop("Règles de la coop illisibles : la partie ne peut pas démarrer", "Main: the co-op rules could not be loaded (%s)." % COOP_RULES_PATH)
 				return
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: unknown hero '%s' for the co-op host." % my_spec_id)
-	elif start_coop_guest(my_peer_id, my_spec_id, players) == null:
+	elif start_coop_guest(my_peer_id, my_spec_id, players, state.countdown_enabled) == null:
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: the co-op guest could not start (hero '%s')." % my_spec_id)
 
 
@@ -946,6 +946,8 @@ func _on_treasure_fallback(peer_id: int, gold: int) -> void:
 ## « Soigner » : the hero is healed; in co-op every hero of the team is, by the same fraction of
 ## its own maximum.
 func _on_rest_hero_chosen() -> void:
+	if _state.phase != GameState.Phase.PLACE:
+		return  # A late signal must not heal twice.
 	for hero: Hero in _healed_heroes():
 		var health: HeroHealth = hero.health()
 		health.heal(health.max_hp * _item_catalog.rest_hero_heal_fraction)
@@ -968,6 +970,8 @@ func _heroes_full() -> bool:
 
 
 func _on_rest_crystal_chosen() -> void:
+	if _state.phase != GameState.Phase.PLACE:
+		return
 	_crystal.heal(_item_catalog.rest_crystal_heal)
 	_end_place()
 
@@ -1025,8 +1029,8 @@ func _open_place_type() -> StringName:
 	return _world_run.map.type_of(_world_run.column, _world_run.node)
 
 
-## Co-op host: the countdown of the screen [param kind] reached zero. The screen's default choice is
-## made through the very functions of its buttons, which check the phase: a click and the zero in the
+## Co-op host: the countdown of the screen [param kind] reached zero, or everybody said « Prêt ».
+## The screen's default choice is made through the very functions of its buttons, which check the phase: a click and the zero in the
 ## same frame move on only once.
 func _on_countdown_expired(kind: StringName) -> void:
 	if _lost:
@@ -1285,6 +1289,11 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 	var countdown_label := CountdownLabel.new()
 	add_child(countdown_label)
 	_coop_host.set_countdown_label(countdown_label)
+	_coop_host.all_ready.connect(_on_countdown_expired)  # Everybody « Prêt »: like a countdown at zero.
+	if not countdown_enabled:
+		var ready_button := ReadyButton.new()
+		add_child(ready_button)
+		_coop_host.set_ready_button(ready_button)
 	_coop_host.set_countdown(_coop_rules, countdown_enabled)
 	_sync_countdown()  # The opening map may already be on screen.
 	_hud.set_pot_label(true)
@@ -1307,8 +1316,9 @@ func _add_battle_grid() -> void:
 ## the heroes' hit points are copied from the host's snapshots and a [WorldView] shows the enemies,
 ## the other heroes, the coins, the towers and the announced attacks. Needs the multiplayer
 ## connection to the host to be up and the host's [CoopHost] node to exist. Never called in solo.
+## [param countdown_enabled] is the lobby's choice: without a countdown the guest has a « Prêt » button.
 ## Returns the [CoopGuest] node (named "CoopNet"), or [code]null[/code] when it cannot start.
-func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = []) -> CoopGuest:
+func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = [], countdown_enabled: bool = false) -> CoopGuest:
 	if _coop_guest != null or _coop_host != null or _hero_stats == null:
 		return _coop_guest
 	var spec: SpecializationDef = null
@@ -1374,6 +1384,10 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	var countdown_label := CountdownLabel.new()
 	add_child(countdown_label)
 	guest.set_countdown_label(countdown_label)
+	if not countdown_enabled:
+		var ready_button := ReadyButton.new()
+		add_child(ready_button)
+		guest.set_ready_button(ready_button)
 	guest.set_players(players)
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)

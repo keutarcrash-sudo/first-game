@@ -202,6 +202,42 @@ func _run() -> String:
 	host.set_countdown(main.get("_coop_rules"), true)
 	main.call("_on_place_chosen", 0)
 
+	# « Prêt » without a countdown (host alone: his click is everybody's).
+	host.set_countdown(main.get("_coop_rules"), false)
+	for place: Dictionary in run.map.columns[0]:
+		place["type"] = WorldMap.SHOP
+	run.start_world(run.map)
+	state.begin_combat(4)
+	state.begin_map()
+	main.call("_open_map", false)
+	phases.clear()
+	host.host_set_ready(true)
+	if phases != [int(GameState.Phase.BUILD)] or map_screen.visible:
+		return "ready on the consulted map: build: %s" % str(phases)
+	await _frames()
+	(main.get("_spawner") as WaveSpawner).set("_state", 0)  # The wave started above is still spawning.
+	host.host_set_ready(true)
+	await _frames()
+	if state.phase != GameState.Phase.COMBAT:
+		return "ready in build: the wave starts"
+	state.begin_map()
+	main.call("_open_map", true)
+	host.host_set_ready(true)
+	if state.phase != GameState.Phase.PLACE or not shop.visible or map_screen.visible:
+		return "ready on the choosing map: a place"
+	host.host_set_ready(true)
+	if state.phase != GameState.Phase.BUILD or shop.visible:
+		return "ready in the shop: left"
+
+	# A late rest signal heals nothing.
+	hero.health().current = hero.health().max_hp - 30.0
+	crystal.current_hp = crystal.max_hp - 30.0
+	rest.hero_chosen.emit()
+	rest.crystal_chosen.emit()
+	if hero.health().current != hero.health().max_hp - 30.0 or crystal.current_hp != crystal.max_hp - 30.0:
+		return "a rest signal outside a place does nothing"
+	host.set_countdown(main.get("_coop_rules"), true)
+
 	# Defeat: the countdown stops.
 	main.call("_lose")
 	if host.countdown_left() != -1:

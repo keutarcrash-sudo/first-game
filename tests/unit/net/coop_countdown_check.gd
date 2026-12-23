@@ -183,12 +183,114 @@ func _run() -> String:
 	if expired.size() != 1:
 		return "countdown off: nothing expires"
 
+	# « Prêt » (countdown off).
+	var all: Array[StringName] = []
+	_host.all_ready.connect(func(kind: StringName) -> void:
+		all.append(kind)
+		if kind == &"build":
+			state.begin_combat(1)
+			_host.stop_countdown())
+	var host_button := ReadyButton.new()
+	host_branch.add_child(host_button)
+	var guest_button := ReadyButton.new()
+	guest_branch.add_child(guest_button)
+	_host.set_ready_button(host_button)
+	guest.set_ready_button(guest_button)
+	_host.set_countdown(coop_rules, false)
+	if host_button.layer <= ItemCard.SCREEN_LAYER:
+		return "the button is above the map and the shop"
+	state.begin_map()
+	_host.begin_countdown(&"map")
+	await _sync()
+	if not guest_button.visible or not host_button.visible or guest_button.text_shown() != "Prêts : 0/2":
+		return "both see the button on the map: %s" % guest_button.text_shown()
+	state.begin_build()
+	_host.begin_countdown(&"build")
+	await _sync()
+	(guest_button.get("_button") as Button).button_pressed = true
+	await create_timer(0.2).timeout
+	if guest_button.text_shown() != "Prêts : 1/2" or host_button.text_shown() != "Prêts : 1/2" or not all.is_empty():
+		return "ready_count 1/2: %s / %s" % [guest_button.text_shown(), host_button.text_shown()]
+	(guest_button.get("_button") as Button).button_pressed = false
+	await create_timer(0.2).timeout
+	if guest_button.text_shown() != "Prêts : 0/2":
+		return "a second click unsubscribes: %s" % guest_button.text_shown()
+	(guest_button.get("_button") as Button).button_pressed = true
+	await create_timer(0.2).timeout
+	var counts: Array[String] = []
+	guest_button.count_changed.connect(func() -> void: counts.append(guest_button.text_shown()))
+	(host_button.get("_button") as Button).button_pressed = true
+	if all != [&"build"] or state.phase != GameState.Phase.COMBAT:
+		return "everybody ready: the wave starts: %s" % str(all)
+	await _sync()
+	if not counts.has("Prêts : 2/2"):
+		return "the guest reads 2/2: %s" % str(counts)
+	if guest_button.visible or host_button.visible:
+		return "hidden in combat"
+
+	# Outside MAP, PLACE and BUILD: ignored. A malformed payload too.
+	guest.send_choice(&"ready", [true])
+	await create_timer(0.2).timeout
+	_host.host_set_ready(true)
+	if all.size() != 1:
+		return "ready in combat ignored"
+	state.begin_card_choice()
+	guest.send_choice(&"ready", [true])
+	await create_timer(0.2).timeout
+	_host.host_set_ready(true)
+	if all.size() != 1:
+		return "ready during the cards ignored"
+	state.begin_map()
+	_host.begin_countdown(&"map")
+	await _sync()
+	for payload: Array in [[], [1], ["true"], [true, true]]:
+		guest.send_choice(&"ready", payload)
+	await create_timer(0.2).timeout
+	if host_button.text_shown() != "Prêts : 0/2":
+		return "a malformed payload is ignored: %s" % host_button.text_shown()
+
+	# A treasure: no button. The next screen has it again.
+	state.begin_place()
+	_host.stop_countdown()
+	await _sync()
+	if guest_button.visible or host_button.visible:
+		return "no button at the treasure"
+	state.begin_build()
+	_host.begin_countdown(&"build")
+	await _sync()
+	if not guest_button.visible or guest_button.text_shown() != "Prêts : 0/2":
+		return "the button comes back after the treasure: %s" % guest_button.text_shown()
+
+	# With a countdown there is no « Prêt ».
+	_host.set_countdown(coop_rules, true)
+	_host.begin_countdown(&"build")
+	_host.host_set_ready(true)
+	guest.send_choice(&"ready", [true])
+	await create_timer(0.2).timeout
+	if host_button.visible or all.size() != 1:
+		return "countdown on: no button, ready ignored"
+
+	# The guest who is not ready leaves: the host was, so it goes on.
+	_host.set_countdown(coop_rules, false)
+	_host.begin_countdown(&"map")
+	_host.host_set_ready(true)
+	if all.size() != 1:
+		return "waiting for the guest"
+	await create_timer(0.2).timeout
+	client.close()
+	waited = 0
+	while _host.guest_peers().size() > 0 and waited < 300:
+		await process_frame
+		waited += 1
+	if all != [&"build", &"map"] or host_button.text_shown() != "Prêts : 1/1":
+		return "the departure completes the team: %s %s" % [str(all), host_button.text_shown()]
+
 	_host.set_countdown(coop_rules, true)
 	_host.begin_countdown(&"build")
 	await _sync()
 	_host.announce_run_end(false)
 	await create_timer(0.2).timeout
-	if _host.countdown_left() != -1 or _host_label.visible or _guest_label.visible:
+	if _host.countdown_left() != -1 or _host_label.visible:
 		return "the end of the run stops and hides the countdown"
 	_fake_ms += 100_000
 	await create_timer(0.1).timeout

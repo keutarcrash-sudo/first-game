@@ -75,6 +75,7 @@ var _since_log := 0.0
 var _banner: GuestBanner
 var _countdown_label: CountdownLabel  # Seconds left to decide, from the snapshots (optional).
 var _countdown_log_ms: int = -COUNTDOWN_LOG_MS
+var _ready_button: ReadyButton  # « Prêt », only when the lobby turned the countdown off (optional).
 var _clock: Callable = Callable()
 var _last_snapshot_ms: int = 0
 var _last_frame_ms: int = 0
@@ -347,6 +348,32 @@ func set_banner(banner: GuestBanner) -> void:
 ## The number of seconds left to decide, fed by the host's snapshots.
 func set_countdown_label(label: CountdownLabel) -> void:
 	_countdown_label = label
+
+
+## The guest's « Prêt » button (countdown off): its clicks are sent to the host, whose
+## [code]ready_count(ready, total)[/code] events feed it.
+func set_ready_button(button: ReadyButton) -> void:
+	_ready_button = button
+	button.toggled.connect(_send_ready_choice)
+	_state.phase_changed.connect(_on_ready_screen)
+	_on_ready_screen(_state.phase)
+
+
+## A decision screen opens « not ready ». The host is told so too: a click made on the previous
+## screen may reach it after it moved on, and must not count here.
+func _on_ready_screen(phase: GameState.Phase) -> void:
+	if not is_instance_valid(_ready_button):
+		return
+	if phase in [GameState.Phase.MAP, GameState.Phase.PLACE, GameState.Phase.BUILD]:
+		_ready_button.show_for_screen()
+		_send_ready_choice(false)
+	else:
+		_ready_button.hide_button()
+
+
+func _send_ready_choice(ready: bool) -> void:
+	if _connected():
+		send_choice(&"ready", [ready])
 
 
 ## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used to measure the gaps.
@@ -650,6 +677,9 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_on_item_taken(args)
 		&"waiting":
 			_on_waiting(args)
+		&"ready_count":
+			if args.size() >= 2 and is_instance_valid(_ready_button):
+				_ready_button.set_count(int(args[0]), int(args[1]))
 		&"wave_won":
 			if args.size() >= 2:
 				_offers_held_until_ms = _now_ms() + int(_offer_delay * 1000.0)
@@ -666,6 +696,8 @@ func _on_event(event_name: StringName, args: Array) -> void:
 		&"run_ended":
 			if args.size() >= 2:
 				_show_countdown(-1)  # No snapshot follows the end of the run.
+				if is_instance_valid(_ready_button):
+					_ready_button.hide_button()
 				run_ended.emit(bool(args[0]), int(args[1]))
 		_:
 			if is_instance_valid(_view):
