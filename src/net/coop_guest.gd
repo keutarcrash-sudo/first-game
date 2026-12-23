@@ -29,6 +29,10 @@ signal host_silent
 ## The host won wave [param wave]; [param crystal_ratio] is the crystal's life fraction (0..1).
 signal wave_won_received(wave: int, crystal_ratio: float)
 
+## Démocrachie: the host opened (or sent again) the tower plan of the BUILD screen; see
+## [method plan_data].
+signal plan_opened(data: Dictionary)
+
 ## Seconds between two inputs sent to the host (30 per second).
 const SEND_INTERVAL := 1.0 / 30.0
 ## Seconds between two `_guest_ready` calls while no snapshot has arrived (the host's node may
@@ -86,6 +90,8 @@ var _team_colors: PackedColorArray = PackedColorArray()
 var _vote_seq := -1  # Number of the screen voted on, from the latest `votes` or `shop_shown`.
 var _shop_screen: ShopScreen  # Démocrachie only: the voted shop.
 var _shop_items: ItemCatalog
+var _plan_stats: TowerStats  # Démocrachie: rebuilds the copy of the host's reserve.
+var _plan: Dictionary = {}  # See plan_data().
 var _countdown_label: CountdownLabel  # Seconds left to decide, from the snapshots (optional).
 var _countdown_log_ms: int = -COUNTDOWN_LOG_MS
 var _ready_button: ReadyButton  # « Prêt », only when the lobby turned the countdown off (optional).
@@ -236,6 +242,43 @@ func set_shop_screen(screen: ShopScreen, items: ItemCatalog) -> void:
 	_state.gold_changed.connect(func(gold: int) -> void:
 		if screen.visible:
 			screen.refresh(gold, screen.crystal_full()))
+
+
+## Démocrachie: with the tower values [param stats], the guest keeps what [code]plan_open[/code]
+## gives ([method plan_data]).
+func set_plan_stats(stats: TowerStats) -> void:
+	_plan_stats = stats
+
+
+## The latest plan opened by the host, empty before the first: [code]seq[/code], [code]reserve[/code]
+## (a [TowerReserve] copy), [code]gold[/code], [code]cost_factor[/code], [code]upgrade_factor[/code],
+## [code]unlocked[/code] (PackedStringArray of kinds), [code]evolvable[/code] (record ids) and
+## [code]fusion_pairs[/code] ([code][a, b, legendary_id][/code]). The same [code]seq[/code] again is
+## the same screen, sent again after a resync.
+func plan_data() -> Dictionary:
+	return _plan.duplicate()
+
+
+## Sends the guest's whole [param plan] for the screen of [method plan_data] (the last one counts).
+func send_plan(plan: TowerPlan) -> void:
+	if not _plan.is_empty() and _connected():
+		send_choice(&"plan", [_plan["seq"], plan.to_wire()])
+
+
+## [code]plan_open(seq, reserve_wire, gold, cost_factor, upgrade_factor, unlocked_kinds,
+## evolvable_ids, fusion_pairs)[/code]; damaged data is ignored.
+func _on_plan_open(args: Array) -> void:
+	if _plan_stats == null or args.size() < 8 or not args[0] is int or not args[1] is Array or not args[2] is int or not args[3] is float \
+			or not args[4] is float or not args[5] is PackedStringArray or not args[6] is Array or not args[7] is Array:
+		return
+	var reserve: TowerReserve = TowerReserve.from_wire(args[1], _plan_stats)
+	if reserve == null or not args[6].all(func(id: Variant) -> bool: return id is int) \
+			or not args[7].all(func(pair: Variant) -> bool: return pair is Array and pair.size() == 3 and pair[0] is int and pair[1] is int and pair[2] is String):
+		return
+	_plan = {"seq": args[0], "reserve": reserve, "gold": args[2], "cost_factor": args[3], "upgrade_factor": args[4],
+			"unlocked": args[5], "evolvable": args[6], "fusion_pairs": args[7]}
+	plan_opened.emit(plan_data())
+	print("[coop] got plan_open seq=%d towers=%d gold=%d" % [args[0], reserve.records().size(), args[2]])
 
 
 ## [code]shop_shown(seq, item_ids, repair_cost, repair_hp, crystal_full, prices, peers, receivers)[/code];
@@ -871,6 +914,8 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_on_shop_shown(args)
 		&"shop_closed":
 			_set_shop_open(false)
+		&"plan_open":
+			_on_plan_open(args)
 		&"ready_count":
 			if args.size() >= 4:
 				_ready_args = [int(args[0]), int(args[1]), int(args[2]), int(args[3])]

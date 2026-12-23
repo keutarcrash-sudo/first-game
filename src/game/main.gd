@@ -1433,6 +1433,10 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 		"state": _state,
 		"gold_field": _gold_field,
 		"placer": _placer,
+		"reserve": _reserve,
+		"modifiers": _modifiers,
+		"tower_stats": _tower_stats,
+		"evolution_status": _hud.upgrade_panel().evolution_status,
 		"hazards": _hazards,
 		"enemies_parent": _enemies,
 		"towers_parent": _towers,
@@ -1608,6 +1612,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	if democracy:
 		guest.set_vote_mode(_rest_screen, players, _team_colors)
 		guest.set_shop_screen(_shop_screen, _item_catalog)
+		guest.set_plan_stats(_tower_stats)
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.shop_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)

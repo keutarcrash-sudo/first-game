@@ -141,6 +141,8 @@ var _vote_kind: StringName = &""  # The open vote (&"map", &"rest" or &"shop"), 
 var _rest_args: Array = []  # The `rest_shown` arguments while the rest is open, [] otherwise.
 var _shop_args: Array = []  # The `shop_shown` arguments while the voted shop is open, [] otherwise.
 var _ballots := BallotBox.new()  # The shop's vote.
+var _plan_box := PlanBox.new()  # Démocrachie: the tower plans of the BUILD screen.
+var _plans_offered := false  # The world gave a reserve, the modifiers and the tower values.
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
@@ -183,7 +185,9 @@ var _fx_hits: Array = []  # Raw [enemy_id, amount, source, crit], folded at send
 ## [code]hazards[/code] and [code]bullets_parent[/code] (the nodes whose children are watched),
 ## [code]enemy_types[/code] ([EnemyTypes], optional), [code]web[/code] ([SkillWeb], optional: without
 ## it the guests' profiles are ignored). [code]spawner[/code] and [code]placer[/code]
-## are accepted for later steps. [param players] are [method LobbyState.players] entries
+## are accepted for later steps. Démocrachie's tower plans also need [code]reserve[/code]
+## ([TowerReserve]), [code]modifiers[/code] ([PlayerModifiers]), [code]tower_stats[/code] ([TowerStats])
+## and [code]evolution_status[/code] (Callable(record) -> StringName, optional). [param players] are [method LobbyState.players] entries
 ## ({peer_id, spec_id, ...}); every peer other than 1 gets a hero.
 func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	name = NODE_NAME
@@ -211,6 +215,12 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_bullets_parent = world.get("bullets_parent")
 	_placer = world.get("placer") as TowerPlacer
 	_designator = world.get("designator") as TargetDesignator
+	var reserve := world.get("reserve") as TowerReserve
+	var modifiers := world.get("modifiers") as PlayerModifiers
+	var tower_stats := world.get("tower_stats") as TowerStats
+	_plans_offered = reserve != null and modifiers != null and tower_stats != null
+	if _plans_offered:
+		_plan_box.setup(reserve, modifiers, tower_stats, world.get("evolution_status", Callable()))
 	var colors: Variant = world.get("team_colors")
 	_team_colors = colors if colors is PackedColorArray else NetConfig.default_team_colors()
 	for player: Dictionary in players:
@@ -425,6 +435,17 @@ func announce_shop_result(bought: PackedStringArray, tie: bool) -> void:
 	_send_event(&"vote_resolved", ["shop", result, tie])
 
 
+## Démocrachie: the latest tower plan of every player still there, the host (1) included:
+## peer id -> [TowerPlan], empty for one who planned nothing. Empty outside a BUILD screen.
+func plans() -> Dictionary:
+	return _plan_box.plans()
+
+
+## The host's own plan (replaces his previous one). False when refused ([method PlanBox.cast]).
+func host_plan(plan: TowerPlan) -> bool:
+	return _cast_plan(1, plan.to_wire())
+
+
 ## The host is (or is no longer) ready. Ignored outside a screen awaiting « Prêt ».
 func host_set_ready(ready: bool) -> void:
 	_set_ready(1, ready)
@@ -437,6 +458,7 @@ func begin_countdown(kind: StringName) -> void:
 	_countdown.stop()
 	_ready_kind = &""
 	_close_vote()
+	_plan_box.clear()
 	if not _ended:
 		_ready_seq += 1
 	if not _countdown_enabled and not _ended:
@@ -448,6 +470,11 @@ func begin_countdown(kind: StringName) -> void:
 		if is_instance_valid(_ready_button):
 			_ready_button.show_for_screen()
 	_publish_ready()
+	if kind == &"build" and _democracy and _plans_offered and not _ended:
+		var voters: Array[int] = [1]
+		voters.append_array(guest_peers())
+		_plan_box.begin(voters)
+		_send_event(&"plan_open", _plan_box.args(_ready_seq, _state.gold))
 	var seconds: float = 0.0 if not _countdown_enabled or _countdown_rules == null or _ended else _countdown_rules.countdown_seconds(kind)
 	if seconds > 0.0:
 		_countdown.begin(kind, seconds, _now_ms())
@@ -460,6 +487,7 @@ func stop_countdown() -> void:
 	_countdown.stop()
 	_ready_kind = &""
 	_close_vote()
+	_plan_box.clear()
 	_publish_ready()
 	_update_countdown_label()
 
@@ -724,6 +752,17 @@ func _cast_ballot(peer_id: int, ballot: Variant) -> bool:
 		articles.append("%sx%d" % [article, ballot[article]])
 	print("[coop] vote peer=%d kind=shop option=%s" % [peer_id, ",".join(articles)])
 	_publish_votes()
+	return true
+
+
+func _cast_plan(peer_id: int, data: Variant) -> bool:
+	if _state.phase != GameState.Phase.BUILD or not _plan_box.cast(peer_id, data):
+		return false
+	var plan: TowerPlan = _plan_box.plans()[peer_id]
+	var bought := 0
+	for count: int in plan.buys.values():
+		bought += count
+	print("[coop] plan peer=%d buys=%d spots=%d" % [peer_id, bought, plan.spots.size()])
 	return true
 
 
@@ -994,6 +1033,8 @@ func _send_world_to(peer_id: int) -> void:
 		_event.rpc_id(peer_id, &"shop_shown", _shop_args)
 	if _vote_kind != &"":
 		_event.rpc_id(peer_id, &"votes", _votes_args())
+	if _plan_box.is_open():
+		_event.rpc_id(peer_id, &"plan_open", _plan_box.args(_ready_seq, _state.gold))
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -1030,6 +1071,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	# Its vote goes before it can end the screen below.
 	_vote.drop(peer_id)
 	_ballots.drop(peer_id)
+	_plan_box.drop(peer_id)
 	if not _shop_args.is_empty():
 		_refresh_shop_args()
 		_send_event(&"shop_shown", _shop_args)
@@ -1177,6 +1219,10 @@ func _accept_choice(peer_id: int, kind: StringName, payload: Array) -> bool:
 		if payload[1] is Dictionary:
 			return _cast_ballot(peer_id, payload[1])
 		return _cast_vote(peer_id, payload[1])
+	if kind == &"plan":
+		if payload.size() != 2 or not payload[0] is int or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+			return false
+		return payload[0] == _ready_seq and _cast_plan(peer_id, payload[1])  # Else: a previous screen.
 	var phase: GameState.Phase = GameState.Phase.CARD_CHOICE if _round_kind == &"card" else GameState.Phase.PLACE
 	if not _round_active or _state.phase != phase or not _guests.has(peer_id):
 		return false

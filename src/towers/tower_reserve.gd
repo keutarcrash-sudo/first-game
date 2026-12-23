@@ -137,6 +137,93 @@ func fuse(a: TowerRecord, b: TowerRecord, legendary_id: StringName) -> TowerReco
 	return record
 
 
+## The whole reserve as plain data (RPC): [code][next_id, {kind: paid count}, rows][/code], a row
+## being [code][id, kind, level, branch, placed, is_free, evolved, legendary, fused_from][/code] and
+## [code]fused_from[/code] [code]{"a"/"b": [kind, branch]}[/code]. See [method from_wire].
+func to_wire() -> Array:
+	var paid: Dictionary = {}
+	for kind: StringName in _paid_counts:
+		paid[String(kind)] = _paid_counts[kind]
+	var rows: Array = []
+	for record: TowerRecord in _records:
+		var sources: Dictionary = {}
+		for side: String in record.fused_from:
+			var source: Dictionary = record.fused_from[side]
+			sources[side] = [String(source["kind"]), String(source["branch"])]
+		rows.append([record.id, String(record.kind), record.level, String(record.branch), record.placed,
+				record.is_free, record.evolved, record.legendary, sources])
+	return [_next_id, paid, rows]
+
+
+## A reserve rebuilt from [method to_wire] data on [param stats], or [code]null[/code] when the
+## data is damaged (wrong types, unknown tower or branch, repeated id, impossible state).
+static func from_wire(data: Array, stats: TowerStats) -> TowerReserve:
+	if stats == null or data.size() != 3 or not data[0] is int or not data[1] is Dictionary or not data[2] is Array:
+		return null
+	var reserve := TowerReserve.new(stats)
+	reserve._next_id = data[0]
+	var paid: Dictionary = data[1]
+	for kind: Variant in paid:
+		if not kind is String or not reserve._is_normal(StringName(kind)) or not paid[kind] is int or int(paid[kind]) <= 0:
+			return null
+		reserve._paid_counts[StringName(kind)] = paid[kind]
+	var ids: Dictionary = {}
+	for row: Variant in data[2]:
+		var record: TowerRecord = _record_from_wire(row, stats)
+		if record == null or record.id >= reserve._next_id or ids.has(record.id):
+			return null
+		ids[record.id] = true
+		reserve._records.append(record)
+	return reserve
+
+
+## An independent copy: what happens to it never touches this reserve.
+func copy() -> TowerReserve:
+	return TowerReserve.from_wire(to_wire(), _stats)
+
+
+static func _record_from_wire(row: Variant, stats: TowerStats) -> TowerRecord:
+	if not row is Array or row.size() != 9 or not row[0] is int or not row[1] is String or not row[2] is int or not row[3] is String \
+			or not row[4] is bool or not row[5] is bool or not row[6] is bool or not row[7] is bool or not row[8] is Dictionary:
+		return null
+	var record := TowerRecord.new()
+	record.id = row[0]
+	record.kind = StringName(row[1])
+	record.level = row[2]
+	record.branch = StringName(row[3])
+	record.placed = row[4]
+	record.is_free = row[5]
+	record.evolved = row[6]
+	record.legendary = row[7]
+	var def: TowerDef = stats.def_of(record.kind)
+	if def == null or def.legendary != record.legendary or record.id <= 0 or record.level < 1 or record.level > TowerRecord.MAX_LEVEL:
+		return null
+	if record.legendary:
+		if record.level != TowerRecord.MAX_LEVEL or record.branch != &"" or record.evolved:
+			return null
+	elif record.branch != &"":
+		if record.level == 1 or not stats.branch_ids(record.kind).has(record.branch):
+			return null
+	elif record.level > 1 and not stats.branch_ids(record.kind).is_empty():
+		return null
+	if record.evolved and (record.level != TowerRecord.MAX_LEVEL or not def.has_evolution(record.branch)):
+		return null
+	var sources: Dictionary = row[8]
+	if not record.legendary and not sources.is_empty():
+		return null
+	for side: Variant in sources:
+		var source: Variant = sources[side]
+		if not side is String or (side != "a" and side != "b") or not source is Array or source.size() != 2 \
+				or not source[0] is String or not source[1] is String:
+			return null
+		var kind := StringName(source[0])
+		var branch := StringName(source[1])
+		if stats.def_of(kind) == null or stats.is_legendary(kind) or (branch != &"" and not stats.branch_ids(kind).has(branch)):
+			return null
+		record.fused_from[side] = {"kind": kind, "branch": branch}
+	return record
+
+
 ## Every owned tower, placed or not, in purchase order.
 func records() -> Array[TowerRecord]:
 	return _records.duplicate()
