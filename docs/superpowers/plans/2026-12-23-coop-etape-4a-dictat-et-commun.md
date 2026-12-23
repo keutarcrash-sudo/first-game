@@ -33,6 +33,7 @@
   - Ils ne tournent que si l'hôte a laissé le compte à rebours activé dans le salon (`LobbyState.countdown_enabled`, déjà envoyé à tous).
   - Le choix des cartes et le trésor gardent leur délai de 60 s de l'étape 3 (`choice_timeout_seconds`), sans affichage nouveau.
   - Chaque passage dans `MAP`, `PLACE` (magasin ou repos) ou `BUILD` relance le compte à rebours de cet écran depuis le début.
+  - Exception (décidée pendant la construction) : avec un compte à rebours, « Retour à la carte » depuis un repos n'est possible qu'**une fois** entre deux vagues ; ensuite le repos se termine. Sinon l'hôte pourrait relancer les comptes à rebours sans fin.
 - **À zéro**, l'hôte applique le choix par défaut :
   - carte en mode choix → un lieu atteignable **tiré au sort** par l'hôte (`_rng`) ;
   - carte en consultation → « C'est parti ! » ;
