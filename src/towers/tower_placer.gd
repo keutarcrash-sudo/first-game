@@ -485,6 +485,11 @@ func tower_stats() -> TowerStats:
 	return _stats
 
 
+## The arena given to [method setup].
+func field_rect() -> Rect2:
+	return _field_rect
+
+
 ## True if a tower of body radius [param radius] can stand at [param spot] now (inside the arena,
 ## clear of the crystal and of the placed towers).
 func is_spot_free(spot: Vector2, radius: float) -> bool:

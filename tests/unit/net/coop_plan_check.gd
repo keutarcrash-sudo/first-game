@@ -248,6 +248,9 @@ func _run() -> String:
 	if _host.plans().has(b) or _host.plans().size() != 2:
 		return "the leaver's plan is gone: %s" % str(_host.plans().keys())
 
+	var reserved: String = _guest_evolution(a, stats)
+	if not reserved.is_empty():
+		return reserved
 	var failed: String = await _resolutions(guest_a, a)
 	if not failed.is_empty():
 		return failed
@@ -278,6 +281,35 @@ func _run() -> String:
 	if _state.phase != GameState.Phase.COMBAT or _state.gold != 200 or _resolved_count() != 0:
 		return "Dictat pur: the countdown starts the wave (%d, %d)" % [_state.phase, gold]
 	return ""
+
+
+## An evolution reserved to a specialization is ready when any connected player plays it.
+func _guest_evolution(guest_id: int, stats: TowerStats) -> String:
+	for def: TowerDef in stats.defs():
+		for branch: StringName in def.branch_ids():
+			var spec: StringName = def.requirement_spec(branch)
+			if spec == &"":
+				continue
+			var record := TowerRecord.new()
+			record.kind = def.id
+			record.branch = branch
+			record.level = TowerRecord.MAX_LEVEL
+			var modifiers: PlayerModifiers = _mains[0].get("_modifiers")
+			if not def.requirement_item(branch).is_empty():
+				modifiers.note_team_item(def.requirement_item(branch))
+			else:
+				modifiers.note_team_card(def.requirement_card(branch))
+			(_mains[0].get("_hud") as CrystalHud).upgrade_panel().set_hero_spec(&"nobody")
+			var guest: Dictionary = (_host.get("_guests") as Dictionary)[guest_id]
+			var own: String = guest["spec_id"]
+			guest["spec_id"] = "nobody"
+			if _host.team_evolution_status(record) != EvolutionRules.OTHER_HERO:
+				return "nobody plays %s: %s" % [spec, _host.team_evolution_status(record)]
+			guest["spec_id"] = String(spec)
+			var status: StringName = _host.team_evolution_status(record)
+			guest["spec_id"] = own
+			return "" if status == EvolutionRules.READY else "a guest's evolution: %s" % status
+	return "setup: no reserved evolution"
 
 
 func _resolved_count() -> int:

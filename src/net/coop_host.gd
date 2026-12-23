@@ -143,6 +143,9 @@ var _shop_args: Array = []  # The `shop_shown` arguments while the voted shop is
 var _ballots := BallotBox.new()  # The shop's vote.
 var _plan_box := PlanBox.new()  # Démocrachie: the tower plans of the BUILD screen.
 var _plans_offered := false  # The world gave a reserve, the modifiers and the tower values.
+var _team_modifiers: PlayerModifiers  # The host's: what the team owns (towers are shared).
+var _tower_stats: TowerStats
+var _host_evolution_status: Callable  # Callable(TowerRecord) -> StringName, with the host's hero.
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
@@ -220,7 +223,11 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	var tower_stats := world.get("tower_stats") as TowerStats
 	_plans_offered = reserve != null and modifiers != null and tower_stats != null
 	if _plans_offered:
-		_plan_box.setup(reserve, modifiers, tower_stats, world.get("evolution_status", Callable()))
+		_team_modifiers = modifiers
+		_tower_stats = tower_stats
+		_host_evolution_status = world.get("evolution_status", Callable())
+		_plan_box.setup(reserve, modifiers, tower_stats, team_evolution_status,
+				_placer.field_rect() if _placer != null else Rect2())
 	var colors: Variant = world.get("team_colors")
 	_team_colors = colors if colors is PackedColorArray else NetConfig.default_team_colors()
 	for player: Dictionary in players:
@@ -460,6 +467,31 @@ func take_plans() -> Dictionary:
 ## Démocrachie: tells the guests what the plans did ([code]plan_resolved(summary)[/code]).
 func announce_plan_resolved(summary: String) -> void:
 	_send_event(&"plan_resolved", [summary])
+
+
+## Démocrachie: the towers belong to the team, so [constant EvolutionRules.READY] when the hero of
+## any connected player (host or guest) may evolve [param record] with the team's items and cards or
+## his own; else what the host's own hero gets ([param world] [code]evolution_status[/code]).
+func team_evolution_status(record: TowerRecord) -> StringName:
+	var status: StringName = EvolutionRules.MISSING
+	if _host_evolution_status.is_valid():
+		status = _host_evolution_status.call(record)
+	if status == EvolutionRules.READY or _tower_stats == null:
+		return status
+	var def: TowerDef = _tower_stats.def_of(record.kind)
+	if def == null:
+		return status
+	for peer_id: int in _guests:
+		var hero := _guests[peer_id]["hero"] as Hero
+		var own: PlayerModifiers = hero.modifiers() if is_instance_valid(hero) else null
+		var has_item: Callable = func(id: String) -> bool:
+			return _team_modifiers.team_owns_item(id) or (own != null and own.owns_item(id))
+		var has_card: Callable = func(id: String) -> bool:
+			return _team_modifiers.team_has_card(id) or (own != null and own.stacks_of(id) > 0)
+		if EvolutionRules.status(record, def, has_item, has_card, def.requirement_spec(record.branch),
+				StringName(_guests[peer_id]["spec_id"])) == EvolutionRules.READY:
+			return EvolutionRules.READY
+	return status
 
 
 ## The host is (or is no longer) ready. Ignored outside a screen awaiting « Prêt ».

@@ -9,7 +9,9 @@ var _reserve: TowerReserve
 var _modifiers: PlayerModifiers
 var _stats: TowerStats
 var _evolution_status: Callable  # Callable(TowerRecord) -> StringName (EvolutionRules), optional.
+var _field: Rect2  # The arena; without size, spots are not checked.
 var _plans: Dictionary = {}  # peer_id -> TowerPlan
+var _levels: Dictionary = {}  # Record id -> level, of the reserve as last offered.
 var _ids: Dictionary = {}  # Record id -> kind, of the reserve as last offered.
 var _unlocked: PackedStringArray = []
 var _evolvable: Array = []
@@ -17,8 +19,11 @@ var _fusions: Array = []  # [a, b, legendary_id], a < b.
 
 
 ## Gives the box the host's [param reserve], [param modifiers], [param stats] and how to tell
-## whether a tower may evolve ([param evolution_status]).
-func setup(reserve: TowerReserve, modifiers: PlayerModifiers, stats: TowerStats, evolution_status: Callable) -> void:
+## whether a tower may evolve ([param evolution_status]). A plan with a spot outside
+## [param field] (the arena) is refused.
+func setup(reserve: TowerReserve, modifiers: PlayerModifiers, stats: TowerStats, evolution_status: Callable,
+		field: Rect2 = Rect2()) -> void:
+	_field = field
 	_reserve = reserve
 	_modifiers = modifiers
 	_stats = stats
@@ -80,8 +85,15 @@ func _is_offered(plan: TowerPlan) -> bool:
 			return false
 	for article: String in plan.ups:
 		var up: Dictionary = TowerPlan.parse_up(article)
-		if not _ids.has(up["id"]) or (up["branch"] != &"" and not _stats.branch_ids(_ids[up["id"]]).has(up["branch"])):
+		if not _ids.has(up["id"]):
 			return false
+		# A branch is chosen at level 1 only: level 3 is written « up:<id>: ».
+		if up["branch"] != &"" and (_levels[up["id"]] != 1 or not _stats.branch_ids(_ids[up["id"]]).has(up["branch"])):
+			return false
+	if _field.has_area():
+		for spot: Vector2 in plan.spots.values():
+			if not _field.has_point(spot):
+				return false
 	for id: int in plan.evolves:
 		if not _evolvable.has(id):
 			return false
@@ -99,6 +111,7 @@ func _is_offered(plan: TowerPlan) -> bool:
 ## evolved, and ignore the distance.
 func _refresh_offer() -> void:
 	_ids.clear()
+	_levels.clear()
 	_unlocked = []
 	for kind: StringName in _modifiers.unlocked_towers():
 		_unlocked.append(String(kind))
@@ -107,6 +120,7 @@ func _refresh_offer() -> void:
 	var probes: Array[TowerRecord] = []  # One per tower and possible branch.
 	for record: TowerRecord in _reserve.records():
 		_ids[record.id] = record.kind
+		_levels[record.id] = record.level
 		var branches: Array[StringName] = [record.branch]
 		if record.level == 1 and not record.legendary:
 			branches = _stats.branch_ids(record.kind)

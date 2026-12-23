@@ -221,6 +221,33 @@ func _run() -> String:
 	if _state.gold != 0 or _reserve.records().size() != 1 or first.level != 1 or not first.placed:
 		return "an empty pot: %s" % result
 
+	# A spot off the field: the plan is refused when it arrives; resolved anyway, the tower is placed.
+	_world(100)
+	first = _reserve.add_free(&"cannon")
+	var guard := PlanBox.new()
+	guard.setup(_reserve, _modifiers, _stats, Callable(), FIELD)
+	guard.begin([1] as Array[int])
+	guard.args(1, 100)
+	for away: Vector2 in [Vector2(1e30, 0), Vector2(-5000, 300)]:
+		if guard.cast(1, _plan({}, {one: away}).to_wire()):
+			return "a spot off the field is refused: %s" % away
+		_placer.return_all_towers()
+		result = _resolve([_plan({}, {one: away})])
+		if not first.placed or not FIELD.has_point(_at(first)):
+			return "a spot off the field still places the tower: %s at %s" % [result, _at(first)]
+
+	# One branch per tower, one level per article, level 3 written « up:<id>: » only.
+	var other: StringName = _stats.branch_ids(&"cannon")[1]
+	for ups: Dictionary in [{TowerPlan.up_article(first.id, branch): 2}, {TowerPlan.up_article(first.id, &""): 2},
+			{TowerPlan.up_article(first.id, branch): 1, TowerPlan.up_article(first.id, other): 1}]:
+		if TowerPlan.from_wire(_plan({}, {}, ups).to_wire()) != null:
+			return "too many upgrades in one plan: %s" % ups
+	_reserve.try_upgrade(first, branch, 100000, 1.0)
+	guard.args(2, 100000)
+	if guard.cast(1, _plan({}, {}, {TowerPlan.up_article(first.id, branch): 1}).to_wire()) \
+			or not guard.cast(1, _plan({}, {}, {TowerPlan.up_article(first.id, &""): 1}).to_wire()):
+		return "level 3 is written without a branch"
+
 	# A locked kind is never bought, an empty plan set buys nothing.
 	_world(500)
 	result = _resolve([_plan({"flamethrower": 1})])

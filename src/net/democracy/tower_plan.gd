@@ -17,7 +17,7 @@ const _NO_LIMIT := 1 << 60
 
 ## Tower kind (String) -> number of copies to buy.
 var buys: Dictionary = {}
-## [method up_article] -> number of levels.
+## [method up_article] -> number of levels (always 1).
 var ups: Dictionary = {}
 ## Ids of the records to evolve.
 var evolves: Array[int] = []
@@ -122,9 +122,16 @@ static func from_wire(data: Array) -> TowerPlan:
 		if not _is_text(kind) or (kind as String).contains(":") or not _is_count(data[0][kind], MajorityVote.MAX_COPIES):
 			return null
 		plan.buys[kind] = data[0][kind]
+	# One level per article (level 2 names its branch, level 3 is « up:<id>: ») and one branch per tower.
+	var branched: Dictionary = {}  # Record id -> true.
 	for article: Variant in data[1]:
-		if not _is_text(article) or parse_up(article).is_empty() or not _is_count(data[1][article], TowerRecord.MAX_LEVEL - 1):
+		if not _is_text(article) or parse_up(article).is_empty() or not _is_count(data[1][article], 1):
 			return null
+		var up: Dictionary = parse_up(article)
+		if up["branch"] != &"":
+			if branched.has(up["id"]):
+				return null
+			branched[up["id"]] = true
 		plan.ups[article] = data[1][article]
 	for id: Variant in data[2]:
 		if not id is int or id <= 0 or plan.evolves.has(id):

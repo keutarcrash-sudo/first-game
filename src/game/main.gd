@@ -1191,10 +1191,11 @@ func _resolve_plans() -> void:
 		return
 	var plans: Dictionary = _coop_host.take_plans()
 	if plans.is_empty():
+		_cycle.request_next_wave()  # Nothing to resolve: never a stuck screen.
 		return
 	_hud.upgrade_panel().close()  # Its tower may be fused away.
 	var result: Dictionary = BuildResolver.resolve(plans, _reserve, _placer, _state, _modifiers, _crystal,
-			_coop_rules, _rng, _hud.upgrade_panel().evolution_status)
+			_coop_rules, _rng, _coop_host.team_evolution_status)
 	_hud.show_banner(result["summary"])
 	_coop_host.announce_plan_resolved(result["summary"])
 	_cycle.request_next_wave()

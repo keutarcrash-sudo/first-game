@@ -122,7 +122,7 @@ static func _upgrade(order: Array[Dictionary], labels: Dictionary, stats: TowerS
 			if up.is_empty() or (up["branch"] != &"") != branches:
 				continue
 			var record: TowerRecord = _record(reserve, up["id"])
-			if record == null:
+			if record == null or (branches and record.level != 1):
 				continue
 			var price: int = reserve.try_upgrade(record, up["branch"], state.gold, modifiers.upgrade_cost_factor())
 			if price < 0:
@@ -134,7 +134,8 @@ static func _upgrade(order: Array[Dictionary], labels: Dictionary, stats: TowerS
 	return upgraded
 
 
-## Places every tower waiting in the reserve, in the order of the labels; returns how many.
+## Places every tower waiting in the reserve, in the order of the labels; returns how many. A mean
+## outside the arena is brought back into it; with no free spot around it, the crystal's is tried.
 static func _place(plans: Dictionary, labels: Dictionary, stats: TowerStats, reserve: TowerReserve,
 		placer: TowerPlacer, crystal: Crystal, rules: CoopRules) -> int:
 	var waiting: Array[TowerRecord] = reserve.available()
@@ -146,13 +147,16 @@ static func _place(plans: Dictionary, labels: Dictionary, stats: TowerStats, res
 		for plan: TowerPlan in plans.values():
 			if plan.spots.has(labels[record.id]):
 				points.append(plan.spots[labels[record.id]])
+		var field: Rect2 = placer.field_rect()
 		var target: Vector2 = PlacementAverage.mean(points)
-		if not target.is_finite():
-			target = crystal.global_position
+		target = target.clamp(field.position, field.end) if target.is_finite() else crystal.global_position
 		var radius: float = stats.radius_of(record.kind)
-		var spot: Vector2 = PlacementAverage.nearest_valid(target, radius,
-				func(at: Vector2) -> bool: return placer.is_spot_free(at, radius),
+		var free: Callable = func(at: Vector2) -> bool: return placer.is_spot_free(at, radius)
+		var spot: Vector2 = PlacementAverage.nearest_valid(target, radius, free,
 				rules.placement_search_step, rules.placement_search_max)
+		if not spot.is_finite():
+			spot = PlacementAverage.nearest_valid(crystal.global_position, radius, free,
+					rules.placement_search_step, rules.placement_search_max)
 		if placer.place_record_at(record, spot):
 			placed += 1
 		else:
