@@ -132,7 +132,7 @@ var _gold_fx: GoldPickupFx
 var _designator: TargetDesignator  # The enemy designation (host clicks and, in co-op, the guests').
 var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
-var _coop_rules: CoopRules  # Loaded the first time a co-op host starts (never in solo).
+var _coop_rules: CoopRules  # Loaded when a co-op game starts, host or guest (never in solo).
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
 @onready var _towers: Node2D = $Towers
@@ -1147,6 +1147,7 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	_coop_host = CoopHost.new()
 	add_child(_coop_host)
 	_impact.set_hitstop_enabled(false)  # A slowed host would slow every guest's game.
+	_add_battle_grid()
 	if _card_pool != null:
 		_set_team_stacks(_card_pool)  # The host's own offers see what guests took for the team.
 	_coop_host.setup({
@@ -1199,6 +1200,16 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	_coop_host.respawn_paid.connect(_on_respawn_paid)
 	_hud.set_pot_label(true)
 	return _coop_host
+
+
+## Co-op, host and guest: the build grid, above the floor and the decor and under everything else
+## (the path view, the announced attacks, the towers and the heroes).
+func _add_battle_grid() -> void:
+	var grid := BattleGrid.new()
+	grid.name = "BattleGrid"
+	add_child(grid)
+	move_child(grid, _path_view.get_index())
+	grid.setup(_field_rect, _coop_rules.grid_cell_size, _state)
 
 
 ## Starts the co-op guest mode (étape 2a) for the local peer [param local_peer_id], playing the hero
@@ -1258,6 +1269,12 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id, players, _team_colors)
 	view.set_crystal(_crystal)
 	view.path_changed.connect(_on_guest_path_changed)
+	if _coop_rules == null:
+		_coop_rules = CoopRules.load_from(COOP_RULES_PATH)
+	if _coop_rules != null:
+		_add_battle_grid()
+	else:
+		push_error("Main: the co-op rules could not be loaded (%s): no build grid for this guest." % COOP_RULES_PATH)
 	var banner := GuestBanner.new()
 	add_child(banner)
 	banner.setup(_state)
