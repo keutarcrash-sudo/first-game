@@ -5,7 +5,9 @@
 ## dimmed; a one-line tooltip on hover; the next wave's preview in a corner and
 ## « Monde X » as title. In choosing mode the reachable places blink and a click
 ## on one enters it ([signal place_chosen]); in consultation mode a « C'est parti ! »
-## button closes it ([signal closed]). Owns no game state: it reads the [WorldRun].
+## button closes it ([signal closed]). A co-op guest sees it read only ([method open_read_only]),
+## with the host's hovered place circled ([method set_highlight]). Owns no game state: it reads
+## the [WorldRun].
 class_name WorldMapScreen
 extends CanvasLayer
 
@@ -14,7 +16,15 @@ extends CanvasLayer
 signal place_chosen(index: int)
 ## Emitted in consultation mode when the player clicks « C'est parti ! ». The screen hides itself first.
 signal closed
+## The mouse entered a place, or left it ([param index] = -1). [param index] counts every place of
+## the map, column after column from the left, top to bottom ([method set_highlight] reads the same).
+## Never emitted by a read-only screen.
+signal place_hovered(index: int)
 
+const WAITING_TEXT := "L'hôte choisit…"
+const WAITING_TOP := 88.0
+const HIGHLIGHT_GAP := 13.0
+const HIGHLIGHT_WIDTH := 5.0
 const PLACE_RADIUS := 26.0
 const START_RADIUS := 14.0
 const MAP_SIDE_MARGIN := 120.0
@@ -71,6 +81,10 @@ var _title_label: Label
 var _preview_label: Label
 var _hint_label: Label
 var _go_button: Button
+var _waiting_label: Label
+var _read_only := false
+var _highlight := -1  # Place circled for a guest (flat index, see [signal place_hovered]).
+var _highlight_color := Color.WHITE
 
 
 func _init() -> void:
@@ -105,6 +119,13 @@ func _ready() -> void:
 	_title_label.offset_top = FOOTER_MARGIN
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(_title_label)
+	_waiting_label = _make_label(HINT_FONT_SIZE, HINT_COLOR)
+	_waiting_label.text = WAITING_TEXT
+	_waiting_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_waiting_label.offset_top = WAITING_TOP
+	_waiting_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_waiting_label.visible = false
+	root.add_child(_waiting_label)
 	_preview_label = _make_label(PREVIEW_FONT_SIZE, PREVIEW_COLOR)
 	_preview_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_preview_label.offset_left = FOOTER_MARGIN
@@ -149,7 +170,28 @@ func _process(_delta: float) -> void:
 ## [param rest_tooltip] is the rest places' tooltip (built by the caller, with the
 ## current hit points); empty = the generic line. The screen must be in the tree.
 func open(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: String = "") -> void:
+	_show(run, preview_text, choosing, rest_tooltip, false)
+
+
+## Shows the map to a co-op guest: nothing blinks or can be clicked, no « C'est parti ! », and
+## « L'hôte choisit… » under the title. Closed with [method close].
+func open_read_only(run: WorldRun, preview_text: String, rest_tooltip: String) -> void:
+	_show(run, preview_text, false, rest_tooltip, true)
+
+
+## Circles place [param index] (see [signal place_hovered]) in [param color]; an index with no
+## place (-1) circles nothing.
+func set_highlight(index: int, color: Color) -> void:
+	_highlight = index if index >= 0 and index < _button_places.size() else -1
+	_highlight_color = color
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
+func _show(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: String, read_only: bool) -> void:
 	_run = run
+	_read_only = read_only
+	_highlight = -1
 	_rest_tooltip = rest_tooltip
 	_choosing = choosing
 	_reachable = run.reachable() if choosing else PackedInt32Array()
@@ -158,7 +200,8 @@ func open(run: WorldRun, preview_text: String, choosing: bool, rest_tooltip: Str
 	_title_label.text = "Monde %d" % run.world
 	_preview_label.text = "Prochaine — %s" % preview_text
 	_hint_label.visible = choosing
-	_go_button.visible = not choosing
+	_go_button.visible = not choosing and not read_only
+	_waiting_label.visible = read_only
 	_rebuild_buttons()
 	visible = true
 	set_process(choosing)
@@ -274,6 +317,9 @@ func _draw_map() -> void:
 	for column: int in map.columns.size():
 		for index: int in map.size_of(column):
 			_draw_place(column, index)
+	if _highlight >= 0:
+		var place: Vector2i = _button_places[_highlight]
+		_canvas.draw_arc(_place_position(place.x, place.y), PLACE_RADIUS + HIGHLIGHT_GAP, 0.0, TAU, ARC_POINTS, _highlight_color, HIGHLIGHT_WIDTH, true)
 
 
 func _draw_link(from: Vector2, to: Vector2, travelled: bool, dimmed: bool) -> void:
@@ -387,7 +433,11 @@ func _on_place_hovered(place: Vector2i, entered: bool) -> void:
 		_hovered = place
 	elif _hovered == place:
 		_hovered = Vector2i(-1, -1)
+	else:
+		return  # Already over another place.
 	_canvas.queue_redraw()
+	if not _read_only:
+		place_hovered.emit(_button_places.find(_hovered))
 
 
 func _on_place_pressed(place: Vector2i) -> void:

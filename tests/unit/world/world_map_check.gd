@@ -84,6 +84,48 @@ func _run() -> String:
 			"weights": { "shop": 40, "treasure": 30 },
 			"min_shops_per_path": 2, "max_same_in_a_row": 2, "max_tries": 50 }, "test") != null:
 		return "missing weight is refused"
+	return _check_wire(generator)
+
+
+## Wire round trip (coop 4a): the guest rebuilds the host's map; damaged data gives null.
+func _check_wire(generator: WorldMapGenerator) -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	var map: WorldMap = generator.generate(rng)
+	var wire: Array = map.to_wire()
+	var copy: WorldMap = WorldMap.from_wire(bytes_to_var(var_to_bytes(wire)) as Array)
+	if copy == null or not _same(map, copy):
+		return "wire: round trip gives the same map"
+	var bad: Array[String] = ["unknown type", "type not a text", "link out of the next column", "negative link",
+		"link from the last column", "empty column", "column not a list", "place too short", "links not a list",
+		"same link twice"]
+	for case: String in bad:
+		var data: Array = map.to_wire()
+		match case:
+			"unknown type":
+				data[0][0][0] = "boss"
+			"type not a text":
+				data[0][0][0] = 3
+			"link out of the next column":
+				data[0][0][1] = PackedInt32Array([map.size_of(1)])
+			"negative link":
+				data[0][0][1] = PackedInt32Array([-1])
+			"link from the last column":
+				data[COLUMNS - 1][0][1] = PackedInt32Array([0])
+			"empty column":
+				data[3] = []
+			"column not a list":
+				data[3] = 7
+			"place too short":
+				data[0][0] = ["shop"]
+			"links not a list":
+				data[0][0][1] = "0"
+			"same link twice":
+				data[0][0][1] = PackedInt32Array([0, 0])
+		if WorldMap.from_wire(data) != null:
+			return "wire: refuses %s" % case
+	if WorldMap.from_wire([]) != null:
+		return "wire: refuses an empty map"
 	return ""
 
 

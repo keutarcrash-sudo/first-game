@@ -83,6 +83,8 @@ const RESPAWN_FRACTION := 0.5
 const RESPAWN_GAP := 10.0
 ## Seconds between two `[coop] tick` log lines (read by the browser test).
 const LOG_INTERVAL := 2.0
+## Minimum milliseconds between two `map_hover` events (10 per second).
+const MAP_HOVER_MIN_MS := 100
 ## Most entries (other than hits) of one effects batch.
 const MAX_FX_ENTRIES := 256
 ## Milliseconds between two repeats of a lasting tower state (a lost packet shows again).
@@ -120,6 +122,10 @@ var _countdown := PhaseCountdown.new()
 var _countdown_rules: CoopRules
 var _countdown_enabled := false
 var _countdown_label: CountdownLabel  # The host's own number (optional).
+var _map_args: Array = []  # The `map_shown` arguments while the map is open, [] otherwise.
+var _hover_wanted := -1  # Place the host hovers on that map (-1: none).
+var _hover_sent := -1  # Last value sent to the guests.
+var _hover_ms: int = -MAP_HOVER_MIN_MS
 var _ready_board := ReadyBoard.new()
 var _ready_kind: StringName = &""  # The screen awaiting « Prêt », empty: none.
 var _ready_seq := 0  # Number of the latest screen awaiting « Prêt »: a guest's click carries it.
@@ -346,12 +352,41 @@ func announce_path(path: CrystalPath) -> void:
 	_send_event(&"path_set", [_last_path])
 
 
+## The host's map is shown (coop 4a): the guests open it read only. Kept to be sent again to a
+## guest who arrives or resyncs while it is open.
+func announce_map(run: WorldRun, preview: String, choosing: bool) -> void:
+	_map_args = [run.map.to_wire(), run.to_wire(), preview, choosing]
+	_hover_wanted = -1
+	_hover_sent = -1
+	_send_event(&"map_shown", _map_args)
+
+
+## The host hovers place [param index] of the open map (-1: none, see
+## [signal WorldMapScreen.place_hovered]). Sent at most 10 times a second; the last value always is.
+func announce_map_hover(index: int) -> void:
+	if _map_args.is_empty():
+		return
+	_hover_wanted = index
+	_flush_map_hover()
+
+
+## The map is not shown any more: the guests close theirs. Nothing when none was open.
+func announce_map_closed() -> void:
+	if _map_args.is_empty():
+		return
+	_map_args = []
+	_hover_wanted = -1
+	_hover_sent = -1
+	_send_event(&"map_closed", [])
+
+
 ## Ends the run for every guest: [param victory] and the current wave number. Sent once.
 func announce_run_end(victory: bool) -> void:
 	if _ended:
 		return
 	_ended = true
 	stop_countdown()
+	announce_map_closed()
 	_result_victory = victory
 	_result_wave = _state.wave_number
 	_send_event(&"run_ended", [victory, _result_wave])
@@ -400,6 +435,7 @@ func _process(delta: float) -> void:
 		print("[coop] countdown_expired kind=%s" % kind)
 		countdown_expired.emit(kind)  # May start the next screen's countdown.
 	_update_countdown_label()
+	_flush_map_hover()
 	_log_elapsed += delta
 	_update_tags()
 	if _log_elapsed >= LOG_INTERVAL:
@@ -450,6 +486,14 @@ func _on_all_became_ready() -> void:
 	_publish_ready()  # « 2/2 » is seen before the next screen.
 	print("[coop] all_ready kind=%s" % kind)
 	all_ready.emit(kind)  # May start the next screen.
+
+
+func _flush_map_hover() -> void:
+	if _map_args.is_empty() or _hover_wanted == _hover_sent or _now_ms() - _hover_ms < MAP_HOVER_MIN_MS:
+		return
+	_hover_sent = _hover_wanted
+	_hover_ms = _now_ms()
+	_send_event(&"map_hover", [_hover_sent])
 
 
 func _update_countdown_label() -> void:
@@ -652,7 +696,8 @@ func _on_guest_resync(peer_id: int) -> void:
 	print("[coop] resync peer=%d" % peer_id)
 
 
-## Sends one guest the path, the towers, the coins and the announced zones as they are now.
+## Sends one guest the open map, the path, the towers, the coins and the announced zones as they are
+## now.
 func _send_world_to(peer_id: int) -> void:
 	var caster: AbilityCaster = _caster_of(hero_of(peer_id))
 	if caster != null:
@@ -660,6 +705,9 @@ func _send_world_to(peer_id: int) -> void:
 			if caster.is_unlocked(slot):
 				_event.rpc_id(peer_id, &"ability_unlocked", [peer_id, slot])
 	_event.rpc_id(peer_id, &"ready_count", _ready_args())
+	if not _map_args.is_empty():
+		_event.rpc_id(peer_id, &"map_shown", _map_args)
+		_event.rpc_id(peer_id, &"map_hover", [_hover_sent])
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:

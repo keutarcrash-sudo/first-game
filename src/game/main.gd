@@ -134,6 +134,7 @@ var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour o
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
 var _coop_rules: CoopRules  # Loaded when a co-op game starts, host or guest (never in solo).
 var _map_choosing := false  # The map on screen waits for a place (not a consultation).
+var _map_preview := ""  # The open map's preview line (co-op: sent to the guests).
 var _rest_return_used := false  # Co-op with a countdown: « Retour à la carte » already taken since the last combat.
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
@@ -543,6 +544,8 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 		_map_choosing = false  # Until [method _open_map] says so.
 	elif phase == GameState.Phase.COMBAT:
 		_rest_return_used = false
+	if phase != GameState.Phase.MAP and _coop_host != null:
+		_coop_host.announce_map_closed()  # Every way out of the map changes the phase.
 	_sync_countdown()
 	if phase == GameState.Phase.CARD_CHOICE:
 		if _banner_before_cards:
@@ -776,7 +779,10 @@ func _open_map(choosing: bool) -> void:
 	if _world_run.is_final_wave(wave):
 		preview += " — " + FINAL_WAVE_BANNER
 	_map_choosing = choosing
+	_map_preview = preview
 	_map_screen.open(_world_run, preview, choosing, _rest_tooltip())
+	if _coop_host != null:
+		_coop_host.announce_map(_world_run, preview, choosing)
 
 
 ## The rest places' tooltip on the map, with the current hit points (rounded down,
@@ -1296,6 +1302,9 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 		_coop_host.set_ready_button(ready_button)
 	_coop_host.set_countdown(_coop_rules, countdown_enabled)
 	_sync_countdown()  # The opening map may already be on screen.
+	_map_screen.place_hovered.connect(_coop_host.announce_map_hover)
+	if _state.phase == GameState.Phase.MAP and _map_screen.visible:
+		_coop_host.announce_map(_world_run, _map_preview, _map_choosing)
 	_hud.set_pot_label(true)
 	return _coop_host
 
@@ -1339,6 +1348,9 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		var target: Object = (connection["callable"] as Callable).get_object()
 		if target == self or target == _cycle or target == _placer:
 			_state.phase_changed.disconnect(connection["callable"])
+	for map_signal: Signal in [_map_screen.closed, _map_screen.place_chosen]:  # His map is read only.
+		for connection: Dictionary in map_signal.get_connections():
+			map_signal.disconnect(connection["callable"])
 	for card_signal: Signal in [_card_screen.card_chosen, _card_screen.reroll_requested]:  # The guest's screen talks to the host.
 		for connection: Dictionary in card_signal.get_connections():
 			card_signal.disconnect(connection["callable"])
@@ -1389,6 +1401,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		add_child(ready_button)
 		guest.set_ready_button(ready_button)
 	guest.set_players(players)
+	guest.set_map_screen(_map_screen, _world_run.waves_per_world(), _team_colors[0])  # Rank 0: the host.
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)

@@ -51,11 +51,16 @@ func _run() -> String:
 	if state.phase != GameState.Phase.MAP or host.countdown_left() <= 0:
 		return "a countdown already runs on the opening map"
 	host.begin_countdown(&"map")
+	# The guests' map (coop 4a): the opening map, shown before the host node existed, is kept.
+	if (host.get("_map_args") as Array).size() != 4 or (host.get("_map_args") as Array)[3] != false:
+		return "the opening map is announced"
 
 	# Map in consultation: « C'est parti ! ».
 	await _expire()
 	if state.phase != GameState.Phase.BUILD or map_screen.visible:
 		return "consultation map: build at zero"
+	if not (host.get("_map_args") as Array).is_empty():
+		return "leaving the map closes it for the guests"
 	if host.countdown_left() != 45:
 		return "the build phase has its countdown: %d" % host.countdown_left()
 
@@ -71,7 +76,15 @@ func _run() -> String:
 		place["type"] = WorldMap.SHOP
 	state.begin_map()
 	main.call("_open_map", true)
+	if (host.get("_map_args") as Array).is_empty() or (host.get("_map_args") as Array)[3] != true:
+		return "the choosing map is announced"
+	var places: Array = map_screen.get("_buttons")
+	(places[1] as Button).mouse_entered.emit()
+	if host.get("_hover_wanted") != 1:
+		return "the hovered place is announced"
 	await _expire()
+	if not (host.get("_map_args") as Array).is_empty():
+		return "entering a place closes the map for the guests"
 	if state.phase != GameState.Phase.PLACE or run.column != 0 or not run.map.size_of(0) > run.node or map_screen.visible:
 		return "choosing map: a place at zero"
 	if not shop.visible or host.countdown_left() != 45:
@@ -178,6 +191,8 @@ func _run() -> String:
 		back.pressed.emit()
 		if state.phase != GameState.Phase.MAP or run.column != -1 or host.countdown_left() != 45:
 			return "the first return goes back to the map (inter-wave %d)" % wave
+		if (host.get("_map_args") as Array).is_empty() or (host.get("_map_args") as Array)[1][1] != -1:
+			return "the map given back by a rest is announced"
 		main.call("_on_place_chosen", 0)
 		if back.text != "Continuer":
 			return "the second rest offers no return: %s" % back.text

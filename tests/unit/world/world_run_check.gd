@@ -87,4 +87,38 @@ func _run() -> String:
 		return "start_world makes column 0 reachable again"
 	if run.undo_move():
 		return "start_world clears the undo"
+	return _check_wire(map)
+
+
+## Wire round trip (coop 4a): [world, column, node, visited] applied on the guest's run.
+func _check_wire(map: WorldMap) -> String:
+	var run := WorldRun.new(WAVES_PER_WORLD)
+	run.start_world(map)
+	run.world = 3
+	run.move_to(1)
+	run.move_to(1)
+	var wire: Array = run.to_wire()
+	if wire != [3, 1, 1, PackedInt32Array([1, 1])]:
+		return "wire: [world, column, node, visited]: %s" % str(wire)
+	var copy := WorldRun.new(WAVES_PER_WORLD)
+	copy.start_world(map)
+	if not copy.apply_wire(bytes_to_var(var_to_bytes(wire)) as Array):
+		return "wire: apply accepts its own data"
+	if copy.world != 3 or copy.column != 1 or copy.node != 1 or copy.visited != run.visited:
+		return "wire: round trip"
+	if copy.undo_move():
+		return "wire: nothing to undo on a copy"
+	if not copy.apply_wire([1, -1, -1, PackedInt32Array()]) or copy.column != -1:
+		return "wire: the start"
+	var bad: Array = [[], [1, -1, -1], ["1", -1, -1, PackedInt32Array()], [0, -1, -1, PackedInt32Array()],
+		[1, 2, 0, PackedInt32Array([0, 0, 0])], [1, -2, -1, PackedInt32Array()], [1, -1, 0, PackedInt32Array()],
+		[1, 0, 2, PackedInt32Array([2])], [1, 0, -1, PackedInt32Array([0])], [1, 0, 0, PackedInt32Array()],
+		[1, 0, 0, PackedInt32Array([1])], [1, 1, 0, PackedInt32Array([5, 0])], [1, 0, 0, [0]]]
+	for data: Array in bad:
+		if copy.apply_wire(data):
+			return "wire: refuses %s" % str(data)
+	if copy.world != 1 or copy.column != -1:
+		return "wire: a refusal changes nothing"
+	if WorldRun.new(WAVES_PER_WORLD).apply_wire([1, -1, -1, PackedInt32Array()]):
+		return "wire: refused without a map"
 	return ""
