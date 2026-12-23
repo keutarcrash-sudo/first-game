@@ -7,7 +7,7 @@ GODOT=/chemin/vers/godot OUT=/dossier/temporaire tools/coop_test/run.sh [scénar
 ```
 
 Scénarios : `three_browsers` (défaut, salon à 3 joueurs, `THREE_BROWSERS OK`), `wave_together`
-(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`) et `between_waves` (cagnotte, cartes par joueur, trésor, mort qui coûte, fin de partie (F9, export debug) et écran de fin de l'invité avec « Arbre » / retour, `BETWEEN WAVES OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
+(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`) et `between_waves` (cagnotte, cartes par joueur, trésor, mort qui coûte, fin de partie (F9, export debug) et écran de fin de l'invité avec « Arbre » / retour, `BETWEEN WAVES OK`) et `dictat` (coop 4a, export debug, `DICTAT OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
 dans `$OUT`.
 
 Pour l'export seulement, `run.sh` remplace `signaling_url` de `assets/data/net.json` par
@@ -89,3 +89,24 @@ Captures conservées (`production/qa/evidence/coop-etape3-*.png`, échelle 2) : 
 HUD), `invite-cristaux`, `invite-offre-cartes`, `hote-offre-cartes`, `hote-attente`, `invite-offre-relancee`,
 `invite-attente-apres-choix`, `hote-carte-du-monde`, `hote-tresor`, `invite-tresor`, `hote-tresor-attente`,
 `*-retour-paye`, `*-apres-cartes`.
+
+## Étape 4a : Dictat pur et ce qui est commun aux deux modes (scénario `dictat`)
+
+Hôte + 1 invité (pseudos « Alice » et « Bruno »), deux parties à la suite. Export **debug** (`$OUT/debug`) pour le
+raccourci **F7** : sur la carte en mode choix, il entre dans un magasin atteignable.
+
+1. **Compte à rebours activé** : vague 1, cartes, carte en mode choix (`[coop] countdown kind=map left=45` chez l'hôte,
+   `map_shown choosing=true` et `got countdown=` chez l'invité), survol d'un magasin (entouré chez l'invité), F7,
+   achat d'un objet pour l'invité (`shop_give peer=2 item=…`), « Partir », quadrillage en préparation, puis personne ne
+   touche à rien jusqu'à `countdown_expired kind=build` : la vague 2 démarre seule.
+2. **Compte à rebours désactivé** (case du salon décochée) : « Prêt » sur la carte, puis en préparation l'invité clique
+   (« Prêts : 1/2 »), l'hôte clique (`all_ready kind=build`) et la vague démarre. « Prêts : 2/2 » n'est pas capturable :
+   l'hôte l'envoie dans la même image que le masquage du bouton, aucun des deux écrans ne le dessine.
+
+Sortie : `DICTAT OK` (code 0), `DICTAT FAIL: <étape>` (code 1, les deux écrans sont gardés dans `$DEBUG_DIR`, par défaut
+`/tmp/coop-dictat-debug`), code 3 si la carte tirée n'a pas de magasin à côté du départ (`NO SHOP NEXT TO THE START` :
+relancer avec `SKIP_EXPORT=1`). Les positions des cartes d'objets, de « Pour qui ? » et de « Partir » sont en tête du
+script. Captures conservées : `production/qa/evidence/coop-etape4a-{hote,invite}-*.png` (échelle 2).
+
+`between_waves` sort aussi avec le code 3 quand il n'y a pas de trésor à côté du départ : relancer. Lancer les scénarios
+réécrit les captures des étapes précédentes dans `production/qa/evidence/` : `git checkout` celles qu'on ne veut pas changer.

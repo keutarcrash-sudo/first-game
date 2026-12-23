@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exports the game for the Web (threads off), serves it, starts the signaling
-# server and runs a Playwright scenario (three_browsers by default, wave_together or between_waves).
+# server and runs a Playwright scenario (three_browsers by default, wave_together, between_waves or dictat).
 # Usage: GODOT=/path/to/godot OUT=/some/dir tools/coop_test/run.sh [scenario]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -10,9 +10,9 @@ OUT="${OUT:-${TMPDIR:-/tmp}/coop-web}"
 SCENARIO="${1:-three_browsers}"
 if [ ! -f "$HERE/$SCENARIO.js" ]; then echo "Scénario inconnu : $SCENARIO" >&2; exit 1; fi
 # between_waves needs the mode test shortcut F8 (kills the guest's hero: no enemy hurts a hero before wave 3):
-# it runs on a debug export, kept apart in $OUT/debug so the release export of the other scenarios stays.
+# dictat needs F7 (enter a shop). Both run on a debug export, kept apart in $OUT/debug so the release export of the other scenarios stays.
 EXPORT_FLAG="--export-release"
-if [ "$SCENARIO" = "between_waves" ]; then EXPORT_FLAG="--export-debug"; OUT="$OUT/debug"; fi
+if [ "$SCENARIO" = "between_waves" ] || [ "$SCENARIO" = "dictat" ]; then EXPORT_FLAG="--export-debug"; OUT="$OUT/debug"; fi
 mkdir -p "$OUT"
 PIDS=()
 ROOT_PRESET="$REPO/export_presets.cfg"
