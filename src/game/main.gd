@@ -134,6 +134,7 @@ var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour o
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
 var _coop_rules: CoopRules  # Loaded when a co-op game starts, host or guest (never in solo).
 var _map_choosing := false  # The map on screen waits for a place (not a consultation).
+var _rest_return_used := false  # Co-op with a countdown: « Retour à la carte » already taken since the last combat.
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
 @onready var _towers: Node2D = $Towers
@@ -540,6 +541,8 @@ func _ability_unlocked_check(spec_id: String, caster: AbilityCaster) -> Callable
 func _on_phase_changed(phase: GameState.Phase) -> void:
 	if phase == GameState.Phase.MAP:
 		_map_choosing = false  # Until [method _open_map] says so.
+	elif phase == GameState.Phase.COMBAT:
+		_rest_return_used = false
 	_sync_countdown()
 	if phase == GameState.Phase.CARD_CHOICE:
 		if _banner_before_cards:
@@ -830,7 +833,7 @@ func _on_place_chosen(index: int) -> void:
 		_open_treasure()
 	else:
 		var health: HeroHealth = _hero.health()
-		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, _heroes_full(), _crystal_full(), _world_run.choices_before_last_move() > 1)
+		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, _heroes_full(), _crystal_full(), _can_leave_rest_for_map())
 
 
 ## Free items to pick one from; none left: the fallback gold and its banner instead.
@@ -971,18 +974,28 @@ func _on_rest_crystal_chosen() -> void:
 
 ## « Retour à la carte » from a rest where hero and crystal are both full (the
 ## only place offering it: no free peeking at a shop or a treasure). The move is
-## undone and the same choice is shown again.
+## undone and the same choice is shown again. In co-op with a countdown running, once only between
+## two waves: each return would give the screens a whole new countdown.
 func _on_rest_back_requested() -> void:
 	if _state.phase != GameState.Phase.PLACE:
 		return
-	if _world_run.choices_before_last_move() <= 1:
-		_end_place()  # No other place to pick: « Continuer » goes on to the build phase.
+	if not _can_leave_rest_for_map():
+		_end_place()  # No other place to pick, or return already taken: « Continuer » goes on to the build phase.
 		return
+	var counted: bool = _coop_host != null and _coop_host.countdown_left() >= 0
 	if not _world_run.undo_move():
 		_end_place()  # Never expected: leave the place rather than stay stuck on a hidden screen.
 		return
+	if counted:
+		_rest_return_used = true
 	_state.begin_map()
 	_open_map(true)
+
+
+## True when a full rest may give the map back: another place to pick, and the co-op return of
+## this inter-wave not taken yet.
+func _can_leave_rest_for_map() -> bool:
+	return not _rest_return_used and _world_run.choices_before_last_move() > 1
 
 
 ## Co-op host: starts the countdown of the decision screen of the current phase (map, shop or

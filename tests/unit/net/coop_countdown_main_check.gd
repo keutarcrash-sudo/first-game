@@ -111,7 +111,9 @@ func _run() -> String:
 	state.begin_map()
 	main.call("_open_map", true)
 	main.call("_on_place_chosen", 0)
-	if state.phase == GameState.Phase.PLACE and host.countdown_left() != -1:
+	if state.phase != GameState.Phase.PLACE:
+		return "the treasure is a place: phase %d" % state.phase
+	if host.countdown_left() != -1:
 		return "the treasure has no countdown"
 	main.call("_end_place")
 
@@ -131,6 +133,74 @@ func _run() -> String:
 	await _frames()
 	if phases != [int(GameState.Phase.BUILD)] or host.countdown_left() != 45:
 		return "click then zero: one build only: %s" % str(phases)
+
+	# The zero first, then a late click: nothing moves a second time.
+	for place: Dictionary in run.map.columns[0]:
+		place["type"] = WorldMap.SHOP
+	run.start_world(run.map)
+	state.begin_map()
+	main.call("_open_map", false)
+	phases.clear()
+	await _expire()
+	map_screen.closed.emit()  # « C'est parti ! » after the zero.
+	if phases != [int(GameState.Phase.BUILD)] or map_screen.visible:
+		return "zero then « C'est parti ! »: one build only: %s" % str(phases)
+	state.begin_map()
+	main.call("_open_map", true)
+	phases.clear()
+	await _expire()
+	var column: int = run.column
+	var node: int = run.node
+	map_screen.place_chosen.emit(0)  # A click on a place after the zero.
+	if phases != [int(GameState.Phase.PLACE)] or run.column != column or run.node != node:
+		return "zero then a place click: one move only: %s" % str(phases)
+	phases.clear()
+	await _expire()
+	shop.left.emit()  # « Partir » after the zero.
+	main.call("_end_place")
+	if phases != [int(GameState.Phase.BUILD)] or shop.visible or host.countdown_left() != 45:
+		return "zero then « Partir »: one build only: %s" % str(phases)
+
+	# « Retour à la carte » with a countdown: once per inter-wave.
+	var back: Button = rest.get("_back_button")
+	for place: Dictionary in run.map.columns[0]:
+		place["type"] = WorldMap.REST
+	for wave: int in [1, 2]:
+		state.begin_combat(wave)
+		run.start_world(run.map)
+		hero.health().current = hero.health().max_hp
+		crystal.current_hp = crystal.max_hp
+		state.begin_map()
+		main.call("_open_map", true)
+		main.call("_on_place_chosen", 0)
+		if not back.visible or back.text != "Retour à la carte":
+			return "a full rest offers the return (inter-wave %d): %s" % [wave, back.text]
+		back.pressed.emit()
+		if state.phase != GameState.Phase.MAP or run.column != -1 or host.countdown_left() != 45:
+			return "the first return goes back to the map (inter-wave %d)" % wave
+		main.call("_on_place_chosen", 0)
+		if back.text != "Continuer":
+			return "the second rest offers no return: %s" % back.text
+		phases.clear()
+		back.pressed.emit()
+		if phases != [int(GameState.Phase.BUILD)] or rest.visible or run.column != 0:
+			return "the second return is refused, the rest ends: %s" % str(phases)
+
+	# Without a countdown: the return stays unlimited.
+	host.set_countdown(main.get("_coop_rules"), false)
+	state.begin_combat(3)
+	run.start_world(run.map)
+	state.begin_map()
+	main.call("_open_map", true)
+	for turn: int in 3:
+		main.call("_on_place_chosen", 0)
+		if back.text != "Retour à la carte":
+			return "no countdown: the return is offered (turn %d): %s" % [turn, back.text]
+		back.pressed.emit()
+		if state.phase != GameState.Phase.MAP:
+			return "no countdown: back to the map (turn %d)" % turn
+	host.set_countdown(main.get("_coop_rules"), true)
+	main.call("_on_place_chosen", 0)
 
 	# Defeat: the countdown stops.
 	main.call("_lose")
