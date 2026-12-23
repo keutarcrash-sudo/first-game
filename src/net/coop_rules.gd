@@ -1,7 +1,8 @@
 ## Numbers and classifications of the online co-op rules, loaded once from a JSON
 ## file (assets/data/coop.json): the price of a hero's return after a death, the
 ## wait for each player's choice, the countdown of each decision screen, the size of the
-## build grid's cells, and which card/item effect types are team
+## build grid's cells, the search for a free spot of a
+## tower (Démocrachie), and which card/item effect types are team
 ## effects (shared by every player) as opposed to hero effects (personal).
 class_name CoopRules
 extends RefCounted
@@ -16,6 +17,10 @@ var crystal_hp_per_gold: float
 var choice_timeout_seconds: float
 ## Side of a cell of the build grid, in field pixels (above 0).
 var grid_cell_size: float
+## Gap between two search rings for a free tower spot, in field pixels (above 0).
+var placement_search_step: float
+## Furthest distance of that search, in field pixels (above 0).
+var placement_search_max: float
 ## Effect types that act on the whole team (towers, crystal, economy, enemies).
 var team_effect_types: PackedStringArray = PackedStringArray()
 ## Effect types that only act on the hero of the player who took the card or item.
@@ -77,7 +82,7 @@ static func from_dict(data: Variant, source: String) -> CoopRules:
 		push_error("CoopRules: key 'respawn_min_gold' in '%s' must be a number of 0 or more (got %s)." % [source, min_gold])
 		return null
 	rules.respawn_min_gold = roundi(min_gold)
-	for key: String in ["crystal_hp_per_gold", "choice_timeout_seconds", "grid_cell_size"]:
+	for key: String in ["crystal_hp_per_gold", "choice_timeout_seconds", "grid_cell_size", "placement_search_step", "placement_search_max"]:
 		var value: Variant = dict.get(key)
 		if not (value is float or value is int) or value <= 0:
 			push_error("CoopRules: key '%s' in '%s' must be a positive number (got %s)." % [key, source, value])
@@ -85,6 +90,8 @@ static func from_dict(data: Variant, source: String) -> CoopRules:
 	rules.crystal_hp_per_gold = float(dict["crystal_hp_per_gold"])
 	rules.choice_timeout_seconds = float(dict["choice_timeout_seconds"])
 	rules.grid_cell_size = float(dict["grid_cell_size"])
+	rules.placement_search_step = float(dict["placement_search_step"])
+	rules.placement_search_max = float(dict["placement_search_max"])
 	var countdowns: Variant = dict.get("countdown_seconds")
 	if not countdowns is Dictionary:
 		push_error("CoopRules: key 'countdown_seconds' in '%s' must be an object." % source)

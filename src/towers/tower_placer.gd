@@ -480,6 +480,31 @@ func _unhandled_input(event: InputEvent) -> void:
 		_select_next_waiting(record.kind)
 
 
+## The placed towers as [code][position: Vector2, radius: float][/code] pairs, wrecks included
+## (the obstacles of [method PlacementRules.is_spot_valid]).
+func occupied_spots() -> Array:
+	var spots: Array = []
+	for child: Node in _towers.get_children():
+		var tower := child as Tower
+		spots.append([tower.position, tower.radius])
+	return spots
+
+
+## Places [param record], a tower waiting in the reserve, at [param spot] without paying.
+## Returns false, changing nothing, for a record that is not in the reserve or already placed,
+## or an invalid spot.
+func place_record_at(record: TowerRecord, spot: Vector2) -> bool:
+	if record == null or record.placed or not _reserve.records().has(record):
+		return false
+	if _stats.def_of(record.kind) == null or not _is_spot_valid(spot, _stats.radius_of(record.kind)):
+		return false
+	_place(record, spot)
+	_reserve.mark_placed(record)
+	if record == _selected_record:
+		_select_next_waiting(record.kind)
+	return true
+
+
 ## Rebuilds the behaviour giving the preview ring its range: the selected reserve tower,
 ## or a new level 1 tower of the selected kind. The record is shared, so an upgrade of the
 ## selected tower shows at once; cards and items are read live.
@@ -522,17 +547,7 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 
 ## A spot is valid when the tower body is fully inside the arena and overlaps neither the crystal nor a placed tower.
 func _is_spot_valid(spot: Vector2, radius: float) -> bool:
-	if not _field_rect.grow(-radius).has_point(spot):
-		return false
-	var crystal_gap: float = _crystal.radius + radius
-	if spot.distance_squared_to(_crystal.global_position) < crystal_gap * crystal_gap:
-		return false
-	for i: int in _towers.get_child_count():
-		var tower := _towers.get_child(i) as Tower
-		var tower_gap: float = tower.radius + radius
-		if spot.distance_squared_to(tower.position) < tower_gap * tower_gap:
-			return false
-	return true
+	return PlacementRules.is_spot_valid(spot, radius, _field_rect, _crystal.global_position, _crystal.radius, occupied_spots())
 
 
 ## Reports once per kind that a tower image was not given; the tower is then placed without its visual.

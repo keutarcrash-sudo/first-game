@@ -58,6 +58,8 @@ func _run() -> String:
 		return "unknown countdown kind gives 0"
 	if not is_equal_approx(rules.grid_cell_size, 200.0):
 		return "grid cell size"
+	if not is_equal_approx(rules.placement_search_step, 20.0) or not is_equal_approx(rules.placement_search_max, 600.0):
+		return "placement search"
 	if not rules.is_team_effect("tower_cost_mult") or rules.is_team_effect("damage_bonus"):
 		return "is_team_effect"
 	if rules.is_team_effect("some_unknown_effect"):
@@ -129,6 +131,16 @@ func _run() -> String:
 	data.erase("grid_cell_size")
 	if CoopRules.from_dict(data, "mem") != null:
 		return "missing grid_cell_size rejected"
+	for key: String in ["placement_search_step", "placement_search_max"]:
+		for bad: Variant in [0, -20, "20"]:
+			data = _valid()
+			data[key] = bad
+			if CoopRules.from_dict(data, "mem") != null:
+				return "%s of %s rejected" % [key, bad]
+		data = _valid()
+		data.erase(key)
+		if CoopRules.from_dict(data, "mem") != null:
+			return "missing %s rejected" % key
 	# Every effect type of the game is classed exactly once.
 	var types: Dictionary = {}
 	for path: String in DATA_FILES:
