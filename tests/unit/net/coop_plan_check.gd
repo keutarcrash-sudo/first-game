@@ -248,6 +248,10 @@ func _run() -> String:
 	if _host.plans().has(b) or _host.plans().size() != 2:
 		return "the leaver's plan is gone: %s" % str(_host.plans().keys())
 
+	var failed: String = await _resolutions(guest_a, a)
+	if not failed.is_empty():
+		return failed
+
 	# Out of BUILD there is no plan.
 	_state.begin_map()
 	await _wait()
@@ -264,4 +268,118 @@ func _run() -> String:
 	await _wait()
 	if not guest_a.plan_data().is_empty() or not _host.plans().is_empty() or _host.host_plan(TowerPlan.new()):
 		return "Dictat pur: no plan"
+	# Dictat pur: the countdown starts the wave as before, with nothing resolved.
+	_spy.lines.clear()
+	var gold: int = _state.gold
+	_host.set_countdown(_mains[0].get("_coop_rules"), true)
+	await _enter_build(200)
+	_fake_ms += 1000000
+	await _wait()
+	if _state.phase != GameState.Phase.COMBAT or _state.gold != 200 or _resolved_count() != 0:
+		return "Dictat pur: the countdown starts the wave (%d, %d)" % [_state.phase, gold]
+	return ""
+
+
+func _resolved_count() -> int:
+	var count := 0
+	for line: String in _spy.lines:
+		if line.begins_with("[coop] plan_resolved"):
+			count += 1
+	return count
+
+
+## The crystal arrives at once: the wave is over.
+func _end_wave() -> void:
+	(_mains[0].get("_spawner") as WaveSpawner).call("_on_crystal_arrived")
+	await _wait()
+
+
+## One BUILD screen where the host and the guest both plan one cannon.
+func _plan_one_cannon(guest: CoopGuest) -> int:
+	var reserve: TowerReserve = _mains[0].get("_reserve")
+	var modifiers: PlayerModifiers = _mains[0].get("_modifiers")
+	await _enter_build(1000)
+	var plan := TowerPlan.new()
+	plan.buys = {"cannon": 1}
+	_host.host_plan(plan)
+	guest.send_plan(plan)
+	await _wait()
+	_spy.lines.clear()
+	return 1000 - reserve.price_of_next(&"cannon", modifiers.tower_cost_factor())
+
+
+## Empty when the wave started after exactly one resolution buying one cannon.
+func _check_resolved(how: String, gold_left: int, owned: int) -> String:
+	await _wait()
+	var reserve: TowerReserve = _mains[0].get("_reserve")
+	if _state.phase != GameState.Phase.COMBAT or _state.gold != gold_left or reserve.records().size() != owned + 1:
+		return "%s: phase %d, gold %d (%d), towers %d" % [how, _state.phase, _state.gold, gold_left, reserve.records().size()]
+	if _resolved_count() != 1 or _spy.count("[coop] got plan_resolved") != 1 or not _host.plans().is_empty():
+		return "%s: resolved once and told: %s" % [how, str(_spy.lines)]
+	if not reserve.available().is_empty():
+		return "%s: every tower is placed" % how
+	await _end_wave()
+	return ""
+
+
+func _resolutions(guest: CoopGuest, guest_id: int) -> String:
+	var reserve: TowerReserve = _mains[0].get("_reserve")
+	var rules: CoopRules = _mains[0].get("_coop_rules")
+	var failed := ""
+
+	# The countdown reaches zero.
+	var gold_left: int = await _plan_one_cannon(guest)
+	var owned: int = reserve.records().size()
+	_fake_ms += 1000000
+	failed = await _check_resolved("countdown", gold_left, owned)
+	if not failed.is_empty():
+		return failed
+
+	# « Forcer » (countdown off), pressed twice.
+	_host.set_countdown(rules, false)
+	gold_left = await _plan_one_cannon(guest)
+	owned = reserve.records().size()
+	var force: Button = _host.ready_button().get("_force_button")
+	if not force.visible or not force.disabled:
+		return "« Forcer » is shown in BUILD, locked at first"
+	await create_timer(0.8).timeout
+	if force.disabled:
+		return "« Forcer » unlocks"
+	force.pressed.emit()
+	_host.host_force()
+	if force.visible:
+		return "« Forcer » goes after the resolution"
+	failed = await _check_resolved("Forcer", gold_left, owned)
+	if not failed.is_empty():
+		return failed
+
+	# Space is « Forcer ».
+	gold_left = await _plan_one_cannon(guest)
+	owned = reserve.records().size()
+	var space := InputEventAction.new()
+	space.action = &"start_wave"
+	space.pressed = true
+	_mains[0].call("_unhandled_input", space)
+	_mains[0].call("_unhandled_input", space)
+	failed = await _check_resolved("space", gold_left, owned)
+	if not failed.is_empty():
+		return failed
+
+	# Everybody « Prêt », then a zero in the same frame.
+	gold_left = await _plan_one_cannon(guest)
+	owned = reserve.records().size()
+	_host.host_set_ready(true)
+	_host.call("_set_ready", guest_id, true)
+	_host.countdown_expired.emit(&"build")
+	failed = await _check_resolved("all ready", gold_left, owned)
+	if not failed.is_empty():
+		return failed
+
+	# With the countdown on, Space is « Forcer » too: it does not skip the plans.
+	_host.set_countdown(rules, true)
+	await _plan_one_cannon(guest)
+	_mains[0].call("_unhandled_input", space)
+	await _wait()
+	if _state.phase != GameState.Phase.BUILD or _resolved_count() != 0:
+		return "countdown on: Space does nothing"
 	return ""

@@ -436,11 +436,15 @@ func _sheet_for(dir: String) -> SpriteSheet:
 	return _sheets[dir]
 
 
-## Space launches the next wave during the build phase. This node stops
+## Space launches the next wave during the build phase (Démocrachie: « Forcer »). This node stops
 ## receiving input once the tree is paused (defeat), so Space then does nothing.
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"start_wave") and _cycle != null and _coop_guest == null:
-		_cycle.request_next_wave()
+		# Démocrachie with plans open: Space is « Forcer », never a wave that skips the plans.
+		if _coop_host != null and _coop_host.mode_is_democracy() and not _coop_host.plans().is_empty():
+			_coop_host.host_force()
+		else:
+			_cycle.request_next_wave()
 
 
 ## The host launched the lobby's game. The host plays the normal game with its own hero (chosen in
@@ -1174,7 +1178,26 @@ func _on_countdown_expired(kind: StringName) -> void:
 				else:
 					_end_place()
 		&"build":
-			_cycle.request_next_wave()
+			if _coop_host != null and _coop_host.mode_is_democracy():
+				_resolve_plans()
+			else:
+				_cycle.request_next_wave()
+
+
+## Co-op host, Démocrachie: does what the tower plans ask ([BuildResolver]), tells everyone, then
+## starts the wave. Once per BUILD screen: the plans are taken.
+func _resolve_plans() -> void:
+	if _state.phase != GameState.Phase.BUILD:
+		return
+	var plans: Dictionary = _coop_host.take_plans()
+	if plans.is_empty():
+		return
+	_hud.upgrade_panel().close()  # Its tower may be fused away.
+	var result: Dictionary = BuildResolver.resolve(plans, _reserve, _placer, _state, _modifiers, _crystal,
+			_coop_rules, _rng, _hud.upgrade_panel().evolution_status)
+	_hud.show_banner(result["summary"])
+	_coop_host.announce_plan_resolved(result["summary"])
+	_cycle.request_next_wave()
 
 
 ## Co-op host, Démocrachie: closes the open vote and does what the majority (or the draw) chose,
@@ -1615,6 +1638,7 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		guest.set_plan_stats(_tower_stats)
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.shop_announced.connect(_hud.show_banner)
+	guest.plan_resolved.connect(_hud.show_banner)
 	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.

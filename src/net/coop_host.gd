@@ -342,11 +342,12 @@ func host_vote(option: String) -> void:
 	_cast_vote(1, option)
 
 
-## « Forcer »: the host decides the open vote now, as if everybody were ready (countdown off only).
+## « Forcer »: the host decides the open vote (or the tower plans of BUILD) now, as if everybody
+## were ready (countdown off only).
 func host_force() -> void:
-	if _vote_kind == &"" or _ready_kind == &"":
+	if _ready_kind == &"" or (_vote_kind == &"" and not (_ready_kind == &"build" and _plan_box.is_open())):
 		return
-	print("[coop] force kind=%s" % _vote_kind)
+	print("[coop] force kind=%s" % (_ready_kind if _vote_kind == &"" else _vote_kind))
 	all_ready.emit(_ready_kind)
 
 
@@ -446,6 +447,21 @@ func host_plan(plan: TowerPlan) -> bool:
 	return _cast_plan(1, plan.to_wire())
 
 
+## Démocrachie: closes the plans of the BUILD screen and returns them ([method plans]), to be
+## resolved once: a second call, in the same frame or later, gets an empty Dictionary.
+func take_plans() -> Dictionary:
+	var taken: Dictionary = _plan_box.plans()
+	if not taken.is_empty():
+		_plan_box.clear()
+		_set_force_visible(false)
+	return taken
+
+
+## Démocrachie: tells the guests what the plans did ([code]plan_resolved(summary)[/code]).
+func announce_plan_resolved(summary: String) -> void:
+	_send_event(&"plan_resolved", [summary])
+
+
 ## The host is (or is no longer) ready. Ignored outside a screen awaiting « Prêt ».
 func host_set_ready(ready: bool) -> void:
 	_set_ready(1, ready)
@@ -475,6 +491,7 @@ func begin_countdown(kind: StringName) -> void:
 		voters.append_array(guest_peers())
 		_plan_box.begin(voters)
 		_send_event(&"plan_open", _plan_box.args(_ready_seq, _state.gold))
+		_set_force_visible(true)
 	var seconds: float = 0.0 if not _countdown_enabled or _countdown_rules == null or _ended else _countdown_rules.countdown_seconds(kind)
 	if seconds > 0.0:
 		_countdown.begin(kind, seconds, _now_ms())

@@ -480,6 +480,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		_select_next_waiting(record.kind)
 
 
+## The tower tuning values given to [method setup].
+func tower_stats() -> TowerStats:
+	return _stats
+
+
+## True if a tower of body radius [param radius] can stand at [param spot] now (inside the arena,
+## clear of the crystal and of the placed towers).
+func is_spot_free(spot: Vector2, radius: float) -> bool:
+	return spot.is_finite() and _is_spot_valid(spot, radius)
+
+
 ## The placed towers as [code][position: Vector2, radius: float][/code] pairs, wrecks included
 ## (the obstacles of [method PlacementRules.is_spot_valid]).
 func occupied_spots() -> Array:

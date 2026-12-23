@@ -143,6 +143,7 @@ func _ready() -> void:
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE  # Never blocks a click.
+	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # A long summary stays on screen.
 	_banner_label.add_theme_font_size_override(&"font_size", BANNER_FONT_SIZE)
 	_banner_label.add_theme_color_override(&"font_color", BANNER_COLOR)
 	NeonFonts.style_label(_banner_label, NeonFonts.title())

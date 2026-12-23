@@ -33,6 +33,9 @@ signal wave_won_received(wave: int, crystal_ratio: float)
 ## [method plan_data].
 signal plan_opened(data: Dictionary)
 
+## Démocrachie: the host resolved the tower plans; [param summary] is the banner to show.
+signal plan_resolved(summary: String)
+
 ## Seconds between two inputs sent to the host (30 per second).
 const SEND_INTERVAL := 1.0 / 30.0
 ## Seconds between two `_guest_ready` calls while no snapshot has arrived (the host's node may
@@ -916,6 +919,11 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_set_shop_open(false)
 		&"plan_open":
 			_on_plan_open(args)
+		&"plan_resolved":
+			if args.size() >= 1 and args[0] is String:
+				_plan = {}
+				print("[coop] got plan_resolved")
+				plan_resolved.emit(args[0])
 		&"ready_count":
 			if args.size() >= 4:
 				_ready_args = [int(args[0]), int(args[1]), int(args[2]), int(args[3])]

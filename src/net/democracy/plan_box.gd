@@ -94,8 +94,9 @@ func _is_offered(plan: TowerPlan) -> bool:
 
 
 ## The ids, the unlocked kinds, the towers that may evolve and the pairs that may fuse. A tower
-## may evolve when its branch's item or card is owned, even below level 3 (the upgrade can be in
-## the same plan); pairs count those towers as evolved, and ignore the distance.
+## may evolve when a branch it has (or, at level 1, can still choose) has its item or card owned,
+## even below level 3 (the upgrades can be in the same plan); pairs count those towers as
+## evolved, and ignore the distance.
 func _refresh_offer() -> void:
 	_ids.clear()
 	_unlocked = []
@@ -103,23 +104,34 @@ func _refresh_offer() -> void:
 		_unlocked.append(String(kind))
 	_evolvable = []
 	_fusions = []
-	var probes: Array[TowerRecord] = []
+	var probes: Array[TowerRecord] = []  # One per tower and possible branch.
 	for record: TowerRecord in _reserve.records():
 		_ids[record.id] = record.kind
-		var probe := TowerRecord.new()
-		probe.id = record.id
-		probe.kind = record.kind
-		probe.branch = record.branch
-		probe.level = TowerRecord.MAX_LEVEL
-		probe.evolved = record.evolved
-		probe.legendary = record.legendary
-		if not record.legendary and not record.evolved and _evolution_status.is_valid() \
-				and _evolution_status.call(probe) == EvolutionRules.READY:
-			_evolvable.append(record.id)
-			probe.evolved = true
-		probes.append(probe)
+		var branches: Array[StringName] = [record.branch]
+		if record.level == 1 and not record.legendary:
+			branches = _stats.branch_ids(record.kind)
+		for branch: StringName in branches:
+			var probe := TowerRecord.new()
+			probe.id = record.id
+			probe.kind = record.kind
+			probe.branch = branch
+			probe.level = TowerRecord.MAX_LEVEL
+			probe.evolved = record.evolved
+			probe.legendary = record.legendary
+			if not record.legendary and not record.evolved and _evolution_status.is_valid() \
+					and _evolution_status.call(probe) == EvolutionRules.READY:
+				if not _evolvable.has(record.id):
+					_evolvable.append(record.id)
+				probe.evolved = true
+			probes.append(probe)
 	var legendaries: Array[TowerDef] = _stats.legendary_defs()
 	for i: int in probes.size():
-		for option: Dictionary in FusionRules.options(probes[i], probes.slice(i + 1), legendaries):
+		var others: Array[TowerRecord] = []
+		for probe: TowerRecord in probes.slice(i + 1):
+			if probe.id != probes[i].id:
+				others.append(probe)
+		for option: Dictionary in FusionRules.options(probes[i], others, legendaries):
 			var other: int = (option["partner"] as TowerRecord).id
-			_fusions.append([mini(probes[i].id, other), maxi(probes[i].id, other), String(option["legendary"])])
+			var pair: Array = [mini(probes[i].id, other), maxi(probes[i].id, other), String(option["legendary"])]
+			if not _fusions.has(pair):
+				_fusions.append(pair)
