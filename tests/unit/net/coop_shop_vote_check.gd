@@ -355,6 +355,7 @@ func _run() -> String:
 	_propose(0, "oeil_de_faucon", b)
 	_propose(1, "oeil_de_faucon", b)
 	await _wait()
+	_card(1, "bouclier_cristal").pressed.emit()  # His « Pour qui ? » stays open over the departure.
 	_clients[1].close()
 	await create_timer(0.8).timeout
 	if _box().ballots().size() != 2 or _box().tally().has(BallotBox.item_article("oeil_de_faucon", b)):
@@ -364,6 +365,17 @@ func _run() -> String:
 			return "the leaver is not listed (player %d)" % i
 	if _shop(1).ballot() != {BallotBox.item_article("bouclier_cristal", a): 1, BallotBox.item_article("pansement_dore", 1): 1}:
 		return "the other ballots stay: %s" % str(_shop(1).ballot())
+	var picker: RecipientPicker = _shop(1).get("_picker")
+	if not picker.visible or _live(picker.get("_row")).size() != 2:
+		return "« Pour qui ? » stays open, without the leaver"
+	picker.close()
+	# The same shop sent again while a click is still on its way: the ballot stays.
+	_propose(1, "oeil_de_faucon", 1)
+	(_mains[1].get("_coop_guest") as CoopGuest).call("_on_event", &"shop_shown", _host.get("_shop_args"))
+	if not _shop(1).ballot().has(BallotBox.item_article("oeil_de_faucon", 1)):
+		return "a shop sent again keeps the ballot"
+	_propose(1, "oeil_de_faucon", 1)
+	await _wait()
 	var gold: int = _state.gold
 	await _expire()
 	if _owns(a, "bouclier_cristal") or not _owns(1, "pansement_dore") or _state.gold != gold - _price("pansement_dore"):
@@ -385,6 +397,18 @@ func _run() -> String:
 	await _wait()
 	if _state.phase != GameState.Phase.BUILD or not _owns(a, "bottes"):
 		return "all ready: the shop is decided"
+
+	# The guest was « Prêt » on the map vote: at the shop that follows he is not, and it says so.
+	await _open_map(WorldMap.SHOP)
+	_ready_button(1).toggle()
+	await _wait()
+	if not _ready_button(1).is_ready_pressed():
+		return "guest A is ready on the map"
+	_mains[0].call("_on_place_chosen", 0)
+	_fake_ms += 1000
+	await _wait()
+	if not _shop(1).visible or _ready_button(1).is_ready_pressed() or (_shop(1).get("_leave_button") as Button).text != "Partir":
+		return "the guest's « Partir » at a new shop: %s" % (_shop(1).get("_leave_button") as Button).text
 
 	# « Forcer » is locked at each new vote: a double click cannot decide the next one.
 	await _open_map(WorldMap.REST)

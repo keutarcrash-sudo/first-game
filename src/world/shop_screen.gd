@@ -53,6 +53,7 @@ var _picked_item: ItemDef  # The item « Pour qui ? » is about.
 var _notice: Label  # Who got what: the HUD banner is under this screen.
 var _voting := false
 var _my_peer := 1
+var _vote_seq := -1  # Number of the screen voted on.
 var _ballot: Dictionary = {}  # Vote mode: this player's ballot.
 var _adopt_ballot := false  # Just opened: the first votes received give back the ballot the host has.
 var _tally: Dictionary = {}  # article -> {peer_id: copies}
@@ -155,19 +156,23 @@ func open(items: Array[ItemDef], catalog: ItemCatalog, gold: int, crystal_full: 
 
 ## Vote mode: opens the stall for the player [param my_peer] with the host's [param prices]
 ## ([code]item id -> price[/code]) and repair numbers, the same on every screen. The ballot starts
-## empty and the first [method set_votes] gives back what the host already has of it. The screen must
-## be in the tree.
-func open_vote(items: Array[ItemDef], catalog: ItemCatalog, gold: int, crystal_full: bool, my_peer: int, prices: Dictionary, repair_cost: int, repair_hp: float) -> void:
+## empty and the first [method set_votes] gives back what the host already has of it; the same
+## [param seq] again while open (a player left, a resync) keeps the ballot and « Pour qui ? ». The
+## screen must be in the tree.
+func open_vote(items: Array[ItemDef], catalog: ItemCatalog, gold: int, crystal_full: bool, my_peer: int, prices: Dictionary, repair_cost: int, repair_hp: float, seq: int = -1) -> void:
+	var again: bool = visible and _voting and seq == _vote_seq
+	_vote_seq = seq
 	_items.assign(items)
 	_catalog = catalog
 	_price_of_base = Callable()
-	_picker.close()
 	_voting = true
 	_my_peer = my_peer
-	_ballot = {}
-	_adopt_ballot = true
-	_tally = {}
-	_dots = {}
+	if not again:
+		_picker.close()
+		_ballot = {}
+		_adopt_ballot = true
+		_tally = {}
+		_dots = {}
 	_prices = prices.duplicate()
 	_vote_repair_cost = repair_cost
 	_vote_repair_hp = repair_hp
@@ -227,10 +232,20 @@ func items() -> Array[ItemDef]:
 
 
 ## Co-op: the players an item can go to ([code]{peer_id, name, color, spec_id}[/code] entries, the
-## host included). Empty (solo): a click buys at once. A change closes an open « Pour qui ? ».
+## host included). Empty (solo): a click buys at once. A change closes an open « Pour qui ? »; in vote
+## mode it stays open with the new list, and the proposals for a player no longer listed are dropped.
 func set_recipients(players: Array[Dictionary]) -> void:
 	_recipients.assign(players)
-	_picker.close()
+	if not _voting:
+		_picker.close()
+		return
+	var peers: Array = _recipients.map(func(player: Dictionary) -> int: return player["peer_id"])
+	for article: String in _ballot.keys():
+		var parsed: Dictionary = BallotBox.parse_item(article)
+		if not parsed.is_empty() and not peers.has(parsed["peer_id"]):
+			_ballot.erase(article)
+	if _picker.visible:
+		_open_picker(_picked_item)
 
 
 ## Co-op: [param check], a [code]func(peer_id: int, item: ItemDef) -> bool[/code], tells who may
@@ -345,15 +360,20 @@ func _on_item_pressed(item: ItemDef) -> void:
 	if not _items.has(item) or (_price(item) > _gold and not (_voting and _has_proposal(item.id))):
 		return
 	if not _recipients.is_empty():
-		_picked_item = item
-		var marked: Array[int] = []
-		for player: Dictionary in _recipients:
-			if _voting and _ballot.has(BallotBox.item_article(item.id, player["peer_id"])):
-				marked.append(player["peer_id"])
-		_picker.open(item, _recipients, _can_receive, marked)
+		_open_picker(item)
 		return
 	remove_item(item)
 	item_bought.emit(item, 1)
+
+
+## « Pour qui ? » for [param item], his own proposals ticked (vote mode).
+func _open_picker(item: ItemDef) -> void:
+	_picked_item = item
+	var marked: Array[int] = []
+	for player: Dictionary in _recipients:
+		if _voting and _ballot.has(BallotBox.item_article(item.id, player["peer_id"])):
+			marked.append(player["peer_id"])
+	_picker.open(item, _recipients, _can_receive, marked)
 
 
 func _on_recipient_chosen(peer_id: int) -> void:

@@ -8,6 +8,8 @@ extends CanvasLayer
 signal toggled(ready: bool)
 ## The host clicked « Forcer » (Démocrachie, countdown off): the vote is decided now.
 signal force_pressed
+## Emitted when a new decision screen opens: « not ready » again, without [signal toggled].
+signal screen_opened
 ## Emitted each time the count shown changes.
 signal count_changed
 
@@ -89,6 +91,7 @@ func show_for_screen() -> void:
 	_refresh_button()
 	_wanted = true
 	_refresh_visible()
+	screen_opened.emit()
 
 
 ## No decision screen: hidden.

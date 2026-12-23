@@ -232,6 +232,7 @@ func set_shop_screen(screen: ShopScreen, items: ItemCatalog) -> void:
 			_ready_button.toggle())
 	if is_instance_valid(_ready_button):
 		_ready_button.toggled.connect(func(ready: bool) -> void: screen.set_leave_state(true, ready))
+		_ready_button.screen_opened.connect(func() -> void: screen.set_leave_state(true, false))
 	_state.gold_changed.connect(func(gold: int) -> void:
 		if screen.visible:
 			screen.refresh(gold, screen.crystal_full()))
@@ -260,13 +261,14 @@ func _on_shop_shown(args: Array) -> void:
 	players.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["peer_id"] < b["peer_id"])
 	var receivers: Dictionary = args[7]
 	_vote_seq = args[0]
-	_shop_screen.set_recipients(players)
 	_shop_screen.set_can_receive(func(peer_id: int, item: ItemDef) -> bool:
 		var allowed: Variant = receivers.get(item.id)
 		return allowed is Array and (allowed as Array).has(peer_id))
-	_shop_screen.open_vote(items, _shop_items, _state.gold, args[4], _peer_id(), prices, args[2], args[3])
+	_shop_screen.set_recipients(players)
+	_shop_screen.open_vote(items, _shop_items, _state.gold, args[4], _peer_id(), prices, args[2], args[3], args[0])
 	var can_say_ready: bool = is_instance_valid(_ready_button)
-	_shop_screen.set_leave_state(can_say_ready, can_say_ready and _ready_button.is_ready_pressed())
+	# The button may still hold the previous screen's « Prêt » (its snapshot has not arrived yet).
+	_shop_screen.set_leave_state(can_say_ready, can_say_ready and _ready_seq == _vote_seq and _ready_button.is_ready_pressed())
 	_refresh_banner_screen()
 	print("[coop] shop_shown")
 

@@ -1491,6 +1491,7 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 		add_child(ready_button)
 		_coop_host.set_ready_button(ready_button)
 		ready_button.toggled.connect(func(ready: bool) -> void: _shop_screen.set_leave_state(true, ready))
+		ready_button.screen_opened.connect(func() -> void: _shop_screen.set_leave_state(true, false))
 	_shop_screen.ballot_changed.connect(_coop_host.host_ballot)
 	_shop_screen.ready_requested.connect(func() -> void:
 		if _coop_host.ready_button() != null:
