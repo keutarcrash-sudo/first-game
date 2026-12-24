@@ -5,7 +5,8 @@
 ## current wave through the normal path (the crystal arrives), F5 (towers T2d) takes every
 ## placed tower to level 3 (its first branch if none) and evolves it, F6 (towers T3) spawns
 ## [constant SABOTEUR_COUNT] saboteurs during a wave, F7 (arbre A) gives
-## [constant CRYSTAL_AMOUNT] crystals to every hero of the catalog, saved at once, F8 (coop 3: the death of a
+## [constant CRYSTAL_AMOUNT] crystals to every hero of the catalog, saved at once (coop 4a: on the
+## choosing map with a reachable shop, F7 enters that shop instead, for the browser test), F8 (coop 3: the death of a
 ## guest's hero, for the browser test) kills every hero but the local one, F9 (coop 3: the end of the run, for the
 ## browser test) destroys the crystal (a defeat). A small « MODE TEST » text
 ## sits bottom-right; a short banner confirms each shortcut.
@@ -59,6 +60,7 @@ var _progress: SaveProgress
 var _roster: HeroRoster
 var _specs: SpecializationCatalog
 var _save_path := ""
+var _enter_shop: Callable = Callable()  # func() -> bool, F7 on the choosing map.
 var _spec_id := ""
 var _spec_chosen := false
 
@@ -121,6 +123,12 @@ func set_progress(progress: SaveProgress, specs: SpecializationCatalog, save_pat
 ## Gives F8 the heroes of the game. Call once, after [method setup].
 func set_roster(roster: HeroRoster) -> void:
 	_roster = roster
+
+
+## Gives F7 its map shortcut: [param enter], a [code]func() -> bool[/code] entering a reachable shop
+## from the choosing map (false when it cannot). Call once, after [method setup].
+func set_shop_shortcut(enter: Callable) -> void:
+	_enter_shop = enter
 
 
 ## Records the chosen hero ([member SpecializationDef.id]): F3 gives only what fits it.
@@ -256,7 +264,8 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed(&"debug_saboteurs"):
 		spawn_saboteurs()
 	elif event.is_action_pressed(&"debug_crystals"):
-		give_crystals()
+		if not (_enter_shop.is_valid() and _enter_shop.call()):
+			give_crystals()
 	elif event.is_action_pressed(&"debug_kill_guests"):
 		kill_guest_heroes()
 	elif event.is_action_pressed(&"debug_destroy_crystal"):

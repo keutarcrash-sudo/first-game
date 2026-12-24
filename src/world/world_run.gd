@@ -36,6 +36,38 @@ func start_world(new_map: WorldMap) -> void:
 	_can_undo = false
 
 
+## The player's place as plain data for the network: [world, column, node, visited] (the map
+## travels apart, [method WorldMap.to_wire]).
+func to_wire() -> Array:
+	return [world, column, node, visited.duplicate()]
+
+
+## Copies [method to_wire] data onto this run, on the map already set by [method start_world].
+## Returns [code]false[/code] and changes nothing when the data is damaged or does not fit the map.
+func apply_wire(data: Array) -> bool:
+	if map == null or data.size() != 4:
+		return false
+	if not data[0] is int or not data[1] is int or not data[2] is int or not data[3] is PackedInt32Array:
+		return false
+	var new_world: int = data[0]
+	var new_column: int = data[1]
+	var new_node: int = data[2]
+	var path: PackedInt32Array = data[3]
+	if new_world < 1 or new_column < -1 or new_column >= map.columns.size() or path.size() != new_column + 1:
+		return false
+	for step: int in path.size():
+		if path[step] < 0 or path[step] >= map.size_of(step):
+			return false
+	if new_node != (-1 if new_column < 0 else path[new_column]):
+		return false
+	world = new_world
+	column = new_column
+	node = new_node
+	visited = path.duplicate()
+	_can_undo = false
+	return true
+
+
 ## Indexes, in the next column, of the places the player can enter now: all of
 ## column 0 from the start, the current place's links otherwise, none in the
 ## last column (or before a map is set).

@@ -5,6 +5,9 @@
 ## Prints "COOP SESSION OK" or "COOP SESSION FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 
 ## Signaling stand-in: records calls, emits signals by hand.
 class FakeSignaling extends SignalingClient:
@@ -119,6 +122,7 @@ func _init() -> void:
 
 func _main() -> void:
 	var failed: String = await _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("COOP SESSION OK")
 	else:

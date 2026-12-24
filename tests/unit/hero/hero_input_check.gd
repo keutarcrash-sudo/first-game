@@ -3,6 +3,9 @@
 ## Prints "HERO INPUT OK" or "HERO INPUT FAIL: <case>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const HERO_SCENE := "res://src/hero/hero.tscn"
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
@@ -16,6 +19,7 @@ const OUTSIDE_SPOT := Vector2(-5000.0, -5000.0)
 
 func _init() -> void:
 	var failed: String = await _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("HERO INPUT OK")
 	else:

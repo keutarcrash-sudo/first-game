@@ -9,6 +9,8 @@ const TREASURE: StringName = &"treasure"
 const REST: StringName = &"rest"
 ## Every place type, in a fixed order.
 const TYPES: Array[StringName] = [SHOP, TREASURE, REST]
+## Largest map accepted from the network (columns, places per column).
+const MAX_WIRE_SIZE := 32
 
 ## One entry per column; each column is an [code]Array[Dictionary][/code] of places
 ## [code]{ "type": StringName, "links": PackedInt32Array }[/code]. [code]links[/code]
@@ -20,6 +22,50 @@ var columns: Array = []
 ## Builds one place entry of [member columns].
 static func make_place(type: StringName, links: PackedInt32Array) -> Dictionary:
 	return { "type": type, "links": links }
+
+
+## The map as plain data for the network: one array per column of [type, links] pairs.
+func to_wire() -> Array:
+	var data: Array = []
+	for column: int in columns.size():
+		var places: Array = []
+		for index: int in size_of(column):
+			places.append([String(type_of(column, index)), links_of(column, index).duplicate()])
+		data.append(places)
+	return data
+
+
+## The map of [method to_wire] data, or [code]null[/code] when it is damaged: no column, an empty
+## column, an unknown type, or links that are not ascending places of the next column.
+static func from_wire(data: Array) -> WorldMap:
+	if data.is_empty() or data.size() > MAX_WIRE_SIZE:
+		return null
+	var result := WorldMap.new()
+	for column: int in data.size():
+		if not data[column] is Array:
+			return null
+		var places: Array = data[column]
+		if places.is_empty() or places.size() > MAX_WIRE_SIZE:
+			return null
+		var next_size := 0  # The last column links to nothing (the flag).
+		if column + 1 < data.size() and data[column + 1] is Array:
+			next_size = (data[column + 1] as Array).size()
+		var entries: Array[Dictionary] = []
+		for place: Variant in places:
+			if not place is Array or (place as Array).size() != 2:
+				return null
+			var type: Variant = place[0]
+			var links: Variant = place[1]
+			if not (type is String or type is StringName) or not TYPES.has(StringName(type)) or not links is PackedInt32Array:
+				return null
+			var previous := -1
+			for link: int in links:
+				if link <= previous or link >= next_size:
+					return null
+				previous = link
+			entries.append(make_place(StringName(type), (links as PackedInt32Array).duplicate()))
+		result.columns.append(entries)
+	return result
 
 
 ## Number of places in column [param column].

@@ -3,6 +3,9 @@
 ## Prints "CURSOR_ART OK" or "CURSOR_ART FAIL: <reason>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const PATH := "res://assets/data/cursor.json"
 const CYAN := Color("#19e3ff")
 const PINK := Color("#ff2e88")
@@ -11,6 +14,7 @@ const GAP: int = 6  # crosshair.gap in the real file
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("CURSOR_ART OK")
 	else:

@@ -5,6 +5,9 @@
 ## Affiche "TOWER VISUAL STATE OK" ou "TOWER VISUAL STATE FAIL: <cas>" puis quitte.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const TOWERS_PATH := "res://assets/data/towers.json"
 const AURAS: Array[StringName] = [&"frost_aura", &"amplifier", &"network_core"]
 const BEHAVIOURS: Array[StringName] = [&"chain_lightning", &"storm", &"flame_cone", &"eruption", &"thermal_shock", &"vortex", &"shooter"]
@@ -57,6 +60,7 @@ func _init() -> void:
 
 func _go() -> void:
 	var failed: String = await _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("TOWER VISUAL STATE OK")
 	else:

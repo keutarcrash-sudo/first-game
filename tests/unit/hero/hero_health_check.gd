@@ -3,6 +3,9 @@
 ## Prints "HERO_HEALTH OK" or "HERO_HEALTH FAIL: <name>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const MAX_HP := 100.0
 const INVULNERABILITY := 0.5
 const HIT := 25.0
@@ -16,6 +19,7 @@ const AFTER_RESCUE_HIT := 40.0
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("HERO_HEALTH OK")
 	else:

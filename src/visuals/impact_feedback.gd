@@ -3,7 +3,8 @@
 ## strongest active shake wins and it fades out over its duration. The hit-stop
 ## sets [code]Engine.time_scale[/code] for a duration of REAL seconds and is
 ## ignored outside COMBAT or while the tree is paused. The time scale is always
-## put back to 1.0 on leaving COMBAT and when this node leaves the tree.
+## put back to 1.0 on leaving COMBAT and when this node leaves the tree. The
+## hit-stop can be switched off (co-op host); the shake stays.
 class_name ImpactFeedback
 extends Node
 
@@ -14,6 +15,7 @@ var _rng := RandomNumberGenerator.new()
 var _shake_strength := 0.0
 var _shake_duration := 0.0
 var _shake_end := 0.0  # Real time (seconds) at which the active shake ends.
+var _hitstop_enabled := true
 var _hitstop_active := false
 var _last_hitstop := -INF  # Real time (seconds) of the last accepted hit-stop.
 var _hitstop_id := 0  # Tells a stale hit-stop timer from the current one.
@@ -55,11 +57,21 @@ func shake(kind: StringName) -> void:
 	_shake_end = _now() + _shake_duration
 
 
-## Slows the game for a very short real time. Does nothing when one is already
+## Allows or forbids the hit-stop (allowed by default). The co-op host forbids it:
+## slowing [code]Engine.time_scale[/code] there would freeze the game for everyone.
+## A hit-stop already running ends at once. The screen shake is not affected.
+func set_hitstop_enabled(enabled: bool) -> void:
+	_hitstop_enabled = enabled
+	if not enabled and _hitstop_active:
+		_restore_time_scale()
+
+
+## Slows the game for a very short real time. Does nothing when disabled
+## ([method set_hitstop_enabled]), when one is already
 ## running, outside COMBAT, when the tree is paused, or when the previous one
 ## started less than [code]min_interval[/code] real seconds ago.
 func hitstop() -> void:
-	if _stats == null or _hitstop_active or _state.phase != GameState.Phase.COMBAT:
+	if _stats == null or not _hitstop_enabled or _hitstop_active or _state.phase != GameState.Phase.COMBAT:
 		return
 	var tree: SceneTree = get_tree()
 	if tree == null or tree.paused:

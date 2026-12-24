@@ -3,6 +3,9 @@
 ## Prints "ARCHER SHOTS OK" or "ARCHER SHOTS FAIL: <name>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const BASE := 0.7  # Radians: any aim angle.
 const EXTRA := 3  # Tempête de flèches.
 const EXTRA_SPREAD := 10.0
@@ -14,6 +17,7 @@ const EPSILON := 0.0001
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("ARCHER SHOTS OK")
 	else:

@@ -4,6 +4,9 @@
 ## Prints "COOP TEAM EFFECTS OK" or "COOP TEAM EFFECTS FAIL: <case>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
 const COOP_PATH := "res://assets/data/coop.json"
@@ -23,6 +26,7 @@ class StubShop:
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	print("COOP TEAM EFFECTS %s" % ("OK" if failed.is_empty() else "FAIL: " + failed))
 	quit(0 if failed.is_empty() else 1)
 
@@ -177,7 +181,8 @@ func _check_rest_and_shop(main: Node, procs: ProcRules, host_hero: Hero, guest_h
 	state.add_gold(1000)
 	var item: ItemDef = items.all()[0]
 	var gold_before: int = state.gold
-	main.call("_on_item_bought", item)
+	main.set("_coop_host", null)  # The solo purchase; the co-op gift is in coop_shop_check.
+	main.call("_on_item_bought", item, 1)
 	if not host_mods.owns_item(item.id) or guest_mods.owns_item(item.id) or state.gold >= gold_before:
 		return "a purchase goes to the host's hero and the pot pays"
 	main.set("_coop_host", null)

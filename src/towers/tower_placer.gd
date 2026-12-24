@@ -65,6 +65,7 @@ var _records: Dictionary = {}  # id -> TowerRecord of the placed towers (read by
 var _tower_nodes: Dictionary = {}  # id -> Tower node of the placed towers.
 var _amplifier_count: int = 0  # Placed towers whose behaviour is an amplifier (none: _amp_at returns neutral at once).
 var _selected_record: TowerRecord  # Reserve tower placed by the next click; null = buy _kind.
+var _planning: bool = false  # Démocrachie BUILD: the players plan, this placer is mute.
 var _panel_open: bool = false  # A field click then only dismisses the upgrade panel.
 var _links: Dictionary = {}  # Record id -> Array[Dictionary] of its links ([LinkRules.compute]).
 var _link_lines: LinkLines  # Draws the links; a sibling just under the towers node.
@@ -480,6 +481,69 @@ func _unhandled_input(event: InputEvent) -> void:
 		_select_next_waiting(record.kind)
 
 
+## Mutes the placer while [param on] (Démocrachie BUILD: the players plan instead): no click, no
+## preview under the cursor. Off restores it as the current phase wants it.
+func set_planning(on: bool) -> void:
+	_planning = on
+	set_process_unhandled_input(not on)
+	_on_phase_changed(_state.phase)
+
+
+## Range a placed tower of [param kind] would have, [param record] being the reserve tower (or
+## [code]null[/code] for a new one).
+func range_of(kind: StringName, record: TowerRecord = null) -> float:
+	var def: TowerDef = _stats.def_of(kind)
+	var behaviour: TowerBehaviour = null if def == null else TowerBehaviour.create(def.behaviour)
+	if behaviour == null:
+		return 0.0
+	if record == null:
+		record = TowerRecord.new()
+		record.kind = kind
+	behaviour.setup(null, def, record, _ctx)
+	return behaviour.range_now()
+
+
+## The tower tuning values given to [method setup].
+func tower_stats() -> TowerStats:
+	return _stats
+
+
+## The arena given to [method setup].
+func field_rect() -> Rect2:
+	return _field_rect
+
+
+## True if a tower of body radius [param radius] can stand at [param spot] now (inside the arena,
+## clear of the crystal and of the placed towers).
+func is_spot_free(spot: Vector2, radius: float) -> bool:
+	return spot.is_finite() and _is_spot_valid(spot, radius)
+
+
+## The placed towers as [code][position: Vector2, radius: float][/code] pairs, wrecks included
+## (the obstacles of [method PlacementRules.is_spot_valid]).
+func occupied_spots() -> Array:
+	var spots: Array = []
+	for child: Node in _towers.get_children():
+		var tower := child as Tower
+		spots.append([tower.position, tower.radius])
+	return spots
+
+
+## Places [param record], a tower waiting in the reserve, at [param spot] without paying.
+## Returns false, changing nothing, for a record that is not in the reserve or already placed,
+## or an invalid spot.
+func place_record_at(record: TowerRecord, spot: Vector2) -> bool:
+	if record == null or record.placed or not _reserve.records().has(record):
+		return false
+	if _stats.def_of(record.kind) == null or not _is_spot_valid(spot, _stats.radius_of(record.kind)):
+		return false
+	_place(record, spot)
+	_reserve.mark_placed(record)
+	if record == _selected_record:
+		_select_next_waiting(record.kind)
+	return true
+
+
 ## Rebuilds the behaviour giving the preview ring its range: the selected reserve tower,
 ## or a new level 1 tower of the selected kind. The record is shared, so an upgrade of the
 ## selected tower shows at once; cards and items are read live.
@@ -513,7 +577,7 @@ func _apply_preview_sheet() -> void:
 
 
 func _on_phase_changed(phase: GameState.Phase) -> void:
-	var building: bool = phase == GameState.Phase.BUILD
+	var building: bool = phase == GameState.Phase.BUILD and not _planning
 	visible = building
 	set_process(building)
 	if phase != GameState.Phase.COMBAT:
@@ -522,17 +586,7 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 
 ## A spot is valid when the tower body is fully inside the arena and overlaps neither the crystal nor a placed tower.
 func _is_spot_valid(spot: Vector2, radius: float) -> bool:
-	if not _field_rect.grow(-radius).has_point(spot):
-		return false
-	var crystal_gap: float = _crystal.radius + radius
-	if spot.distance_squared_to(_crystal.global_position) < crystal_gap * crystal_gap:
-		return false
-	for i: int in _towers.get_child_count():
-		var tower := _towers.get_child(i) as Tower
-		var tower_gap: float = tower.radius + radius
-		if spot.distance_squared_to(tower.position) < tower_gap * tower_gap:
-			return false
-	return true
+	return PlacementRules.is_spot_valid(spot, radius, _field_rect, _crystal.global_position, _crystal.radius, occupied_spots())
 
 
 ## Reports once per kind that a tower image was not given; the tower is then placed without its visual.

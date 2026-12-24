@@ -27,6 +27,9 @@ const MESSAGE_BOTTOM_MARGIN := 186.0  # Above the ability bar.
 const MESSAGE_COLOR := Color(1.0, 0.45, 0.4)
 const MESSAGE_SECONDS := 1.0
 const INFO_FONT_SIZE := 20
+## Démocrachie: the counter next to the purchase pills, and the build prompt.
+const PLAN_TEXT := "Ton plan : %d / %d or"
+const PLAN_PROMPT := "Prépare tes tours : la majorité décide"
 ## Layout (1280 x 720 reference, everything anchored top-left or top-right so it
 ## holds at any ratio with the [code]expand[/code] stretch):
 ## top band (height [constant TOP_BAND_HEIGHT]): crystal line, hero line, wave line on
@@ -88,6 +91,8 @@ var _reserve: TowerReserve
 var _placer: TowerPlacer
 var _reserve_bar: TowerReserveBar
 var _upgrade_panel: TowerUpgradePanel
+var _plan: PlanController  # Démocrachie BUILD: the pills and the reserve bar feed this plan.
+var _plan_counter: Label
 var _guest_mode := false  # Coop guest: no build bar, no reserve, no abilities, no stats panel.
 
 
@@ -143,6 +148,7 @@ func _ready() -> void:
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE  # Never blocks a click.
+	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # A long summary stays on screen.
 	_banner_label.add_theme_font_size_override(&"font_size", BANNER_FONT_SIZE)
 	_banner_label.add_theme_color_override(&"font_color", BANNER_COLOR)
 	NeonFonts.style_label(_banner_label, NeonFonts.title())
@@ -160,6 +166,14 @@ func _build_tower_ui() -> void:
 	_build_box.mouse_filter = Control.MOUSE_FILTER_IGNORE  # Only the buttons take clicks, not the whole strip.
 	_build_box.visible = false
 	add_child(_build_box)
+	_plan_counter = Label.new()
+	_plan_counter.add_theme_font_size_override(&"font_size", INFO_FONT_SIZE)
+	_plan_counter.add_theme_color_override(&"font_color", SPEC_COLOR)
+	_plan_counter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_plan_counter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_plan_counter.visible = false
+	NeonFonts.style_label(_plan_counter, NeonFonts.title())
+	_build_box.add_child(_plan_counter)
 	# The pills are made by bind_tower_build; pressed state set from the placer's selection ([method _refresh_tower_selection]).
 	_message_label = Label.new()
 	_message_label.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -216,16 +230,20 @@ func _rebuild_tower_buttons() -> void:
 		_build_box.remove_child(button)
 		button.queue_free()
 	_tower_buttons.clear()
-	for kind: StringName in _tower_modifiers.unlocked_towers():
+	for kind: StringName in _tower_modifiers.unlocked_towers() if _plan == null else _plan.unlocked():
 		var def: TowerDef = _tower_stats.def_of(kind)
 		if def != null and not def.legendary:  # Legendaries are never bought (towers T2d).
 			_tower_buttons[kind] = _make_tower_button(def, _placer.sheet_of(kind))
+	_build_box.move_child(_plan_counter, -1)
 	_refresh_tower_prices()
 	_refresh_tower_selection()
 
 
 func _on_tower_button_pressed(kind: StringName) -> void:
-	tower_kind_chosen.emit(kind)
+	if _plan != null:
+		_plan.select_kind(kind)
+	else:
+		tower_kind_chosen.emit(kind)
 	_refresh_tower_selection()  # A click on the pressed button must not unpress it.
 
 
@@ -255,13 +273,70 @@ func bind_tower_build(stats: TowerStats, modifiers: PlayerModifiers, reserve: To
 	_reserve_bar.visible = _build_box.visible
 	add_child(_reserve_bar)
 	_reserve_bar.setup(reserve, placer, stats)
-	_reserve_bar.record_chosen.connect(reserve_record_chosen.emit)
+	_reserve_bar.record_chosen.connect(_on_reserve_icon)
 	if _stats_panel != null:
 		_stats_panel.bind_reserve(reserve)
 	_upgrade_panel = TowerUpgradePanel.new()
 	add_child(_upgrade_panel)
 	_upgrade_panel.setup(stats, reserve, modifiers, state)
+	_upgrade_panel.closed.connect(func() -> void:
+		if _plan != null:
+			_plan.set_panel_open(false))
+	_upgrade_panel.plan_action_requested.connect(func(label: String, action: String) -> void:
+		if _plan != null:
+			_plan.act(label, action))
 	_rebuild_tower_buttons()
+
+
+## Démocrachie BUILD: the purchase pills, the reserve bar and the panel work on [param plan] (a
+## guest sees them too), with the « Ton plan » counter. Until [method end_plan].
+func begin_plan(plan: PlanController) -> void:
+	end_plan()
+	_upgrade_panel.close()
+	_plan = plan
+	plan.selection_changed.connect(_refresh_plan)
+	plan.not_enough_gold.connect(show_not_enough_gold)
+	plan.ghost_clicked.connect(_on_ghost_clicked)
+	plan.dismiss_requested.connect(_upgrade_panel.close)
+	_reserve_bar.set_plan(plan)
+	_plan_counter.visible = true
+	_rebuild_tower_buttons()
+	_refresh_plan()
+	_refresh_info()
+
+
+## Back to the normal build bar. Nothing without a plan.
+func end_plan() -> void:
+	if _plan == null:
+		return
+	_upgrade_panel.close()
+	_plan.selection_changed.disconnect(_refresh_plan)
+	_plan.not_enough_gold.disconnect(show_not_enough_gold)
+	_plan.ghost_clicked.disconnect(_on_ghost_clicked)
+	_plan.dismiss_requested.disconnect(_upgrade_panel.close)
+	_plan = null
+	_reserve_bar.set_plan(null)
+	_plan_counter.visible = false
+	_rebuild_tower_buttons()
+	_refresh_info()
+
+
+func _refresh_plan() -> void:
+	_plan_counter.text = PLAN_TEXT % [_plan.spent(), _plan.budget()]
+	_refresh_tower_prices()
+	_refresh_tower_selection()
+
+
+func _on_ghost_clicked(label: String, screen_position: Vector2) -> void:
+	_upgrade_panel.open_plan(_plan, label, screen_position)
+	_plan.set_panel_open(true)
+
+
+func _on_reserve_icon(record: TowerRecord) -> void:
+	if _plan != null:
+		_plan.select_record(record)
+	else:
+		reserve_record_chosen.emit(record)
 
 
 ## The upgrade panel of the placed towers (created by [method bind_tower_build]).
@@ -276,7 +351,10 @@ func _refresh_tower_prices() -> void:
 	var gold: int = _state.gold if _state != null else 0
 	for kind: StringName in _tower_buttons:
 		var def: TowerDef = _tower_stats.def_of(kind)
-		_write_price(_tower_buttons[kind], def, _reserve.price_of_next(kind, factor), gold)
+		if _plan == null:
+			_write_price(_tower_buttons[kind], def, _reserve.price_of_next(kind, factor), gold)
+		else:
+			_write_price(_tower_buttons[kind], def, _plan.price_of_next(kind), _plan.budget() - _plan.spent())
 
 
 func _write_price(button: Button, def: TowerDef, price: int, gold: int) -> void:
@@ -291,9 +369,10 @@ func _write_price(button: Button, def: TowerDef, price: int, gold: int) -> void:
 func _refresh_tower_selection() -> void:
 	if _placer == null:
 		return
-	var buying: bool = _placer.selected_record() == null
+	var buying: bool = (_placer.selected_record() if _plan == null else _plan.selected_record()) == null
+	var selected: StringName = _placer.selected_kind() if _plan == null else _plan.selected_kind()
 	for kind: StringName in _tower_buttons:
-		(_tower_buttons[kind] as Button).set_pressed_no_signal(buying and _placer.selected_kind() == kind)
+		(_tower_buttons[kind] as Button).set_pressed_no_signal(buying and selected == kind)
 
 
 ## Height in screen pixels of the top HUD band (crystal and hero lines, wave line,
@@ -508,7 +587,7 @@ func _refresh_info() -> void:
 		phase_name = "Carte du monde"
 	elif _state.phase == GameState.Phase.PLACE:
 		phase_name = "Lieu"
-	var show_build: bool = building and not _guest_mode
+	var show_build: bool = building and (not _guest_mode or _plan != null)
 	_build_box.visible = show_build
 	if _reserve_bar != null:
 		_reserve_bar.visible = show_build
@@ -523,6 +602,8 @@ func _refresh_info() -> void:
 	var prompt: String = "Construction — Espace : lancer la vague %d" % (_state.waves_completed + 1)
 	if _wave_preview != "":
 		prompt = _wave_preview
+	if _plan != null:
+		prompt = PLAN_PROMPT
 	_prompt_label.text = prompt if show_build else ""
 
 

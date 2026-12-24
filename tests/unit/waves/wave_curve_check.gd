@@ -3,6 +3,9 @@
 ## Prints "WAVE CURVE OK" or "WAVE CURVE FAIL: <name>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const WAVES_PATH := "res://assets/data/waves.json"
 const ECONOMY_PATH := "res://assets/data/economy.json"
 const LAST_CHECKED_WAVE := 40
@@ -12,6 +15,7 @@ const RATIO_TOLERANCE := 1e-6
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("WAVE CURVE OK")
 	else:

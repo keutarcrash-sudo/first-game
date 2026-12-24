@@ -4,9 +4,13 @@
 ## The JSON parse error printed while it runs is expected (broken-file case).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("GAME VERSION OK")
 	else:

@@ -15,6 +15,8 @@ signal run_ended(victory: bool, wave_number: int)
 
 ## A hero came back at the crystal and the team paid for it: [param text] is the banner to show.
 signal respawn_announced(text: String)
+## The host's shop gave an item to a player: [param text] is the banner to show.
+signal shop_announced(text: String)
 
 ## The host confirmed the card of this guest: the caller gives it to the local hero (unlock card or take).
 signal card_received(card: CardDef)
@@ -26,6 +28,13 @@ signal item_received(item: ItemDef)
 signal host_silent
 ## The host won wave [param wave]; [param crystal_ratio] is the crystal's life fraction (0..1).
 signal wave_won_received(wave: int, crystal_ratio: float)
+
+## Démocrachie: the host opened (or sent again) the tower plan of the BUILD screen; see
+## [method plan_data].
+signal plan_opened(data: Dictionary)
+
+## Démocrachie: the host resolved the tower plans; [param summary] is the banner to show.
+signal plan_resolved(summary: String)
 
 ## Seconds between two inputs sent to the host (30 per second).
 const SEND_INTERVAL := 1.0 / 30.0
@@ -45,6 +54,8 @@ const SNAPSHOT_GAP_MS := 1500
 const FRAME_GAP_MS := 1000
 ## Minimum milliseconds between two resync requests.
 const RESYNC_MIN_MS := 1000
+## Minimum milliseconds between two `[coop] got countdown` log lines.
+const COUNTDOWN_LOG_MS := 1000
 ## Radius of the visual bullets when none was given to [method set_shots].
 const DEFAULT_BULLET_RADIUS := 5.0
 ## A batch dated more than this many milliseconds before the latest snapshot (or, by arrival time,
@@ -72,6 +83,23 @@ var _since_ready := 0.0
 var _profile: Dictionary = {}
 var _since_log := 0.0
 var _banner: GuestBanner
+var _own_screen_open := false  # His card or treasure screen: the banner hides for it.
+var _map_screen: WorldMapScreen  # The host's map, read only (optional).
+var _map_waves_per_world := 1
+var _map_color := Color.WHITE  # The host's team colour: the place he hovers.
+var _rest_screen: RestScreen  # Démocrachie only: with it, the guest votes on the map and at the rest.
+var _ranks: Array[int] = []  # The lobby's peer ids, sorted (colours of the voters' dots).
+var _team_colors: PackedColorArray = PackedColorArray()
+var _vote_seq := -1  # Number of the screen voted on, from the latest `votes` or `shop_shown`.
+var _shop_screen: ShopScreen  # Démocrachie only: the voted shop.
+var _shop_items: ItemCatalog
+var _plan_stats: TowerStats  # Démocrachie: rebuilds the copy of the host's reserve.
+var _plan: Dictionary = {}  # See plan_data().
+var _countdown_label: CountdownLabel  # Seconds left to decide, from the snapshots (optional).
+var _countdown_log_ms: int = -COUNTDOWN_LOG_MS
+var _ready_button: ReadyButton  # « Prêt », only when the lobby turned the countdown off (optional).
+var _ready_args: Array = [0, 0, -1, -1]  # Latest [code]ready_count[/code]: ready, total, seq, phase.
+var _ready_seq := -1  # Number of the screen the button is shown for, sent with each click.
 var _clock: Callable = Callable()
 var _last_snapshot_ms: int = 0
 var _last_frame_ms: int = 0
@@ -176,6 +204,180 @@ func set_treasure_screen(screen: TreasureScreen, items: ItemCatalog, cards: Card
 		_state.phase_changed.connect(_on_phase_changed)
 
 
+## Gives the guest the map screen (coop 4a): the host's [code]map_shown[/code] opens it read only,
+## [code]map_hover[/code] circles the place he hovers in [param host_color], [code]map_closed[/code]
+## hides it. [param waves_per_world] builds the guest's copy of the [WorldRun].
+func set_map_screen(screen: WorldMapScreen, waves_per_world: int = 1, host_color: Color = NetConfig.default_team_colors()[0]) -> void:
+	_map_screen = screen
+	_map_waves_per_world = waves_per_world
+	_map_color = host_color
+
+
+## Démocrachie: the guest votes. Call after [method set_map_screen]: a choosing map becomes
+## clickable, the host's [code]rest_shown[/code] opens [param rest_screen] in vote mode, and
+## [code]votes[/code] puts the voters' dots ([param team_colors] by rank of [param players]) on both.
+func set_vote_mode(rest_screen: RestScreen, players: Array[Dictionary], team_colors: PackedColorArray) -> void:
+	_rest_screen = rest_screen
+	_team_colors = team_colors
+	_ranks.clear()
+	for player: Dictionary in players:
+		_ranks.append(int(player["peer_id"]))
+	_ranks.sort()
+	_map_screen.place_voted.connect(func(index: int) -> void: _send_vote(str(index)))
+	rest_screen.rest_voted.connect(_send_vote)
+
+
+## Démocrachie: the guest votes at the shop. The host's [code]shop_shown[/code] opens [param screen]
+## in vote mode, his ballot goes to the host at each change and « Partir » says « Prêt ». Call after
+## [method set_vote_mode] and [method set_ready_button].
+func set_shop_screen(screen: ShopScreen, items: ItemCatalog) -> void:
+	_shop_screen = screen
+	_shop_items = items
+	screen.ballot_changed.connect(func(ballot: Dictionary) -> void:
+		if _connected():
+			send_choice(&"vote", [_vote_seq, ballot]))
+	screen.ready_requested.connect(func() -> void:
+		if is_instance_valid(_ready_button):
+			_ready_button.toggle())
+	if is_instance_valid(_ready_button):
+		_ready_button.toggled.connect(func(ready: bool) -> void: screen.set_leave_state(true, ready))
+		_ready_button.screen_opened.connect(func() -> void: screen.set_leave_state(true, false))
+	_state.gold_changed.connect(func(gold: int) -> void:
+		if screen.visible:
+			screen.refresh(gold, screen.crystal_full()))
+
+
+## Démocrachie: with the tower values [param stats], the guest keeps what [code]plan_open[/code]
+## gives ([method plan_data]).
+func set_plan_stats(stats: TowerStats) -> void:
+	_plan_stats = stats
+
+
+## The latest plan opened by the host, empty before the first: [code]seq[/code], [code]reserve[/code]
+## (a [TowerReserve] copy), [code]gold[/code], [code]cost_factor[/code], [code]upgrade_factor[/code],
+## [code]unlocked[/code] (PackedStringArray of kinds), [code]evolvable[/code] (record ids) and
+## [code]fusion_pairs[/code] ([code][a, b, legendary_id][/code]). The same [code]seq[/code] again is
+## the same screen, sent again after a resync.
+func plan_data() -> Dictionary:
+	return _plan.duplicate()
+
+
+## Sends the guest's whole [param plan] for the screen of [method plan_data] (the last one counts).
+func send_plan(plan: TowerPlan) -> void:
+	if not _plan.is_empty() and _connected():
+		send_choice(&"plan", [_plan["seq"], plan.to_wire()])
+
+
+## [code]plan_open(seq, reserve_wire, gold, cost_factor, upgrade_factor, unlocked_kinds,
+## evolvable_ids, fusion_pairs)[/code]; damaged data is ignored.
+func _on_plan_open(args: Array) -> void:
+	if _plan_stats == null or args.size() < 8 or not args[0] is int or not args[1] is Array or not args[2] is int or not args[3] is float \
+			or not args[4] is float or not args[5] is PackedStringArray or not args[6] is Array or not args[7] is Array:
+		return
+	var reserve: TowerReserve = TowerReserve.from_wire(args[1], _plan_stats)
+	if reserve == null or not args[6].all(func(id: Variant) -> bool: return id is int) \
+			or not args[7].all(func(pair: Variant) -> bool: return pair is Array and pair.size() == 3 and pair[0] is int and pair[1] is int and pair[2] is String):
+		return
+	_plan = {"seq": args[0], "reserve": reserve, "gold": args[2], "cost_factor": args[3], "upgrade_factor": args[4],
+			"unlocked": args[5], "evolvable": args[6], "fusion_pairs": args[7]}
+	plan_opened.emit(plan_data())
+	print("[coop] got plan_open seq=%d towers=%d gold=%d" % [args[0], reserve.records().size(), args[2]])
+
+
+## [code]shop_shown(seq, item_ids, repair_cost, repair_hp, crystal_full, prices, peers, receivers)[/code];
+## damaged data is ignored.
+func _on_shop_shown(args: Array) -> void:
+	if _shop_screen == null or args.size() < 8 or not args[0] is int or not args[1] is Array or not args[2] is int or not args[3] is float \
+			or not args[4] is bool or not args[5] is Array or not args[6] is Array or not args[7] is Dictionary or args[1].size() != args[5].size():
+		return
+	var items: Array[ItemDef] = []
+	var prices: Dictionary = {}
+	for i: int in args[1].size():
+		var item: ItemDef = _shop_items.get_item(args[1][i]) if args[1][i] is String else null
+		if item == null or not args[5][i] is int:
+			return
+		items.append(item)
+		prices[item.id] = args[5][i]
+	var players: Array[Dictionary] = []
+	for peer_id: Variant in args[6]:
+		if not peer_id is int:
+			return
+		var color: Color = _team_colors[clampi(_ranks.find(peer_id), 0, _team_colors.size() - 1)]
+		players.append({"peer_id": peer_id, "name": str(_names.get(peer_id, "")), "color": color, "spec_id": ""})
+	players.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["peer_id"] < b["peer_id"])
+	var receivers: Dictionary = args[7]
+	_vote_seq = args[0]
+	_shop_screen.set_can_receive(func(peer_id: int, item: ItemDef) -> bool:
+		var allowed: Variant = receivers.get(item.id)
+		return allowed is Array and (allowed as Array).has(peer_id))
+	_shop_screen.set_recipients(players)
+	_shop_screen.open_vote(items, _shop_items, _state.gold, args[4], _peer_id(), prices, args[2], args[3], args[0])
+	var can_say_ready: bool = is_instance_valid(_ready_button)
+	# The button may still hold the previous screen's « Prêt » (its snapshot has not arrived yet).
+	_shop_screen.set_leave_state(can_say_ready, can_say_ready and _ready_seq == _vote_seq and _ready_button.is_ready_pressed())
+	_refresh_banner_screen()
+	print("[coop] shop_shown")
+
+
+func _set_shop_open(open: bool) -> void:
+	if not open and _shop_screen != null:
+		_shop_screen.close()
+	_refresh_banner_screen()
+
+
+func _send_vote(option: String) -> void:
+	if _connected():
+		send_choice(&"vote", [_vote_seq, option])
+
+
+## [code]votes(seq, tally)[/code]: damaged data is ignored.
+func _on_votes(args: Array) -> void:
+	if _rest_screen == null or args.size() < 2 or not args[0] is int or not args[1] is Dictionary:
+		return
+	_vote_seq = args[0]
+	VoteDots.show_tally(args[1], _ranks, _team_colors, _map_screen, _rest_screen, _shop_screen)
+
+
+## [code]rest_shown(hero_heal, crystal_heal, hero_full, crystal_full)[/code]; damaged data is ignored.
+func _on_rest_shown(args: Array) -> void:
+	if _rest_screen == null or args.size() < 4 or not args[0] is float or not args[1] is float or not args[2] is bool or not args[3] is bool:
+		return
+	_rest_screen.open(args[0], args[1], args[2], args[3], false, true)
+	_refresh_banner_screen()
+	print("[coop] rest_shown")
+
+
+func _set_rest_open(open: bool) -> void:
+	if not open and _rest_screen != null:
+		_rest_screen.close()
+	_refresh_banner_screen()
+
+
+## [code]map_shown(map_wire, run, preview, choosing)[/code]; damaged data is ignored.
+func _on_map_shown(args: Array) -> void:
+	if _map_screen == null or args.size() < 4 or not args[0] is Array or not args[1] is Array or not args[2] is String or not args[3] is bool:
+		return
+	var map: WorldMap = WorldMap.from_wire(args[0])
+	if map == null:
+		return
+	var run := WorldRun.new(_map_waves_per_world)
+	run.start_world(map)
+	if not run.apply_wire(args[1]):
+		return
+	if _rest_screen != null and args[3]:
+		_map_screen.open(run, args[2], true, "", true)  # Démocrachie: he votes.
+	else:
+		_map_screen.open_read_only(run, args[2], "")
+	_refresh_banner_screen()
+	print("[coop] map_shown choosing=%s" % str(args[3]))
+
+
+func _set_map_open(open: bool) -> void:
+	if not open and _map_screen != null:
+		_map_screen.close()
+	_refresh_banner_screen()
+
+
 ## The card and treasure screens close and the wait text goes when their phase is over.
 func _on_phase_changed(phase: GameState.Phase) -> void:
 	if phase != GameState.Phase.CARD_CHOICE:
@@ -192,8 +394,15 @@ func _on_phase_changed(phase: GameState.Phase) -> void:
 
 
 func _set_treasure_open(open: bool) -> void:
+	_own_screen_open = open
+	_refresh_banner_screen()
+
+
+## The banner stays hidden under a screen of the guest's own and under the host's map (which is not
+## closed by a phase change here: the map may arrive before the snapshot of its phase).
+func _refresh_banner_screen() -> void:
 	if is_instance_valid(_banner):
-		_banner.set_screen_open(open)
+		_banner.set_screen_open(_own_screen_open or (_map_screen != null and _map_screen.visible) or (_rest_screen != null and _rest_screen.visible) or (_shop_screen != null and _shop_screen.visible))
 
 
 ## [code]treasure_offered(item_ids, plan_id)[/code]: shows the guest's own treasure ([code]""[/code]: no plan).
@@ -224,6 +433,15 @@ func _on_item_taken(args: Array) -> void:
 	var item: ItemDef = _items.get_item(str(args[1])) if _items != null else null
 	if item != null:
 		item_received.emit(item)
+
+
+## [code]shop_given(peer_id, item_id)[/code]: « Pseudo reçoit Objet ».
+func _on_shop_given(args: Array) -> void:
+	if args.size() < 2 or not args[0] is int or not args[1] is String or _items == null:
+		return
+	var item: ItemDef = _items.get_item(args[1])
+	if item != null:
+		shop_announced.emit(shop_text(str(_names.get(args[0], "")), item.display_name))
 
 
 ## The card of [param card_id]: from the catalog, else from the special resolver (null when unknown).
@@ -339,6 +557,41 @@ func set_players(players: Array[Dictionary]) -> void:
 ## The banner that shows « Connexion à l'hôte… » while snapshots do not arrive.
 func set_banner(banner: GuestBanner) -> void:
 	_banner = banner
+
+
+## The number of seconds left to decide, fed by the host's snapshots.
+func set_countdown_label(label: CountdownLabel) -> void:
+	_countdown_label = label
+
+
+## The guest's « Prêt » button (countdown off): its clicks are sent to the host, whose
+## [code]ready_count(ready, total, seq, phase)[/code] events show and feed it.
+func set_ready_button(button: ReadyButton) -> void:
+	_ready_button = button
+	button.toggled.connect(_send_ready_choice)
+	_state.phase_changed.connect(_refresh_ready_button.unbind(1))
+	_refresh_ready_button()
+
+
+## Shows the button only when the screen of the latest [code]ready_count[/code] is the one seen here:
+## the event and the snapshot that changes the phase arrive in either order. A new screen number
+## opens « not ready ».
+func _refresh_ready_button() -> void:
+	if not is_instance_valid(_ready_button):
+		return
+	var total: int = _ready_args[1]
+	if total <= 0 or _ready_args[3] != int(_state.phase):
+		_ready_button.hide_button()
+		return
+	if _ready_args[2] != _ready_seq:
+		_ready_seq = _ready_args[2]
+		_ready_button.show_for_screen()
+	_ready_button.set_count(_ready_args[0], total)
+
+
+func _send_ready_choice(ready: bool) -> void:
+	if _connected():
+		send_choice(&"ready", [ready, _ready_seq])
 
 
 ## Replaces the millisecond clock (default [method Time.get_ticks_msec]) used to measure the gaps.
@@ -640,8 +893,41 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			_on_treasure_offered(args)
 		&"item_taken":
 			_on_item_taken(args)
+		&"shop_given":
+			_on_shop_given(args)
 		&"waiting":
 			_on_waiting(args)
+		&"map_shown":
+			_on_map_shown(args)
+		&"map_hover":
+			if _map_screen != null and args.size() >= 1 and args[0] is int:
+				_map_screen.set_highlight(args[0], _map_color)
+		&"map_closed":
+			_set_map_open(false)
+		&"votes":
+			_on_votes(args)
+		&"vote_resolved":
+			if args.size() >= 3:
+				print("[coop] got vote_resolved kind=%s result=%s tie=%s" % [args[0], args[1], str(args[2])])
+		&"rest_shown":
+			_on_rest_shown(args)
+		&"rest_closed":
+			_set_rest_open(false)
+		&"shop_shown":
+			_on_shop_shown(args)
+		&"shop_closed":
+			_set_shop_open(false)
+		&"plan_open":
+			_on_plan_open(args)
+		&"plan_resolved":
+			if args.size() >= 1 and args[0] is String:
+				_plan = {}
+				print("[coop] got plan_resolved")
+				plan_resolved.emit(args[0])
+		&"ready_count":
+			if args.size() >= 4:
+				_ready_args = [int(args[0]), int(args[1]), int(args[2]), int(args[3])]
+				_refresh_ready_button()
 		&"wave_won":
 			if args.size() >= 2:
 				_offers_held_until_ms = _now_ms() + int(_offer_delay * 1000.0)
@@ -653,10 +939,17 @@ func _on_event(event_name: StringName, args: Array) -> void:
 			if args.size() >= 2 and int(args[0]) == _peer_id() and is_instance_valid(_caster):
 				_caster.unlock(StringName(args[1]))
 		&"world_reset":
+			_set_map_open(false)  # Sent again by the host if still open.
+			_set_rest_open(false)
 			if is_instance_valid(_view):
 				_view.clear_world()
 		&"run_ended":
 			if args.size() >= 2:
+				_show_countdown(-1)  # No snapshot follows the end of the run.
+				_set_map_open(false)
+				_set_rest_open(false)
+				if is_instance_valid(_ready_button):
+					_ready_button.hide_button()
 				run_ended.emit(bool(args[0]), int(args[1]))
 		_:
 			if is_instance_valid(_view):
@@ -669,10 +962,15 @@ func _apply_state(row: Array) -> void:
 	var phase: int = int(row[0])
 	var wave: int = int(row[1])
 	var gold: int = int(row[2])
+	_show_countdown(int(row[3]) if row.size() > 3 else -1)
 	if phase < 0 or phase > GameState.Phase.PLACE:
 		return
-	# The wave counter reads « completed + 1 » outside COMBAT, so keep it consistent.
-	_state.waves_completed = maxi(wave - 1, 0) if phase == GameState.Phase.COMBAT else maxi(wave, 0)
+	# The wave counter reads « completed + 1 » outside COMBAT: the host's count is copied (before wave 1
+	# it is 0 while the wave number is already 1). A row without it: deduced from the wave number.
+	if row.size() > 4:
+		_state.waves_completed = int(row[4])
+	else:
+		_state.waves_completed = maxi(wave - 1, 0) if phase == GameState.Phase.COMBAT else maxi(wave, 0)
 	if wave != _state.wave_number:
 		_state.wave_number = wave
 		_state.wave_changed.emit(wave)
@@ -693,6 +991,15 @@ func _apply_state(row: Array) -> void:
 			_state.begin_map()
 		GameState.Phase.PLACE:
 			_state.begin_place()
+
+
+func _show_countdown(seconds: int) -> void:
+	if is_instance_valid(_countdown_label):
+		_countdown_label.show_seconds(seconds)
+	var now: int = _now_ms()
+	if seconds >= 0 and now - _countdown_log_ms >= COUNTDOWN_LOG_MS:
+		_countdown_log_ms = now
+		print("[coop] got countdown=%d" % seconds)
 
 
 func _apply_crystal(row: Array) -> void:

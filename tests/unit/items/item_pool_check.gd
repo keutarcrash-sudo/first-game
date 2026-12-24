@@ -3,6 +3,9 @@
 ## Prints "ITEM_POOL OK" or "ITEM_POOL FAIL: <name>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
 const PROCS_PATH := "res://assets/data/procs.json"
 const SPECS_PATH := "res://assets/data/specializations.json"
@@ -19,6 +22,7 @@ var _abilities: AbilityCatalog
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("ITEM_POOL OK")
 	else:

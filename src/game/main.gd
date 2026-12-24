@@ -41,6 +41,7 @@ const ENEMY_TYPES_PATH := "res://assets/data/enemy_types.json"
 const IMPACT_PATH := "res://assets/data/impact.json"
 const WORLD_MAP_PATH := "res://assets/data/world_map.json"
 const ITEMS_PATH := "res://assets/data/items.json"
+const DEMOCRACY_MODE := "democrachie"  # Lobby mode id (net.json) where the players vote.
 const COOP_RULES_PATH := "res://assets/data/coop.json"
 const ABILITY_BAR_PATH := "res://assets/data/ability_bar.json"
 const DAMAGE_NUMBERS_PATH := "res://assets/data/damage_numbers.json"
@@ -132,7 +133,13 @@ var _gold_fx: GoldPickupFx
 var _designator: TargetDesignator  # The enemy designation (host clicks and, in co-op, the guests').
 var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
-var _coop_rules: CoopRules  # Loaded the first time a co-op host starts (never in solo).
+var _plan_controller: PlanController  # Démocrachie BUILD: this player's tower plan (host and guests).
+var _plan_view: PlanView  # Its ghosts.
+var _plan_seq := -1  # Screen number of that plan.
+var _coop_rules: CoopRules  # Loaded when a co-op game starts, host or guest (never in solo).
+var _map_choosing := false  # The map on screen waits for a place (not a consultation).
+var _map_preview := ""  # The open map's preview line (co-op: sent to the guests).
+var _rest_return_used := false  # Co-op with a countdown: « Retour à la carte » already taken since the last combat.
 var _coop_failed := false  # A co-op launch failed: the end screen is up, the session must be closed on exit.
 
 @onready var _towers: Node2D = $Towers
@@ -226,6 +233,7 @@ func _ready() -> void:
 	modifiers.items_changed.connect(_arm_second_chance.bind(_hero, modifiers))
 	_spawner.enemy_killed.connect(func(_position: Vector2) -> void: _hero.health().heal(modifiers.hero_heal_on_kill()))
 	_state = GameState.new(economy.starting_gold)  # The hero's web bonus is added at the hero's choice.
+	_state.gold_changed.connect(_on_pot_changed)
 	_cycle = WaveCycle.new()
 	_spawner.setup(curve, defence, _field_rect, _crystal, _enemies)
 	# Announced attacks: first child for now, so under every character; the floor, the path view and
@@ -377,6 +385,7 @@ func _ready() -> void:
 		_cheats.set_spawner(_spawner)  # F6 (towers T3).
 		_cheats.set_progress(_progress, _specs, SAVE_PATH)  # F7 (arbre A).
 		_cheats.set_roster(_roster)  # F8 (coop 3).
+		_cheats.set_shop_shortcut(_debug_enter_shop)  # F7 (coop 4a).
 	_death_screen = DeathScreen.new()
 	add_child(_death_screen)
 	_death_screen.setup()
@@ -431,11 +440,17 @@ func _sheet_for(dir: String) -> SpriteSheet:
 	return _sheets[dir]
 
 
-## Space launches the next wave during the build phase. This node stops
+## Space launches the next wave during the build phase (Démocrachie: « Forcer »). This node stops
 ## receiving input once the tree is paused (defeat), so Space then does nothing.
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"start_wave") and _cycle != null and _coop_guest == null:
-		_cycle.request_next_wave()
+		# Démocrachie with plans open: Space is « Forcer », never a wave that skips the plans.
+		if _coop_host != null and _coop_host.mode_is_democracy() and not _coop_host.plans().is_empty():
+			# Through the button, so its lock holds. No button: countdown on, Space does nothing.
+			if _coop_host.ready_button() != null:
+				_coop_host.ready_button().press_force()
+		else:
+			_cycle.request_next_wave()
 
 
 ## The host launched the lobby's game. The host plays the normal game with its own hero (chosen in
@@ -451,11 +466,11 @@ func _on_coop_started(state: LobbyState, is_host: bool, my_peer_id: int) -> void
 			if spec.id == my_spec_id:
 				_start_menu.visible = false
 				_on_spec_chosen(spec)
-				if start_coop_host(players) == null:
+				if start_coop_host(players, state.countdown_enabled, state.mode_id == DEMOCRACY_MODE) == null:
 					_abort_coop("Règles de la coop illisibles : la partie ne peut pas démarrer", "Main: the co-op rules could not be loaded (%s)." % COOP_RULES_PATH)
 				return
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: unknown hero '%s' for the co-op host." % my_spec_id)
-	elif start_coop_guest(my_peer_id, my_spec_id, players) == null:
+	elif start_coop_guest(my_peer_id, my_spec_id, players, state.countdown_enabled, state.mode_id == DEMOCRACY_MODE) == null:
 		_abort_coop("Héros inconnu : la partie coop ne peut pas démarrer", "Main: the co-op guest could not start (hero '%s')." % my_spec_id)
 
 
@@ -517,6 +532,7 @@ func _on_spec_chosen(spec: SpecializationDef) -> void:
 	_state.add_gold(_web.starting_gold_bonus(spec.id, _progress))
 	_hud.refresh_stats()
 	_item_pool = ItemPool.new(_item_catalog, _modifiers, _rng, spec.id, _rarities)
+	_item_pool.set_taken_check(_team_has_item)
 	_card_pool = CardPool.new(_catalog, _modifiers, _rng, _web.unlocked_card_ids(spec.id, _progress), _web.cards_offered_bonus(spec.id, _progress), spec.id, _rarities, _ability_unlocked_check(spec.id, _caster))
 	if _web.has_start_card_choice(spec.id, _progress):
 		_state.begin_card_choice()
@@ -537,6 +553,19 @@ func _ability_unlocked_check(spec_id: String, caster: AbilityCaster) -> Callable
 
 
 func _on_phase_changed(phase: GameState.Phase) -> void:
+	if phase != GameState.Phase.BUILD:
+		_end_plan()
+	if phase == GameState.Phase.MAP:
+		_map_choosing = false  # Until [method _open_map] says so.
+	elif phase == GameState.Phase.COMBAT:
+		_rest_return_used = false
+	if phase != GameState.Phase.MAP and _coop_host != null:
+		_coop_host.announce_map_closed()  # Every way out of the map changes the phase.
+	if phase != GameState.Phase.PLACE and _coop_host != null:
+		_coop_host.announce_rest_closed()
+	if phase != GameState.Phase.PLACE and _coop_host != null:
+		_coop_host.announce_shop_closed()
+	_sync_countdown()
 	if phase == GameState.Phase.CARD_CHOICE:
 		if _banner_before_cards:
 			# A won wave's « +N cristaux » banner is on the HUD, which the card screen covers:
@@ -768,7 +797,17 @@ func _open_map(choosing: bool) -> void:
 	var preview: String = "Vague %d : %s" % [wave, _enemy_types.preview_text(_spawner.composition_for(wave))]
 	if _world_run.is_final_wave(wave):
 		preview += " — " + FINAL_WAVE_BANNER
-	_map_screen.open(_world_run, preview, choosing, _rest_tooltip())
+	_map_choosing = choosing
+	_map_preview = preview
+	var voting: bool = choosing and _coop_host != null and _coop_host.mode_is_democracy()
+	_map_screen.open(_world_run, preview, choosing, _rest_tooltip(), voting)
+	if _coop_host != null:
+		_coop_host.announce_map(_world_run, preview, choosing)
+	if voting:
+		var options: Array[String] = []
+		for index: int in _world_run.reachable():
+			options.append(str(index))
+		_coop_host.begin_vote(&"map", options)
 
 
 ## The rest places' tooltip on the map, with the current hit points (rounded down,
@@ -820,12 +859,54 @@ func _on_place_chosen(index: int) -> void:
 	_state.begin_place()
 	var type: StringName = _world_run.map.type_of(_world_run.column, index)
 	if type == WorldMap.SHOP:
-		_shop_screen.open(_item_pool.draw(_item_catalog.shop_slots, _choice_wave()), _item_catalog, _state.gold, _crystal_full(), _modifiers.shop_price)
+		_open_shop(_item_pool.draw(_item_catalog.shop_slots, _choice_wave()))
 	elif type == WorldMap.TREASURE:
 		_open_treasure()
 	else:
-		var health: HeroHealth = _hero.health()
-		_rest_screen.open(health.max_hp * _item_catalog.rest_hero_heal_fraction, _item_catalog.rest_crystal_heal, _heroes_full(), _crystal_full(), _world_run.choices_before_last_move() > 1)
+		_open_rest()
+
+
+## The shop with [param items] on sale; in co-op Démocrachie it is voted, by the host and the guests.
+func _open_shop(items: Array[ItemDef]) -> void:
+	if _coop_host != null:
+		_refresh_shop_recipients()
+	if _coop_host == null or not _coop_host.mode_is_democracy():
+		_shop_screen.open(items, _item_catalog, _state.gold, _crystal_full(), _modifiers.shop_price)
+		return
+	var ids: Array = []
+	var prices: Array = []
+	var price_of: Dictionary = {}
+	for item: ItemDef in items:
+		ids.append(item.id)
+		prices.append(_shop_item_price(item))
+		price_of[item.id] = _shop_item_price(item)
+	var repair_cost: int = _modifiers.shop_price(_item_catalog.crystal_repair_cost)
+	_shop_screen.open_vote(items, _item_catalog, _state.gold, _crystal_full(), 1, price_of, repair_cost, _item_catalog.crystal_repair_hp)
+	var button: ReadyButton = _coop_host.ready_button()
+	_shop_screen.set_leave_state(button != null, button != null and button.is_ready_pressed())
+	_coop_host.announce_shop(ids, prices, repair_cost, _item_catalog.crystal_repair_hp, _crystal_full())
+	_coop_host.begin_shop_vote()
+
+
+## The rest screen; in co-op Démocrachie it is voted, by the host and the guests.
+func _open_rest() -> void:
+	var hero_heal: float = _hero.health().max_hp * _item_catalog.rest_hero_heal_fraction
+	var crystal_heal: float = _item_catalog.rest_crystal_heal
+	var hero_full: bool = _heroes_full()
+	var crystal_full: bool = _crystal_full()
+	if _coop_host == null or not _coop_host.mode_is_democracy():
+		_rest_screen.open(hero_heal, crystal_heal, hero_full, crystal_full, _can_leave_rest_for_map())
+		return
+	_rest_screen.open(hero_heal, crystal_heal, hero_full, crystal_full, false, true)
+	_coop_host.announce_rest(hero_heal, crystal_heal, hero_full, crystal_full)
+	var options: Array[String] = []
+	if not hero_full:
+		options.append(RestScreen.HEAL)
+	if not crystal_full:
+		options.append(RestScreen.REPAIR)
+	if options.is_empty():
+		options.append(RestScreen.CONTINUE)
+	_coop_host.begin_vote(&"rest", options)
 
 
 ## Free items to pick one from; none left: the fallback gold and its banner instead.
@@ -879,18 +960,63 @@ func _crystal_full() -> bool:
 	return _crystal.current_hp >= _crystal.max_hp
 
 
-## Shop purchase: the gold first, then the item (the screen already took it off the stall).
-func _on_item_bought(item: ItemDef) -> void:
-	if _state.spend_gold(_modifiers.shop_price(_item_catalog.price_of(item))):  # Bon client (arbre B1).
-		_modifiers.take_item(item)
+## Shop purchase: the gold first, then the item. Solo: the screen already took it off the stall.
+## Co-op: it goes to [param peer_id] ([method CoopHost.give_shop_item]) and leaves the stall only then.
+func _on_item_bought(item: ItemDef, peer_id: int) -> void:
+	if _coop_host == null:
+		if _state.spend_gold(_shop_item_price(item)):
+			_modifiers.take_item(item)
+	else:
+		_give_in_shop(item, peer_id)
 	_shop_screen.refresh(_state.gold, _crystal_full())
+
+
+## Co-op host: [param peer_id] buys [param item] with the pot; off the stall and told to everyone.
+## False, with nothing spent, when he may not receive it or the pot is too small.
+func _give_in_shop(item: ItemDef, peer_id: int) -> bool:
+	if not _coop_host.give_shop_item(peer_id, item.id):
+		return false
+	_shop_screen.remove_item(item)
+	var text: String = CoopNetBase.shop_text(_coop_host.name_of(peer_id), item.display_name)
+	_hud.show_banner(text)
+	_shop_screen.show_notice(text)
+	return true
+
+
+## What the shop charges for [param item] (Bon client, arbre B1).
+func _shop_item_price(item: ItemDef) -> int:
+	return _modifiers.shop_price(_item_catalog.price_of(item))
+
+
+## Co-op host: who « Pour qui ? » lists (again when a guest leaves, which closes an open choice).
+func _refresh_shop_recipients() -> void:
+	_shop_screen.set_recipients(_coop_host.shop_recipients())
+
+
+## F7 (mode test) on the choosing map: enters the first reachable shop. False when there is none.
+func _debug_enter_shop() -> bool:
+	if _state.phase != GameState.Phase.MAP or not _map_choosing or not _map_screen.visible:
+		return false
+	for index: int in _world_run.reachable():
+		if _world_run.map.type_of(_world_run.column + 1, index) == WorldMap.SHOP:
+			_map_screen.close()
+			_on_place_chosen(index)
+			return true
+	return false
 
 
 ## Shop crystal repair: no limit, never above the maximum (refused when full).
 func _on_repair_requested() -> void:
-	if not _crystal_full() and _state.spend_gold(_modifiers.shop_price(_item_catalog.crystal_repair_cost)):  # Bon client.
-		_crystal.heal(_item_catalog.crystal_repair_hp)
+	_try_repair()
 	_shop_screen.refresh(_state.gold, _crystal_full())
+
+
+## Repairs the crystal once, paid by the pot. False, with nothing spent, when full or too dear.
+func _try_repair() -> bool:
+	if _crystal_full() or not _state.spend_gold(_modifiers.shop_price(_item_catalog.crystal_repair_cost)):  # Bon client.
+		return false
+	_crystal.heal(_item_catalog.crystal_repair_hp)
+	return true
 
 
 func _on_treasure_item_chosen(item: ItemDef) -> void:
@@ -938,6 +1064,8 @@ func _on_treasure_fallback(peer_id: int, gold: int) -> void:
 ## « Soigner » : the hero is healed; in co-op every hero of the team is, by the same fraction of
 ## its own maximum.
 func _on_rest_hero_chosen() -> void:
+	if _state.phase != GameState.Phase.PLACE:
+		return  # A late signal must not heal twice.
 	for hero: Hero in _healed_heroes():
 		var health: HeroHealth = hero.health()
 		health.heal(health.max_hp * _item_catalog.rest_hero_heal_fraction)
@@ -960,24 +1088,267 @@ func _heroes_full() -> bool:
 
 
 func _on_rest_crystal_chosen() -> void:
+	if _state.phase != GameState.Phase.PLACE:
+		return
 	_crystal.heal(_item_catalog.rest_crystal_heal)
 	_end_place()
 
 
 ## « Retour à la carte » from a rest where hero and crystal are both full (the
 ## only place offering it: no free peeking at a shop or a treasure). The move is
-## undone and the same choice is shown again.
+## undone and the same choice is shown again. In co-op with a countdown running, once only between
+## two waves: each return would give the screens a whole new countdown.
 func _on_rest_back_requested() -> void:
 	if _state.phase != GameState.Phase.PLACE:
 		return
-	if _world_run.choices_before_last_move() <= 1:
-		_end_place()  # No other place to pick: « Continuer » goes on to the build phase.
+	if not _can_leave_rest_for_map():
+		_end_place()  # No other place to pick, or return already taken: « Continuer » goes on to the build phase.
 		return
+	var counted: bool = _coop_host != null and _coop_host.countdown_left() >= 0
 	if not _world_run.undo_move():
 		_end_place()  # Never expected: leave the place rather than stay stuck on a hidden screen.
 		return
+	if counted:
+		_rest_return_used = true
 	_state.begin_map()
 	_open_map(true)
+
+
+## True when a full rest may give the map back: another place to pick, and the co-op return of
+## this inter-wave not taken yet.
+func _can_leave_rest_for_map() -> bool:
+	return not _rest_return_used and _world_run.choices_before_last_move() > 1
+
+
+## Co-op host: starts the countdown of the decision screen of the current phase (map, shop or
+## rest, build; the treasure has its own wait), or stops it. Does nothing in solo.
+func _sync_countdown() -> void:
+	if _coop_host == null:
+		return
+	var kind: StringName = &""
+	match _state.phase:
+		GameState.Phase.MAP:
+			kind = &"map"
+		GameState.Phase.PLACE:
+			if _open_place_type() != WorldMap.TREASURE:
+				kind = &"place"
+		GameState.Phase.BUILD:
+			kind = &"build"
+	if kind == &"" or _lost:
+		_coop_host.stop_countdown()
+	else:
+		_coop_host.begin_countdown(kind)
+
+
+## The type of the place the player is in (empty at the start of a map).
+func _open_place_type() -> StringName:
+	if _world_run.map == null or _world_run.column < 0:
+		return &""
+	return _world_run.map.type_of(_world_run.column, _world_run.node)
+
+
+## Co-op host: the countdown of the screen [param kind] reached zero, or everybody said « Prêt »
+## (or, in Démocrachie, he clicked « Forcer »). An open vote is decided by its result. Otherwise the
+## screen's default choice is made through the very functions of its buttons, which check the phase: a click and the zero in the
+## same frame move on only once.
+func _on_countdown_expired(kind: StringName) -> void:
+	if _lost:
+		return
+	if _coop_host != null and _coop_host.vote_kind() != &"":
+		_apply_vote()
+		return
+	match kind:
+		&"map":
+			if _state.phase != GameState.Phase.MAP:
+				return
+			_map_screen.close()
+			var reachable: PackedInt32Array = _world_run.reachable()
+			if _map_choosing and not reachable.is_empty():
+				_on_place_chosen(reachable[_rng.randi_range(0, reachable.size() - 1)])
+				if _state.phase == GameState.Phase.MAP:  # The move failed: never wait with no countdown.
+					_map_screen.close()
+					_on_map_closed()
+			else:
+				_on_map_closed()
+		&"place":
+			if _state.phase != GameState.Phase.PLACE:
+				return
+			var type: StringName = _open_place_type()
+			if type == WorldMap.SHOP:
+				_shop_screen.close()
+				_end_place()
+			elif type == WorldMap.REST:
+				_rest_screen.close()
+				if not _heroes_full():
+					_on_rest_hero_chosen()
+				elif not _crystal_full():
+					_on_rest_crystal_chosen()
+				else:
+					_end_place()
+		&"build":
+			if _coop_host != null and _coop_host.mode_is_democracy():
+				_resolve_plans()
+			else:
+				_cycle.request_next_wave()
+
+
+## Co-op host, Démocrachie: does what the tower plans ask ([BuildResolver]), tells everyone, then
+## starts the wave. Once per BUILD screen: the plans are taken.
+func _resolve_plans() -> void:
+	if _state.phase != GameState.Phase.BUILD:
+		return
+	var plans: Dictionary = _coop_host.take_plans()
+	if plans.is_empty():
+		_cycle.request_next_wave()  # Nothing to resolve: never a stuck screen.
+		return
+	_end_plan()  # The real placer comes back before the towers are placed.
+	_hud.upgrade_panel().close()  # Its tower may be fused away.
+	var result: Dictionary = BuildResolver.resolve(plans, _reserve, _placer, _state, _modifiers, _crystal,
+			_coop_rules, _rng, _coop_host.team_evolution_status)
+	_hud.show_banner(result["summary"])
+	_coop_host.announce_plan_resolved(result["summary"])
+	_cycle.request_next_wave()
+
+
+## Co-op host, Démocrachie: closes the open vote and does what the majority (or the draw) chose,
+## through the very functions of the buttons.
+## Démocrachie: the BUILD screen of [param data] ([method CoopGuest.plan_data]) opens on this
+## machine: the player's [PlanController] and [PlanView], the HUD on them, the real placer muted.
+## The same screen again keeps the plan.
+func _begin_plan(data: Dictionary) -> void:
+	# The budget is the live pot; a guest whose snapshot of BUILD is not there yet takes the offer's.
+	var pot: int = _state.gold if _state.phase == GameState.Phase.BUILD else int(data["gold"])
+	if _plan_controller != null and _plan_seq == data["seq"]:
+		_plan_controller.refresh(data["reserve"], pot, data)
+		return
+	_end_plan()
+	_plan_seq = data["seq"]
+	_placer.set_planning(true)
+	_plan_controller = PlanController.new()
+	_plan_controller.state = _state
+	add_child(_plan_controller)
+	_plan_controller.setup(data["reserve"], pot, data, _is_plan_spot_valid, TowerLabels.names_of(_tower_stats))
+	_plan_view = PlanView.new()
+	add_child(_plan_view)
+	move_child(_plan_view, _towers.get_index() + 1)
+	_plan_view.setup(_plan_controller, _placer, _field_rect)
+	_hud.begin_plan(_plan_controller)
+	_plan_controller.plan_changed.connect(_on_plan_changed)
+
+
+## The plan screen's budget follows the pot (host: the game state; guest: the snapshots).
+func _on_pot_changed(gold: int) -> void:
+	if _plan_controller != null:
+		_plan_controller.set_budget(gold)
+
+
+func _end_plan() -> void:
+	if _plan_controller == null:
+		return
+	_hud.end_plan()
+	_plan_controller.queue_free()
+	_plan_controller.set_process_unhandled_input(false)
+	_plan_view.queue_free()
+	_plan_controller = null
+	_plan_view = null
+	_placer.set_planning(false)
+	if _coop_guest != null:  # A guest's placer stays off.
+		_placer.visible = false
+		_placer.set_process(false)
+		_placer.set_process_unhandled_input(false)
+
+
+## The co-op host plans like the others (his plan is voter 1); a guest sends his.
+func _on_plan_changed(plan: TowerPlan) -> void:
+	if _coop_guest != null:
+		_coop_guest.send_plan(plan)
+	elif _coop_host != null and not _coop_host.host_plan(plan):
+		push_warning("Main: the host's own tower plan was refused.")
+
+
+## The host's plan screen: the offer he sends the guests, on a copy of his reserve.
+func _on_host_plan_opened(offer: Array) -> void:
+	_begin_plan({"seq": offer[0], "reserve": _reserve.copy(), "gold": offer[2], "cost_factor": offer[3],
+			"upgrade_factor": offer[4], "unlocked": offer[5], "evolvable": offer[6], "fusion_pairs": offer[7]})
+
+
+## A ghost of body [param radius] may stand at [param spot]: inside the arena, clear of the crystal,
+## of the towers on the map and of the other ghosts ([param occupied]).
+func _is_plan_spot_valid(spot: Vector2, radius: float, occupied: Array) -> bool:
+	return PlacementRules.is_spot_valid(spot, radius, _field_rect, _crystal.global_position, _crystal.radius,
+			_placer.occupied_spots() + occupied)
+
+
+func _apply_vote() -> void:
+	var kind: StringName = _coop_host.vote_kind()
+	if kind == &"shop":
+		_apply_shop_vote()
+		return
+	var option: String = _coop_host.resolve_vote(_rng)["option"]
+	if kind == &"map":
+		if _state.phase != GameState.Phase.MAP:
+			return
+		_map_screen.close()
+		_on_place_chosen(option.to_int())
+		if _state.phase == GameState.Phase.MAP:  # The move failed: never wait with no screen.
+			_map_screen.close()
+			_on_map_closed()
+		return
+	if _state.phase != GameState.Phase.PLACE:
+		return
+	_rest_screen.close()
+	if option == RestScreen.HEAL:
+		_on_rest_hero_chosen()
+	elif option == RestScreen.REPAIR:
+		_on_rest_crystal_chosen()
+	else:
+		_end_place()
+
+
+## Co-op host, Démocrachie: buys what the majority asked, copy by copy in voting order, through the
+## very checks of a purchase (a copy that cannot be bought is skipped, the next one is tried), then
+## leaves the shop.
+func _apply_shop_vote() -> void:
+	if _state.phase != GameState.Phase.PLACE:
+		return
+	var on_sale: Dictionary = {}
+	for item: ItemDef in _shop_screen.items():
+		on_sale[item.id] = item
+	var order: Array[Dictionary] = _coop_host.take_shop_order(_rng)
+	_shop_screen.close()
+	var bought: PackedStringArray = []
+	var bought_votes: Array[int] = []
+	var missed_votes: Array[int] = []  # Lost to the pot or to another recipient: a draw if as voted.
+	for copy: Dictionary in order:
+		var article: String = copy["article"]
+		var ok := false
+		var lost := false
+		if article == BallotBox.REPAIR:
+			ok = _try_repair()
+			lost = not ok and not _crystal_full()
+		else:
+			var parsed: Dictionary = BallotBox.parse_item(article)
+			var item: ItemDef = on_sale.get(parsed.get("item_id", ""))
+			if item == null:
+				continue
+			if _shop_screen.has_item(item.id):
+				lost = _coop_host.can_receive(parsed["peer_id"], item)
+				ok = _give_in_shop(item, parsed["peer_id"])
+			else:
+				lost = true  # Already sold to someone else.
+		if ok:
+			bought.append(article)
+			bought_votes.append(copy["votes"])
+		elif lost:
+			missed_votes.append(copy["votes"])
+	var tie: bool = missed_votes.any(func(votes: int) -> bool: return bought_votes.has(votes))
+	_coop_host.announce_shop_result(bought, tie)
+	_end_place()
+
+
+## Co-op host: the voters' dots on the host's own screens.
+func _on_votes_changed(_kind: StringName, tally: Dictionary) -> void:
+	VoteDots.show_tally(tally, _coop_host.ranks(), _team_colors, _map_screen, _rest_screen, _shop_screen)
 
 
 ## The place is left (shop « Partir », treasure item, rest choice): the build phase.
@@ -1092,6 +1463,8 @@ func _lose() -> void:
 	if _lost:
 		return
 	_lost = true
+	if _coop_host != null:
+		_coop_host.stop_countdown()
 	get_tree().paused = true
 	var after: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_hero_earned(_spec_id))
 	var before: Dictionary = {} if _spec_id.is_empty() else _web.level_progress(_earned_at_start)
@@ -1137,7 +1510,9 @@ func _on_crystals_given() -> void:
 ## ([method LobbyState.players] entries, with their [code]spec_id[/code]) and begins sending the
 ## world to them. Never called in solo. The host's own hero must already be chosen (the game running).
 ## The [CoopHost] node is added under this node, named "CoopNet" like the guest's.
-func start_coop_host(players: Array[Dictionary]) -> CoopHost:
+## [param countdown_enabled] is the lobby's choice ([member LobbyState.countdown_enabled]).
+## [param democracy]: the lobby chose Démocrachie, the map, the rest and the shop are voted.
+func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false, democracy: bool = false) -> CoopHost:
 	if _coop_host != null or _hero_stats == null:
 		return _coop_host
 	if _coop_rules == null:
@@ -1146,6 +1521,9 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		return null
 	_coop_host = CoopHost.new()
 	add_child(_coop_host)
+	_coop_host.set_democracy(democracy)
+	_impact.set_hitstop_enabled(false)  # A slowed host would slow every guest's game.
+	_add_battle_grid()
 	if _card_pool != null:
 		_set_team_stacks(_card_pool)  # The host's own offers see what guests took for the team.
 	_coop_host.setup({
@@ -1155,6 +1533,10 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 		"state": _state,
 		"gold_field": _gold_field,
 		"placer": _placer,
+		"reserve": _reserve,
+		"modifiers": _modifiers,
+		"tower_stats": _tower_stats,
+		"evolution_status": _hud.upgrade_panel().evolution_status,
 		"hazards": _hazards,
 		"enemies_parent": _enemies,
 		"towers_parent": _towers,
@@ -1176,6 +1558,8 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 			return _draw_treasure(hero.modifiers(), items, cards),
 		"apply_item": apply_guest_item,
 		"treasure_fallback_gold": _item_catalog.treasure_fallback_gold,
+		"item_catalog": _item_catalog,
+		"shop_price": _shop_item_price,
 	}, players)
 	_waiting_label = Label.new()
 	_waiting_label.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1187,6 +1571,7 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	NeonFonts.style_label(_waiting_label, NeonFonts.title())
 	_waiting_label.visible = false
 	_hud.add_child(_waiting_label)
+	_coop_host.plan_opened.connect(_on_host_plan_opened)
 	_coop_host.card_round_done.connect(_on_card_round_done)
 	_coop_host.card_round_waiting.connect(_on_card_round_waiting)
 	_coop_host.host_choice_expired.connect(_on_host_choice_expired)
@@ -1195,9 +1580,45 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 	_coop_host.treasure_fallback.connect(_on_treasure_fallback)
 	_coop_host.pot_spent_in_round.connect(_refresh_host_offer)
 	_coop_host.guest_left.connect(_on_guest_left)
+	_coop_host.guest_left.connect(func(_left: Hero) -> void: _refresh_shop_recipients())
+	_shop_screen.set_can_receive(_coop_host.can_receive)
 	_coop_host.respawn_paid.connect(_on_respawn_paid)
+	_coop_host.countdown_expired.connect(_on_countdown_expired)
+	_coop_host.votes_changed.connect(_on_votes_changed)
+	_map_screen.place_voted.connect(func(index: int) -> void: _coop_host.host_vote(str(index)))
+	_rest_screen.rest_voted.connect(_coop_host.host_vote)
+	var countdown_label := CountdownLabel.new()
+	add_child(countdown_label)
+	_coop_host.set_countdown_label(countdown_label)
+	_coop_host.all_ready.connect(_on_countdown_expired)  # Everybody « Prêt »: like a countdown at zero.
+	if not countdown_enabled:
+		var ready_button := ReadyButton.new()
+		add_child(ready_button)
+		_coop_host.set_ready_button(ready_button)
+		if democracy:  # « Partir » is « Prêt » only in a voted shop.
+			ready_button.toggled.connect(func(ready: bool) -> void: _shop_screen.set_leave_state(true, ready))
+			ready_button.screen_opened.connect(func() -> void: _shop_screen.set_leave_state(true, false))
+	_shop_screen.ballot_changed.connect(_coop_host.host_ballot)
+	_shop_screen.ready_requested.connect(func() -> void:
+		if _coop_host.ready_button() != null:
+			_coop_host.ready_button().toggle())
+	_coop_host.set_countdown(_coop_rules, countdown_enabled)
+	_sync_countdown()  # The opening map may already be on screen.
+	_map_screen.place_hovered.connect(_coop_host.announce_map_hover)
+	if _state.phase == GameState.Phase.MAP and _map_screen.visible:
+		_coop_host.announce_map(_world_run, _map_preview, _map_choosing)
 	_hud.set_pot_label(true)
 	return _coop_host
+
+
+## Co-op, host and guest: the build grid, above the floor and the decor and under everything else
+## (the path view, the announced attacks, the towers and the heroes).
+func _add_battle_grid() -> void:
+	var grid := BattleGrid.new()
+	grid.name = "BattleGrid"
+	add_child(grid)
+	move_child(grid, _path_view.get_index())
+	grid.setup(_field_rect, _coop_rules.grid_cell_size, _state)
 
 
 ## Starts the co-op guest mode (étape 2a) for the local peer [param local_peer_id], playing the hero
@@ -1206,8 +1627,10 @@ func start_coop_host(players: Array[Dictionary]) -> CoopHost:
 ## the heroes' hit points are copied from the host's snapshots and a [WorldView] shows the enemies,
 ## the other heroes, the coins, the towers and the announced attacks. Needs the multiplayer
 ## connection to the host to be up and the host's [CoopHost] node to exist. Never called in solo.
+## [param countdown_enabled] is the lobby's choice: without a countdown the guest has a « Prêt » button.
 ## Returns the [CoopGuest] node (named "CoopNet"), or [code]null[/code] when it cannot start.
-func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = []) -> CoopGuest:
+## [param democracy]: the lobby chose Démocrachie, the guest votes on the map, at the rest and at the shop.
+func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictionary] = [], countdown_enabled: bool = false, democracy: bool = false) -> CoopGuest:
 	if _coop_guest != null or _coop_host != null or _hero_stats == null:
 		return _coop_guest
 	var spec: SpecializationDef = null
@@ -1228,6 +1651,15 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 		var target: Object = (connection["callable"] as Callable).get_object()
 		if target == self or target == _cycle or target == _placer:
 			_state.phase_changed.disconnect(connection["callable"])
+	for map_signal: Signal in [_map_screen.closed, _map_screen.place_chosen]:  # His map is read only.
+		for connection: Dictionary in map_signal.get_connections():
+			map_signal.disconnect(connection["callable"])
+	for rest_signal: Signal in [_rest_screen.hero_chosen, _rest_screen.crystal_chosen, _rest_screen.back_requested]:  # His rest only votes.
+		for connection: Dictionary in rest_signal.get_connections():
+			rest_signal.disconnect(connection["callable"])
+	for shop_signal: Signal in [_shop_screen.item_bought, _shop_screen.repair_requested, _shop_screen.left]:  # His shop only votes.
+		for connection: Dictionary in shop_signal.get_connections():
+			shop_signal.disconnect(connection["callable"])
 	for card_signal: Signal in [_card_screen.card_chosen, _card_screen.reroll_requested]:  # The guest's screen talks to the host.
 		for connection: Dictionary in card_signal.get_connections():
 			card_signal.disconnect(connection["callable"])
@@ -1257,6 +1689,12 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	view.setup(_visuals, _guest_enemy_sheets(), _guest_hero_sheets(players), _guest_tower_sheets(), local_peer_id, players, _team_colors)
 	view.set_crystal(_crystal)
 	view.path_changed.connect(_on_guest_path_changed)
+	if _coop_rules == null:
+		_coop_rules = CoopRules.load_from(COOP_RULES_PATH)
+	if _coop_rules != null:
+		_add_battle_grid()
+	else:
+		push_error("Main: the co-op rules could not be loaded (%s): no build grid for this guest." % COOP_RULES_PATH)
 	var banner := GuestBanner.new()
 	add_child(banner)
 	banner.setup(_state)
@@ -1264,8 +1702,31 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	add_child(guest)
 	guest.setup(view, _hero, _state, _crystal, local_peer_id)
 	guest.set_banner(banner)
+	var countdown_label := CountdownLabel.new()
+	add_child(countdown_label)
+	guest.set_countdown_label(countdown_label)
+	if not countdown_enabled:
+		var ready_button := ReadyButton.new()
+		add_child(ready_button)
+		guest.set_ready_button(ready_button)
 	guest.set_players(players)
+	guest.set_map_screen(_map_screen, _world_run.waves_per_world(), _team_colors[0])  # Rank 0: the host.
+	if democracy:
+		guest.set_vote_mode(_rest_screen, players, _team_colors)
+		guest.set_shop_screen(_shop_screen, _item_catalog)
+		guest.set_plan_stats(_tower_stats)
 	guest.respawn_announced.connect(_hud.show_banner)
+	guest.shop_announced.connect(_hud.show_banner)
+	guest.plan_resolved.connect(_hud.show_banner)
+	guest.plan_resolved.connect(func(_summary: String) -> void: _end_plan())
+	guest.plan_opened.connect(_begin_plan)
+	# Main's own phase handler is disconnected for a guest: the plan screen ends with BUILD. Its
+	# event may arrive before the snapshot of the phase, so only leaving BUILD ends it.
+	var was_building: Array[bool] = [false]
+	_state.phase_changed.connect(func(phase: GameState.Phase) -> void:
+		if was_building[0] and phase != GameState.Phase.BUILD:
+			_end_plan()
+		was_building[0] = phase == GameState.Phase.BUILD)
 	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.
@@ -1437,7 +1898,15 @@ func _set_team_stacks(pool: CardPool) -> void:
 
 ## The item pool of the guest [param hero] (coop host): its own modifiers decide what it already owns.
 func _make_guest_item_pool(hero: Hero, spec_id: String) -> ItemPool:
-	return ItemPool.new(_item_catalog, hero.modifiers(), _rng, spec_id, _rarities)
+	var pool := ItemPool.new(_item_catalog, hero.modifiers(), _rng, spec_id, _rarities)
+	pool.set_taken_check(_team_has_item)
+	return pool
+
+
+## Co-op: true when [param item] has only team effects and the team already has it, so no treasure
+## or stall offers it again. Always false in solo.
+func _team_has_item(item: ItemDef) -> bool:
+	return _coop_rules != null and _coop_rules.all_team_effects(item.effects) and _modifiers.team_owns_item(item.id)
 
 
 ## Gives the hero of a guest its own [AbilityCaster] (coop host): remote (no keyboard), "on screen"

@@ -3,11 +3,15 @@
 ## Prints "CHOICE ROUND OK" or "CHOICE ROUND FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 var _done_count: int = 0
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("CHOICE ROUND OK")
 	else:

@@ -4,6 +4,9 @@
 ## Prints "TOWER HEALTH OK" or "TOWER HEALTH FAIL: <reason>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const PATH := "res://assets/data/towers.json"
 const REVIVE_TIME := 2.0
 const REVIVE_FRACTION := 0.5
@@ -11,6 +14,7 @@ const REVIVE_FRACTION := 0.5
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("TOWER HEALTH OK")
 	else:

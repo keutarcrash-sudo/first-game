@@ -5,12 +5,16 @@
 ## Errors printed while it runs are expected (invalid data cases).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const COOP_PATH := "res://assets/data/coop.json"
 const DATA_FILES: Array[String] = ["res://assets/data/cards.json", "res://assets/data/items.json", "res://assets/data/skill_web.json"]
 
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("COOP RULES OK")
 	else:
@@ -47,6 +51,15 @@ func _run() -> String:
 		return "respawn fractions"
 	if rules.respawn_min_gold != 15 or not is_equal_approx(rules.crystal_hp_per_gold, 0.5) or not is_equal_approx(rules.choice_timeout_seconds, 60.0):
 		return "other fields"
+	for kind: StringName in [&"map", &"place", &"build"]:
+		if not is_equal_approx(rules.countdown_seconds(kind), 45.0):
+			return "countdown of %s" % kind
+	if rules.countdown_seconds(&"card") != 0.0:
+		return "unknown countdown kind gives 0"
+	if not is_equal_approx(rules.grid_cell_size, 200.0):
+		return "grid cell size"
+	if not is_equal_approx(rules.placement_search_step, 20.0) or not is_equal_approx(rules.placement_search_max, 600.0):
+		return "placement search"
 	if not rules.is_team_effect("tower_cost_mult") or rules.is_team_effect("damage_bonus"):
 		return "is_team_effect"
 	if rules.is_team_effect("some_unknown_effect"):
@@ -95,6 +108,39 @@ func _run() -> String:
 	data.erase("hero_effect_types")
 	if CoopRules.from_dict(data, "mem") != null:
 		return "missing hero_effect_types rejected"
+	for key: String in ["map", "place", "build"]:
+		for bad: Variant in [0, -5, "45"]:
+			data = _valid()
+			data["countdown_seconds"][key] = bad
+			if CoopRules.from_dict(data, "mem") != null:
+				return "countdown %s of %s rejected" % [key, bad]
+		data = _valid()
+		(data["countdown_seconds"] as Dictionary).erase(key)
+		if CoopRules.from_dict(data, "mem") != null:
+			return "missing countdown %s rejected" % key
+	data = _valid()
+	data.erase("countdown_seconds")
+	if CoopRules.from_dict(data, "mem") != null:
+		return "missing countdown_seconds rejected"
+	for bad: Variant in [0, -200, "200"]:
+		data = _valid()
+		data["grid_cell_size"] = bad
+		if CoopRules.from_dict(data, "mem") != null:
+			return "grid_cell_size of %s rejected" % bad
+	data = _valid()
+	data.erase("grid_cell_size")
+	if CoopRules.from_dict(data, "mem") != null:
+		return "missing grid_cell_size rejected"
+	for key: String in ["placement_search_step", "placement_search_max"]:
+		for bad: Variant in [0, -20, "20"]:
+			data = _valid()
+			data[key] = bad
+			if CoopRules.from_dict(data, "mem") != null:
+				return "%s of %s rejected" % [key, bad]
+		data = _valid()
+		data.erase(key)
+		if CoopRules.from_dict(data, "mem") != null:
+			return "missing %s rejected" % key
 	# Every effect type of the game is classed exactly once.
 	var types: Dictionary = {}
 	for path: String in DATA_FILES:

@@ -4,6 +4,9 @@
 ## Prints "COOP GUEST OK" or "COOP GUEST FAIL: <case>" then quits (exit 1 on failure).
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const STATS_PATH := "res://assets/data/hero_stats.json"
 const DEFENCE_PATH := "res://assets/data/defence_stats.json"
 const PROCS_PATH := "res://assets/data/procs.json"
@@ -44,6 +47,7 @@ func _init() -> void:
 
 func _main() -> void:
 	var failed: String = await _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("COOP GUEST OK")
 	else:
@@ -108,6 +112,13 @@ func _run() -> String:
 		return "gold decreases"
 	if state.phase != GameState.Phase.COMBAT:
 		return "phase to combat"
+	# Before wave 1 the host counts no completed wave: the guest's HUD must read « 1/8 » like his.
+	var opening: WorldSnapshot = _snap(1200, GameState.Phase.BUILD, 1, 90, 350.0, 40.0)
+	opening.state = [GameState.Phase.BUILD, 1, 90, -1, 0]
+	guest._on_snapshot(opening.to_wire())
+	if state.waves_completed != 0:
+		return "no wave completed before wave 1: %d" % state.waves_completed
+	guest._on_snapshot(_snap(1300, GameState.Phase.COMBAT, 3, 90, 350.0, 40.0).to_wire())
 	guest._on_snapshot([1, 2, 3])  # Malformed: ignored.
 	if state.wave_number != 3:
 		return "malformed ignored"

@@ -4,6 +4,9 @@
 ## Prints "EVOLUTION_RULES OK" or "EVOLUTION_RULES FAIL: <reason>" then quits.
 extends SceneTree
 
+const ScriptErrors := preload("res://tests/support/script_errors.gd")
+var _errors := ScriptErrors.new()  # A script error fails the check.
+
 const PATH := "res://assets/data/towers.json"
 const RARITIES_PATH := "res://assets/data/card_rarities.json"
 const RICH := 100000
@@ -11,6 +14,7 @@ const RICH := 100000
 
 func _init() -> void:
 	var failed: String = _run()
+	failed = _errors.verdict(failed)
 	if failed.is_empty():
 		print("EVOLUTION_RULES OK")
 	else:

@@ -14,12 +14,28 @@
 class_name CoopHost
 extends CoopNetBase
 
+## Démocrachie: a BUILD screen opened for plans; [param offer] is the [code]plan_open[/code]
+## arguments sent to the guests ([method PlanBox.args]).
+signal plan_opened(offer: Array)
+
 ## Emitted when the hero of guest [param peer_id] reached 0 HP (it respawns right after).
 signal guest_hero_died(peer_id: int)
 
 ## Emitted when the hero of [param peer_id] (the host's own included) came back at the crystal and
 ## the team paid for it: [param gold] from the pot and [param crystal_hp] hit points of the crystal.
 signal respawn_paid(peer_id: int, gold: int, crystal_hp: float)
+
+## Emitted once when the countdown of the decision screen [param kind] reaches zero: the caller
+## applies that screen's default choice.
+signal countdown_expired(kind: StringName)
+
+## Emitted when every player said « Prêt » on the decision screen [param kind] (countdown off): the
+## caller applies that screen's default choice.
+signal all_ready(kind: StringName)
+
+## Démocrachie: the votes of the open screen [param kind] changed; [param tally] is
+## [code]{option: [peer_id, ...]}[/code].
+signal votes_changed(kind: StringName, tally: Dictionary)
 
 ## Emitted once when every awaited player has chosen his card (or was decided for, or left).
 signal card_round_done
@@ -75,6 +91,8 @@ const RESPAWN_FRACTION := 0.5
 const RESPAWN_GAP := 10.0
 ## Seconds between two `[coop] tick` log lines (read by the browser test).
 const LOG_INTERVAL := 2.0
+## Minimum milliseconds between two `map_hover` events (10 per second).
+const MAP_HOVER_MIN_MS := 100
 ## Most entries (other than hits) of one effects batch.
 const MAX_FX_ENTRIES := 256
 ## Milliseconds between two repeats of a lasting tower state (a lost packet shows again).
@@ -108,6 +126,30 @@ var _last_snapshot_ms: int = -1
 var _log_elapsed := 0.0
 var _ended := false
 var _rules: CoopRules  # Prices and waits of the co-op (optional: without it a return is free).
+var _countdown := PhaseCountdown.new()
+var _countdown_rules: CoopRules
+var _countdown_enabled := false
+var _countdown_label: CountdownLabel  # The host's own number (optional).
+var _map_args: Array = []  # The `map_shown` arguments while the map is open, [] otherwise.
+var _hover_wanted := -1  # Place the host hovers on that map (-1: none).
+var _hover_sent := -1  # Last value sent to the guests.
+var _hover_ms: int = -MAP_HOVER_MIN_MS
+var _ready_board := ReadyBoard.new()
+var _ready_kind: StringName = &""  # The screen awaiting « Prêt », empty: none.
+var _ready_seq := 0  # Number of the latest decision screen: a guest's « Prêt » or vote carries it.
+var _ready_phase := -1  # [enum GameState.Phase] of that screen.
+var _ready_button: ReadyButton  # The host's own button (optional).
+var _democracy := false  # Mode Démocrachie: the decision screens are voted.
+var _vote := SingleVote.new()
+var _vote_kind: StringName = &""  # The open vote (&"map", &"rest" or &"shop"), empty: none.
+var _rest_args: Array = []  # The `rest_shown` arguments while the rest is open, [] otherwise.
+var _shop_args: Array = []  # The `shop_shown` arguments while the voted shop is open, [] otherwise.
+var _ballots := BallotBox.new()  # The shop's vote.
+var _plan_box := PlanBox.new()  # Démocrachie: the tower plans of the BUILD screen.
+var _plans_offered := false  # The world gave a reserve, the modifiers and the tower values.
+var _team_modifiers: PlayerModifiers  # The host's: what the team owns (towers are shared).
+var _tower_stats: TowerStats
+var _host_evolution_status: Callable  # Callable(TowerRecord) -> StringName, with the host's hero.
 var _deaths := 0  # Deaths of the game so far (the whole team), the index into the price fractions.
 var _names: Dictionary = {}  # peer_id -> pseudo
 var _result_victory := false
@@ -132,6 +174,10 @@ var _host_offer: Array[CardDef] = []  # What the host's own screen shows.
 var _fx_batch: Array = []  # [kind, args] queued for the next snapshot (see queue_fx).
 var _designator: TargetDesignator  # Holds the designated enemy, the host's and the guests' alike (optional).
 var _team_colors: PackedColorArray = PackedColorArray()  # Colour of the rank-n player (peers sorted).
+var _ranks: Array[int] = []  # The lobby's peer ids, sorted.
+var _spec_ids: Dictionary = {}  # peer_id -> specialization id
+var _item_catalog: ItemCatalog  # The shop's items (optional).
+var _shop_price: Callable = Callable()  # Callable(item: ItemDef) -> int, what the shop charges.
 var _tags: Dictionary = {}  # peer_id -> NameTag above that guest hero.
 var _fx_sent := 0  # Effect entries (hits excluded) sent since the start, for the `fx=` log field.
 var _hits_sent := 0  # Hit entries sent since the start (`hits=`).
@@ -146,7 +192,9 @@ var _fx_hits: Array = []  # Raw [enemy_id, amount, source, crit], folded at send
 ## [code]hazards[/code] and [code]bullets_parent[/code] (the nodes whose children are watched),
 ## [code]enemy_types[/code] ([EnemyTypes], optional), [code]web[/code] ([SkillWeb], optional: without
 ## it the guests' profiles are ignored). [code]spawner[/code] and [code]placer[/code]
-## are accepted for later steps. [param players] are [method LobbyState.players] entries
+## are accepted for later steps. Démocrachie's tower plans also need [code]reserve[/code]
+## ([TowerReserve]), [code]modifiers[/code] ([PlayerModifiers]), [code]tower_stats[/code] ([TowerStats])
+## and [code]evolution_status[/code] (Callable(record) -> StringName, optional). [param players] are [method LobbyState.players] entries
 ## ({peer_id, spec_id, ...}); every peer other than 1 gets a hero.
 func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	name = NODE_NAME
@@ -166,19 +214,31 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 	_treasure_offer = world.get("treasure_offer", Callable())
 	_apply_item = world.get("apply_item", Callable())
 	_treasure_fallback_gold = int(world.get("treasure_fallback_gold", 0))
+	_item_catalog = world.get("item_catalog") as ItemCatalog
+	_shop_price = world.get("shop_price", Callable())
 	_enemies_parent = world.get("enemies_parent")
 	_towers_parent = world.get("towers_parent")
 	_hazards_parent = world.get("hazards")
 	_bullets_parent = world.get("bullets_parent")
 	_placer = world.get("placer") as TowerPlacer
 	_designator = world.get("designator") as TargetDesignator
+	var reserve := world.get("reserve") as TowerReserve
+	var modifiers := world.get("modifiers") as PlayerModifiers
+	var tower_stats := world.get("tower_stats") as TowerStats
+	_plans_offered = reserve != null and modifiers != null and tower_stats != null
+	if _plans_offered:
+		_team_modifiers = modifiers
+		_tower_stats = tower_stats
+		_host_evolution_status = world.get("evolution_status", Callable())
+		_plan_box.setup(reserve, modifiers, tower_stats, team_evolution_status,
+				_placer.field_rect() if _placer != null else Rect2())
 	var colors: Variant = world.get("team_colors")
 	_team_colors = colors if colors is PackedColorArray else NetConfig.default_team_colors()
-	var ranks: Array[int] = []
 	for player: Dictionary in players:
-		ranks.append(int(player["peer_id"]))
+		_ranks.append(int(player["peer_id"]))
 		_names[int(player["peer_id"])] = str(player.get("name", ""))
-	ranks.sort()
+		_spec_ids[int(player["peer_id"])] = str(player.get("spec_id", ""))
+	_ranks.sort()
 	if _enemy_types != null:
 		var index := 0
 		for type: Dictionary in _enemy_types.all():
@@ -207,12 +267,13 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 		var tag := NameTag.new()
 		tag.name = "NameTag"
 		tag.position = Vector2(0.0, -hero.body_radius() - 30.0)
-		tag.setup(str(player.get("name", "")), _team_colors[clampi(ranks.find(peer_id), 0, _team_colors.size() - 1)])
+		tag.setup(str(player.get("name", "")), _color_of(peer_id))
 		hero.add_child(tag)
 		_tags[peer_id] = tag
 		var caster: AbilityCaster = _caster_of(hero)
 		if caster != null:
 			caster.slot_unlocked.connect(_on_guest_slot_unlocked.bind(peer_id))
+	_ready_board.all_became_ready.connect(_on_all_became_ready)
 	_crystal.destroyed.connect(_on_crystal_destroyed)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	if _gold_field != null:
@@ -231,6 +292,269 @@ func setup(world: Dictionary, players: Array[Dictionary]) -> void:
 ## cadence, the speed check and the rate limits. For tests.
 func set_clock(clock: Callable) -> void:
 	_clock = clock
+
+
+## Gives the lengths of the countdowns ([param rules]) and whether the lobby left them on
+## ([param enabled], [member LobbyState.countdown_enabled]). Off: nothing is ever counted.
+func set_countdown(rules: CoopRules, enabled: bool) -> void:
+	_countdown_rules = rules
+	_countdown_enabled = enabled
+	if not enabled:
+		stop_countdown()
+
+
+## The host's own on-screen number, kept up to date by this node.
+func set_countdown_label(label: CountdownLabel) -> void:
+	_countdown_label = label
+	_update_countdown_label()
+
+
+## The host's own « Prêt » button, shown and fed by this node; its clicks come back here.
+func set_ready_button(button: ReadyButton) -> void:
+	_ready_button = button
+	button.toggled.connect(host_set_ready)
+	button.force_pressed.connect(host_force)
+
+
+## The host's own « Prêt » button, or null (countdown on, or not set).
+func ready_button() -> ReadyButton:
+	return _ready_button if is_instance_valid(_ready_button) else null
+
+
+## The lobby's mode: [param democracy] true for Démocrachie (the players vote), false for Dictat pur.
+func set_democracy(democracy: bool) -> void:
+	_democracy = democracy
+
+
+## True in Démocrachie.
+func mode_is_democracy() -> bool:
+	return _democracy
+
+
+## Opens the vote [param kind] ([code]&"map"[/code] or [code]&"rest"[/code]; see [method begin_shop_vote]) on [param options] for
+## the connected players, once its screen is shown (after [method begin_countdown], which numbers
+## it), and tells everyone ([code]votes(seq, tally)[/code]).
+func begin_vote(kind: StringName, options: Array[String]) -> void:
+	var voters: Array[int] = [1]
+	voters.append_array(guest_peers())
+	_vote.begin(options, voters)
+	_vote_kind = kind
+	_set_force_visible(true)
+	_publish_votes()
+
+
+## The open vote, empty when none.
+func vote_kind() -> StringName:
+	return _vote_kind
+
+
+## The host votes (or changes its vote) for [param option]. Ignored when no vote is open.
+func host_vote(option: String) -> void:
+	_cast_vote(1, option)
+
+
+## « Forcer »: the host decides the open vote (or the tower plans of BUILD) now, as if everybody
+## were ready (countdown off only).
+func host_force() -> void:
+	if _ready_kind == &"" or (_vote_kind == &"" and not (_ready_kind == &"build" and _plan_box.is_open())):
+		return
+	print("[coop] force kind=%s" % (_ready_kind if _vote_kind == &"" else _vote_kind))
+	all_ready.emit(_ready_kind)
+
+
+## Closes the open vote and tells everyone its result ([code]vote_resolved(kind, option, tie)[/code]);
+## [param rng] draws the ties. Returns [method SingleVote.resolve]'s result, empty when no vote is open.
+func resolve_vote(rng: RandomNumberGenerator) -> Dictionary:
+	if _vote_kind == &"" or _vote_kind == &"shop":
+		return {}
+	var result: Dictionary = _vote.resolve(rng)
+	var kind: String = String(_vote_kind)
+	_close_vote()
+	print("[coop] vote_resolved kind=%s result=%s tie=%s" % [kind, result["option"], str(result["tie"])])
+	_send_event(&"vote_resolved", [kind, result["option"], result["tie"]])
+	return result
+
+
+## Démocrachie: the guests open their rest screen (same amounts and full targets as the host's).
+func announce_rest(hero_heal: float, crystal_heal: float, hero_full: bool, crystal_full: bool) -> void:
+	_rest_args = [hero_heal, crystal_heal, hero_full, crystal_full]
+	_send_event(&"rest_shown", _rest_args)
+
+
+## The rest is over: the guests close theirs. Nothing when none was open.
+func announce_rest_closed() -> void:
+	if _rest_args.is_empty():
+		return
+	_rest_args = []
+	_send_event(&"rest_closed", [])
+
+
+## Démocrachie: the guests open the voted shop with the items [param item_ids] still on the stall, their
+## [param prices], the repair numbers and who may receive each item. Sent again when a guest leaves.
+func announce_shop(item_ids: Array, prices: Array, repair_cost: int, repair_hp: float, crystal_full: bool) -> void:
+	_shop_args = [_ready_seq, item_ids, repair_cost, repair_hp, crystal_full, prices, [], {}]
+	_refresh_shop_args()
+	_send_event(&"shop_shown", _shop_args)
+
+
+## The voted shop is over: the guests close theirs. Nothing when none was open.
+func announce_shop_closed() -> void:
+	if _shop_args.is_empty():
+		return
+	_shop_args = []
+	_send_event(&"shop_closed", [])
+
+
+## Opens the shop's vote for the connected players, after [method announce_shop]: the articles are the
+## items on sale for each player and, unless the crystal is full, the repair.
+func begin_shop_vote() -> void:
+	if _shop_args.is_empty():
+		return
+	var offered: Dictionary = {}
+	for item_id: String in _shop_args[1]:
+		for peer_id: int in _shop_args[6]:
+			offered[BallotBox.item_article(item_id, peer_id)] = 1
+	if not _shop_args[4]:
+		offered[BallotBox.REPAIR] = MajorityVote.MAX_COPIES
+	var voters: Array[int] = [1]
+	voters.append_array(guest_peers())
+	_ballots.begin(offered, voters)
+	_vote_kind = &"shop"
+	_set_force_visible(true)
+	_publish_votes()
+
+
+## The host's own ballot at the shop. Ignored when no shop vote is open.
+func host_ballot(ballot: Dictionary) -> void:
+	_cast_ballot(1, ballot)
+
+
+## Closes the shop's vote and returns the copies that have the majority, in buying order
+## ([method MajorityVote.buy_order], ties drawn by [param rng]). The caller buys them one by one,
+## as far as the pot goes, then calls [method announce_shop_result]. Empty when no shop vote is open.
+func take_shop_order(rng: RandomNumberGenerator) -> Array[Dictionary]:
+	if _vote_kind != &"shop":
+		return []
+	var order: Array[Dictionary] = MajorityVote.buy_order(MajorityVote.passing_copies(_ballots.ballots()), rng)
+	_close_vote()
+	return order
+
+
+## Tells everyone what the shop vote bought ([code]vote_resolved("shop", "article,article", tie)[/code]).
+func announce_shop_result(bought: PackedStringArray, tie: bool) -> void:
+	var result: String = ",".join(bought)
+	print("[coop] vote_resolved kind=shop result=%s tie=%s" % [result, str(tie)])
+	_send_event(&"vote_resolved", ["shop", result, tie])
+
+
+## Démocrachie: the latest tower plan of every player still there, the host (1) included:
+## peer id -> [TowerPlan], empty for one who planned nothing. Empty outside a BUILD screen.
+func plans() -> Dictionary:
+	return _plan_box.plans()
+
+
+## The host's own plan (replaces his previous one). False when refused ([method PlanBox.cast]).
+func host_plan(plan: TowerPlan) -> bool:
+	return _cast_plan(1, plan.to_wire())
+
+
+## Démocrachie: closes the plans of the BUILD screen and returns them ([method plans]), to be
+## resolved once: a second call, in the same frame or later, gets an empty Dictionary.
+func take_plans() -> Dictionary:
+	var taken: Dictionary = _plan_box.plans()
+	if not taken.is_empty():
+		_plan_box.clear()
+		_set_force_visible(false)
+	return taken
+
+
+## Démocrachie: tells the guests what the plans did ([code]plan_resolved(summary)[/code]).
+func announce_plan_resolved(summary: String) -> void:
+	_send_event(&"plan_resolved", [summary])
+
+
+## Démocrachie: the towers belong to the team, so [constant EvolutionRules.READY] when the hero of
+## any connected player (host or guest) may evolve [param record] with the team's items and cards or
+## his own; else what the host's own hero gets ([param world] [code]evolution_status[/code]).
+func team_evolution_status(record: TowerRecord) -> StringName:
+	var status: StringName = EvolutionRules.MISSING
+	if _host_evolution_status.is_valid():
+		status = _host_evolution_status.call(record)
+	if status == EvolutionRules.READY or _tower_stats == null:
+		return status
+	var def: TowerDef = _tower_stats.def_of(record.kind)
+	if def == null:
+		return status
+	for peer_id: int in _guests:
+		var hero := _guests[peer_id]["hero"] as Hero
+		var own: PlayerModifiers = hero.modifiers() if is_instance_valid(hero) else null
+		var has_item: Callable = func(id: String) -> bool:
+			return _team_modifiers.team_owns_item(id) or (own != null and own.owns_item(id))
+		var has_card: Callable = func(id: String) -> bool:
+			return _team_modifiers.team_has_card(id) or (own != null and own.stacks_of(id) > 0)
+		if EvolutionRules.status(record, def, has_item, has_card, def.requirement_spec(record.branch),
+				StringName(_guests[peer_id]["spec_id"])) == EvolutionRules.READY:
+			return EvolutionRules.READY
+	return status
+
+
+## The host is (or is no longer) ready. Ignored outside a screen awaiting « Prêt ».
+func host_set_ready(ready: bool) -> void:
+	_set_ready(1, ready)
+
+
+## A decision screen of kind [param kind] ([code]&"map"[/code], [code]&"place"[/code] or
+## [code]&"build"[/code]) was entered: its countdown starts over, or without a countdown everybody
+## is « not ready » again.
+func begin_countdown(kind: StringName) -> void:
+	_countdown.stop()
+	_ready_kind = &""
+	_close_vote()
+	_plan_box.clear()
+	if not _ended:
+		_ready_seq += 1
+	if not _countdown_enabled and not _ended:
+		_ready_kind = kind
+		_ready_phase = int(_state.phase)
+		var peers: Array[int] = [1]
+		peers.append_array(guest_peers())
+		_ready_board.begin(peers)
+		if is_instance_valid(_ready_button):
+			_ready_button.show_for_screen()
+	_publish_ready()
+	if kind == &"build" and _democracy and _plans_offered and not _ended:
+		var voters: Array[int] = [1]
+		voters.append_array(guest_peers())
+		_plan_box.begin(voters)
+		var offer: Array = _plan_box.args(_ready_seq, _state.gold)
+		_send_event(&"plan_open", offer)
+		_set_force_visible(true)
+		plan_opened.emit(offer)
+	var seconds: float = 0.0 if not _countdown_enabled or _countdown_rules == null or _ended else _countdown_rules.countdown_seconds(kind)
+	if seconds > 0.0:
+		_countdown.begin(kind, seconds, _now_ms())
+		print("[coop] countdown kind=%s left=%d" % [kind, countdown_left()])
+	_update_countdown_label()
+
+
+## Nothing to decide any more (combat, cards, treasure, end of the run).
+func stop_countdown() -> void:
+	_countdown.stop()
+	_ready_kind = &""
+	_close_vote()
+	_plan_box.clear()
+	_publish_ready()
+	_update_countdown_label()
+
+
+## Seconds left to decide, -1 when no countdown runs.
+func countdown_left() -> int:
+	return _countdown.seconds_left(_now_ms())
+
+
+## The lobby's peer ids, sorted: a player's rank gives its colour.
+func ranks() -> Array[int]:
+	return _ranks.duplicate()
 
 
 ## Peers (other than the host) that have a hero, in join order.
@@ -253,6 +577,64 @@ func hero_of(peer_id: int) -> Hero:
 	return _guests[peer_id]["hero"] as Hero
 
 
+## The players a shop item can go to, the host first: [code]{peer_id, name, color, spec_id}[/code]
+## entries (see [method ShopScreen.set_recipients]). A guest who left is not listed.
+func shop_recipients() -> Array[Dictionary]:
+	var peers: Array[int] = [1]
+	peers.append_array(guest_peers())
+	peers.sort()
+	var result: Array[Dictionary] = []
+	for peer_id: int in peers:
+		result.append({"peer_id": peer_id, "name": name_of(peer_id), "color": _color_of(peer_id), "spec_id": str(_spec_ids.get(peer_id, ""))})
+	return result
+
+
+## True when a hero with these [param modifiers] and the specialization [param spec_id] may get
+## [param item]: not owned yet, and not reserved to another specialization.
+static func eligible(item: ItemDef, modifiers: PlayerModifiers, spec_id: String) -> bool:
+	return item != null and modifiers != null and not modifiers.owns_item(item.id) and (item.requires_spec.is_empty() or item.requires_spec == spec_id)
+
+
+## True when the player [param peer_id] (1: the host) may receive [param item] now. A guest must
+## still be connected and ready. An item whose every effect is a team effect belongs to the team:
+## nobody gets it once the host or a guest has it ([method PlayerModifiers.team_owns_item]).
+func can_receive(peer_id: int, item: ItemDef) -> bool:
+	if item == null or _team_has_item(item):
+		return false
+	var hero: Hero = null
+	if peer_id == 1:
+		hero = _roster.local()
+	elif _ready_peers().has(peer_id):
+		hero = hero_of(peer_id)
+	return is_instance_valid(hero) and eligible(item, hero.modifiers(), str(_spec_ids.get(peer_id, "")))
+
+
+func _team_has_item(item: ItemDef) -> bool:
+	var local: Hero = _roster.local()
+	if _rules == null or local == null or local.modifiers() == null:
+		return false
+	return _rules.all_team_effects(item.effects) and local.modifiers().team_owns_item(item.id)
+
+
+## The host gives the shop item [param item_id] to [param peer_id]: the pot pays the shop price, the
+## hero gets it and every screen is told ([code]shop_given(peer_id, item_id)[/code]). False, with
+## nothing spent or given, outside a place, when he may not receive it or the pot is too small.
+func give_shop_item(peer_id: int, item_id: String) -> bool:
+	if _ended or _state.phase != GameState.Phase.PLACE or _item_catalog == null or not _shop_price.is_valid():
+		return false
+	var item: ItemDef = _item_catalog.get_item(item_id)
+	if not can_receive(peer_id, item) or not _state.spend_gold(int(_shop_price.call(item))):
+		return false
+	if peer_id == 1:
+		_roster.local().modifiers().take_item(item)
+	elif _apply_item.is_valid():
+		_apply_item.call(hero_of(peer_id), item)
+		_send_event(&"item_taken", [peer_id, item_id])
+	_send_event(&"shop_given", [peer_id, item_id])
+	print("[coop] shop_give peer=%d item=%s" % [peer_id, item_id])
+	return true
+
+
 ## How many heroes died so far in this game (the whole team, the host included): each death
 ## moves the price of the next return one step up.
 func deaths() -> int:
@@ -266,11 +648,43 @@ func announce_path(path: CrystalPath) -> void:
 	_send_event(&"path_set", [_last_path])
 
 
+## The host's map is shown (coop 4a): the guests open it read only. Kept to be sent again to a
+## guest who arrives or resyncs while it is open.
+func announce_map(run: WorldRun, preview: String, choosing: bool) -> void:
+	_map_args = [run.map.to_wire(), run.to_wire(), preview, choosing]
+	_hover_wanted = -1
+	_hover_sent = -1
+	_send_event(&"map_shown", _map_args)
+
+
+## The host hovers place [param index] of the open map (-1: none, see
+## [signal WorldMapScreen.place_hovered]). Sent at most 10 times a second; the last value always is.
+func announce_map_hover(index: int) -> void:
+	if _map_args.is_empty():
+		return
+	_hover_wanted = index
+	_flush_map_hover()
+
+
+## The map is not shown any more: the guests close theirs. Nothing when none was open.
+func announce_map_closed() -> void:
+	if _map_args.is_empty():
+		return
+	_map_args = []
+	_hover_wanted = -1
+	_hover_sent = -1
+	_send_event(&"map_closed", [])
+
+
 ## Ends the run for every guest: [param victory] and the current wave number. Sent once.
 func announce_run_end(victory: bool) -> void:
 	if _ended:
 		return
 	_ended = true
+	stop_countdown()
+	announce_map_closed()
+	announce_rest_closed()
+	announce_shop_closed()
 	_result_victory = victory
 	_result_wave = _state.wave_number
 	_send_event(&"run_ended", [victory, _result_wave])
@@ -290,7 +704,7 @@ func build_snapshot() -> WorldSnapshot:
 				continue
 			snap.enemies.append(_enemy_row(enemy))
 	snap.crystal = [_crystal.global_position.x, _crystal.global_position.y, _crystal.current_hp, _crystal.max_hp]
-	snap.state = [int(_state.phase), _state.wave_number, _state.gold]
+	snap.state = [int(_state.phase), _state.wave_number, _state.gold, countdown_left(), _state.waves_completed]
 	return snap
 
 
@@ -314,6 +728,12 @@ func send_snapshot() -> void:
 func _process(delta: float) -> void:
 	if _round_active and _round_deadline_ms > 0 and _now_ms() >= _round_deadline_ms:
 		_expire_round()
+	if _countdown.poll(_now_ms()):
+		var kind: StringName = _countdown.kind()
+		print("[coop] countdown_expired kind=%s" % kind)
+		countdown_expired.emit(kind)  # May start the next screen's countdown.
+	_update_countdown_label()
+	_flush_map_hover()
 	_log_elapsed += delta
 	_update_tags()
 	if _log_elapsed >= LOG_INTERVAL:
@@ -328,6 +748,135 @@ func _process(delta: float) -> void:
 		# Keep the cadence, but never try to catch up on a long pause.
 		_last_snapshot_ms = now if now - _last_snapshot_ms >= 2 * interval_ms else _last_snapshot_ms + interval_ms
 		send_snapshot()
+
+
+func _set_ready(peer_id: int, ready: bool) -> bool:
+	if _ready_kind == &"" or _state.phase not in [GameState.Phase.MAP, GameState.Phase.PLACE, GameState.Phase.BUILD]:
+		return false
+	if not _ready_board.set_ready(peer_id, ready):
+		return false
+	_publish_ready()
+	return true
+
+
+## [ready, total, seq, phase] of the current screen (the arguments of [code]ready_count[/code]),
+## [0, 0, seq, -1] when nothing awaits « Prêt ».
+func _ready_args() -> Array:
+	if _ready_kind == &"":
+		return [0, 0, _ready_seq, -1]
+	return [_ready_board.ready_count(), _ready_board.total(), _ready_seq, _ready_phase]
+
+
+func _publish_ready() -> void:
+	var args: Array = _ready_args()
+	if is_instance_valid(_ready_button):
+		if _ready_kind == &"":
+			_ready_button.hide_button()
+		else:
+			_ready_button.set_count(args[0], args[1])
+	_send_event(&"ready_count", args)
+
+
+func _on_all_became_ready() -> void:
+	if _ready_kind == &"":
+		return
+	var kind: StringName = _ready_kind
+	_publish_ready()  # « 2/2 » is seen before the next screen.
+	print("[coop] all_ready kind=%s" % kind)
+	all_ready.emit(kind)  # May start the next screen.
+
+
+## The players still there and, for each item, who may receive it, into the `shop_shown` arguments.
+func _refresh_shop_args() -> void:
+	var peers: Array = []
+	peers.append(1)
+	peers.append_array(guest_peers())
+	var receivers: Dictionary = {}
+	for item_id: String in _shop_args[1]:
+		var item: ItemDef = _item_catalog.get_item(item_id) if _item_catalog != null else null
+		receivers[item_id] = peers.filter(func(peer_id: int) -> bool: return can_receive(peer_id, item))
+	_shop_args[6] = peers
+	_shop_args[7] = receivers
+
+
+func _cast_ballot(peer_id: int, ballot: Variant) -> bool:
+	if _vote_kind != &"shop" or not _ballots.cast(peer_id, ballot):
+		return false
+	var articles: PackedStringArray = []
+	for article: String in ballot:
+		articles.append("%sx%d" % [article, ballot[article]])
+	print("[coop] vote peer=%d kind=shop option=%s" % [peer_id, ",".join(articles)])
+	_publish_votes()
+	return true
+
+
+func _cast_plan(peer_id: int, data: Variant) -> bool:
+	if _state.phase != GameState.Phase.BUILD or not _plan_box.cast(peer_id, data):
+		return false
+	var plan: TowerPlan = _plan_box.plans()[peer_id]
+	var bought := 0
+	for count: int in plan.buys.values():
+		bought += count
+	var at: PackedStringArray = []
+	for label: String in plan.spots:
+		var spot: Vector2 = plan.spots[label]
+		at.append("%s:%.0f,%.0f" % [label, spot.x, spot.y])
+	print("[coop] plan peer=%d buys=%d spots=%d at=%s" % [peer_id, bought, plan.spots.size(), ";".join(at)])
+	return true
+
+
+func _cast_vote(peer_id: int, option: String) -> bool:
+	if _vote_kind == &"" or _vote_kind == &"shop" or not _vote.cast(peer_id, option):
+		return false
+	print("[coop] vote peer=%d kind=%s option=%s" % [peer_id, _vote_kind, option])
+	_publish_votes()
+	return true
+
+
+## The arguments of the [code]votes[/code] event: the screen number and the tally (plain arrays).
+func _votes_args() -> Array:
+	if _vote_kind == &"shop":
+		return [_ready_seq, _ballots.tally()]
+	var tally: Dictionary = _vote.tally()
+	var plain: Dictionary = {}
+	for option: String in tally:
+		var peers: Array = []
+		peers.assign(tally[option])
+		plain[option] = peers
+	return [_ready_seq, plain]
+
+
+func _publish_votes() -> void:
+	var args: Array = _votes_args()
+	votes_changed.emit(_vote_kind, args[1])
+	_send_event(&"votes", args)
+
+
+func _close_vote() -> void:
+	_vote_kind = &""
+	_set_force_visible(false)
+
+
+func _set_force_visible(shown: bool) -> void:
+	if is_instance_valid(_ready_button):
+		_ready_button.set_force_visible(shown)
+
+
+func _flush_map_hover() -> void:
+	if _map_args.is_empty() or _hover_wanted == _hover_sent or _now_ms() - _hover_ms < MAP_HOVER_MIN_MS:
+		return
+	_hover_sent = _hover_wanted
+	_hover_ms = _now_ms()
+	_send_event(&"map_hover", [_hover_sent])
+
+
+func _update_countdown_label() -> void:
+	if is_instance_valid(_countdown_label):
+		_countdown_label.show_seconds(countdown_left())
+
+
+func _color_of(peer_id: int) -> Color:
+	return _team_colors[clampi(_ranks.find(peer_id), 0, _team_colors.size() - 1)]
 
 
 func _update_tags() -> void:
@@ -525,13 +1074,26 @@ func _on_guest_resync(peer_id: int) -> void:
 	print("[coop] resync peer=%d" % peer_id)
 
 
-## Sends one guest the path, the towers, the coins and the announced zones as they are now.
+## Sends one guest the open map, the path, the towers, the coins and the announced zones as they are
+## now.
 func _send_world_to(peer_id: int) -> void:
 	var caster: AbilityCaster = _caster_of(hero_of(peer_id))
 	if caster != null:
 		for slot: StringName in AbilityCatalog.UNLOCK_SLOTS:
 			if caster.is_unlocked(slot):
 				_event.rpc_id(peer_id, &"ability_unlocked", [peer_id, slot])
+	_event.rpc_id(peer_id, &"ready_count", _ready_args())
+	if not _map_args.is_empty():
+		_event.rpc_id(peer_id, &"map_shown", _map_args)
+		_event.rpc_id(peer_id, &"map_hover", [_hover_sent])
+	if not _rest_args.is_empty():
+		_event.rpc_id(peer_id, &"rest_shown", _rest_args)
+	if not _shop_args.is_empty():
+		_event.rpc_id(peer_id, &"shop_shown", _shop_args)
+	if _vote_kind != &"":
+		_event.rpc_id(peer_id, &"votes", _votes_args())
+	if _plan_box.is_open():
+		_event.rpc_id(peer_id, &"plan_open", _plan_box.args(_ready_seq, _state.gold))
 	if not _last_path.is_empty():
 		_event.rpc_id(peer_id, &"path_set", [_last_path])
 	for id: int in _towers:
@@ -565,6 +1127,18 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		_hero_peers.erase(hero)
 		_roster.remove(hero)
 		hero.queue_free()
+	# Its vote goes before it can end the screen below.
+	_vote.drop(peer_id)
+	_ballots.drop(peer_id)
+	_plan_box.drop(peer_id)
+	if not _shop_args.is_empty():
+		_refresh_shop_args()
+		_send_event(&"shop_shown", _shop_args)
+	if _vote_kind != &"":
+		_publish_votes()
+	# Last: everybody may now be ready, and the screen moves on without him.
+	_ready_board.drop(peer_id)
+	_publish_ready()
 	print("[coop] guest left peer=%d heroes=%d" % [peer_id, _roster.all().size()])
 
 
@@ -689,6 +1263,25 @@ func _on_guest_choice(peer_id: int, kind: StringName, payload: Array) -> void:
 
 
 func _accept_choice(peer_id: int, kind: StringName, payload: Array) -> bool:
+	if kind == &"ready":
+		if payload.size() != 2 or not payload[0] is bool or not payload[1] is int or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+			return false
+		if payload[1] != _ready_seq:
+			return false  # Clicked on a previous screen.
+		return _set_ready(peer_id, payload[0])
+	if kind == &"vote":
+		# One option (map, rest) or a whole ballot (shop).
+		if payload.size() != 2 or not payload[0] is int or not (payload[1] is String or payload[1] is Dictionary) or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+			return false
+		if payload[0] != _ready_seq:
+			return false  # Voted on a previous screen.
+		if payload[1] is Dictionary:
+			return _cast_ballot(peer_id, payload[1])
+		return _cast_vote(peer_id, payload[1])
+	if kind == &"plan":
+		if payload.size() != 2 or not payload[0] is int or not _guests.has(peer_id) or not _guests[peer_id]["ready"]:
+			return false
+		return payload[0] == _ready_seq and _cast_plan(peer_id, payload[1])  # Else: a previous screen.
 	var phase: GameState.Phase = GameState.Phase.CARD_CHOICE if _round_kind == &"card" else GameState.Phase.PLACE
 	if not _round_active or _state.phase != phase or not _guests.has(peer_id):
 		return false
