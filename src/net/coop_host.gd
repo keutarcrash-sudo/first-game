@@ -14,6 +14,10 @@
 class_name CoopHost
 extends CoopNetBase
 
+## Démocrachie: a BUILD screen opened for plans; [param offer] is the [code]plan_open[/code]
+## arguments sent to the guests ([method PlanBox.args]).
+signal plan_opened(offer: Array)
+
 ## Emitted when the hero of guest [param peer_id] reached 0 HP (it respawns right after).
 signal guest_hero_died(peer_id: int)
 
@@ -522,8 +526,10 @@ func begin_countdown(kind: StringName) -> void:
 		var voters: Array[int] = [1]
 		voters.append_array(guest_peers())
 		_plan_box.begin(voters)
-		_send_event(&"plan_open", _plan_box.args(_ready_seq, _state.gold))
+		var offer: Array = _plan_box.args(_ready_seq, _state.gold)
+		_send_event(&"plan_open", offer)
 		_set_force_visible(true)
+		plan_opened.emit(offer)
 	var seconds: float = 0.0 if not _countdown_enabled or _countdown_rules == null or _ended else _countdown_rules.countdown_seconds(kind)
 	if seconds > 0.0:
 		_countdown.begin(kind, seconds, _now_ms())

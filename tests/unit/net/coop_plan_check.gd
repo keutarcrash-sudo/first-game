@@ -248,6 +248,10 @@ func _run() -> String:
 	if _host.plans().has(b) or _host.plans().size() != 2:
 		return "the leaver's plan is gone: %s" % str(_host.plans().keys())
 
+	var screens: String = await _plan_screens(guest_a, a)
+	if not screens.is_empty():
+		return screens
+
 	var reserved: String = _guest_evolution(a, stats)
 	if not reserved.is_empty():
 		return reserved
@@ -271,6 +275,9 @@ func _run() -> String:
 	await _wait()
 	if not guest_a.plan_data().is_empty() or not _host.plans().is_empty() or _host.host_plan(TowerPlan.new()):
 		return "Dictat pur: no plan"
+	var placer: TowerPlacer = _mains[0].get("_placer")
+	if _mains[0].get("_plan_controller") != null or not placer.visible or not placer.is_processing_unhandled_input():
+		return "Dictat pur: the real placer is untouched"
 	# Dictat pur: the countdown starts the wave as before, with nothing resolved.
 	_spy.lines.clear()
 	var gold: int = _state.gold
@@ -280,6 +287,79 @@ func _run() -> String:
 	await _wait()
 	if _state.phase != GameState.Phase.COMBAT or _state.gold != 200 or _resolved_count() != 0:
 		return "Dictat pur: the countdown starts the wave (%d, %d)" % [_state.phase, gold]
+	return ""
+
+
+## The plan screens of BUILD: a controller on the host and the guests, the real placer muted, and a
+## click on each feeding the host's box; the guest sees the build bar.
+func _plan_screens(guest: CoopGuest, guest_id: int) -> String:
+	await _enter_build(1000)
+	var placer: TowerPlacer = _mains[0].get("_placer")
+	if placer.visible or placer.is_processing() or placer.is_processing_unhandled_input():
+		return "the host's placer is muted"
+	var field: Rect2 = placer.field_rect()
+	for i: int in 2:
+		var main: Node = _mains[i]
+		var controller: PlanController = main.get("_plan_controller")
+		if controller == null:
+			return "no plan screen on %d" % i
+		var hud: CrystalHud = main.get("_hud")
+		if not (hud.get("_build_box") as Control).visible or not (hud.get("_reserve_bar") as Control).visible:
+			return "the build bar on %d" % i
+		var counter: Label = hud.get("_plan_counter")
+		controller.select_kind(&"cannon")
+		var waiting: int = controller.waiting().size()
+		for k: int in waiting + 1:  # The owned cannons first, or a buy.
+			controller.select_kind(&"cannon")
+			controller.click(field.position + Vector2(100.0 + 60.0 * k, 100.0 + 80.0 * i))
+		if counter.text != CrystalHud.PLAN_TEXT % [controller.spent(), 1000] or controller.spent() <= 0:
+			return "the counter on %d: %s" % [i, counter.text]
+		if (main.get("_plan_view") as PlanView).ghost_count() != controller.ghosts().size():
+			return "the ghosts on %d" % i
+	await _wait()
+	var peers: Array[int] = [1, guest_id]
+	for i: int in 2:
+		var mine: PlanController = _mains[i].get("_plan_controller")
+		if (_host.plans()[peers[i]] as TowerPlan).to_wire() != mine.plan().to_wire():
+			return "the plan of %d reaches the box: %s" % [i, str((_host.plans()[peers[i]] as TowerPlan).to_wire())]
+	# A click on a ghost opens the panel; « Ramasser » removes it, the panel closes.
+	var owner: PlanController = _mains[1].get("_plan_controller")
+	var panel: TowerUpgradePanel = (_mains[1].get("_hud") as CrystalHud).upgrade_panel()
+	var ghost: Dictionary = owner.ghosts().back()
+	var ghosts: int = owner.ghosts().size()
+	owner.click(ghost["spot"])
+	if not panel.visible:
+		return "the ghost's panel opens"
+	var pick_up: Button = null
+	for child: Node in panel.find_children("*", "Button", true, false):
+		if (child as Button).text == "Ramasser":
+			pick_up = child
+	if pick_up == null:
+		return "the panel has « Ramasser »"
+	pick_up.pressed.emit()
+	await _wait()
+	if panel.visible or owner.ghosts().size() != ghosts - 1 or (_host.plans()[guest_id] as TowerPlan).to_wire() != owner.plan().to_wire():
+		return "« Ramasser » removes the ghost everywhere"
+
+	# A resync keeps the guest's plan.
+	var kept: Array = (_mains[1].get("_plan_controller") as PlanController).plan().to_wire()
+	_fake_ms += 2000
+	guest.send_resync()
+	await _wait()
+	if (_mains[1].get("_plan_controller") as PlanController).plan().to_wire() != kept:
+		return "a resync keeps the plan"
+	_state.begin_map()
+	_fake_ms += 1000
+	await _wait()
+	for i: int in 2:
+		if _mains[i].get("_plan_controller") != null:
+			return "the plan screen ends with BUILD on %d" % i
+	if not placer.is_processing_unhandled_input():
+		return "the host's placer comes back"
+	var guest_placer: TowerPlacer = _mains[1].get("_placer")
+	if guest_placer.visible or guest_placer.is_processing_unhandled_input():
+		return "the guest's placer stays off"
+	await _enter_build(200)
 	return ""
 
 

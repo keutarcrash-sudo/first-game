@@ -17,6 +17,9 @@ const HEIGHT := 40.0
 const ICON_SIZE := Vector2(64.0, HEIGHT)
 const ICON_SPACING := 8
 const FONT_SIZE := 16
+## Démocrachie: the icons also carry the tower's label, in a smaller font.
+const PLAN_ICON_SIZE := Vector2(92.0, HEIGHT)
+const PLAN_FONT_SIZE := 12
 const SELECTED_COLOR := Color(1.0, 0.9, 0.35)
 const BG_COLOR := Color(0.1, 0.1, 0.16, 0.9)
 const BG_HOVER_COLOR := Color(0.16, 0.16, 0.24, 0.95)
@@ -36,6 +39,7 @@ var _reserve: TowerReserve
 var _placer: TowerPlacer
 var _stats: TowerStats
 var _rebuild_queued: bool = false
+var _plan: PlanController  # Démocrachie BUILD: the bar shows the plan, not the reserve.
 
 
 func _ready() -> void:
@@ -54,6 +58,17 @@ func setup(reserve: TowerReserve, placer: TowerPlacer, stats: TowerStats) -> voi
 	reserve.changed.connect(_queue_rebuild)
 	resized.connect(_queue_rebuild)
 	placer.selection_changed.connect(_queue_rebuild)
+	_rebuild()
+
+
+## Démocrachie: shows the towers of [param plan] still without a ghost, with their labels, instead
+## of the reserve; [code]null[/code] goes back to the reserve.
+func set_plan(plan: PlanController) -> void:
+	if _plan != null and _plan.selection_changed.is_connected(_queue_rebuild):
+		_plan.selection_changed.disconnect(_queue_rebuild)
+	_plan = plan
+	if plan != null:
+		plan.selection_changed.connect(_queue_rebuild)
 	_rebuild()
 
 
@@ -82,9 +97,9 @@ func _rebuild() -> void:
 	for child: Node in get_children():
 		remove_child(child)
 		child.queue_free()
-	var selected: TowerRecord = _placer.selected_record()
-	var waiting: Array[TowerRecord] = _reserve.available()
-	var fits: int = maxi(1, floori((size.x + ICON_SPACING) / (ICON_SIZE.x + ICON_SPACING)))
+	var selected: TowerRecord = _placer.selected_record() if _plan == null else _plan.selected_record()
+	var waiting: Array[TowerRecord] = _reserve.available() if _plan == null else _plan.waiting()
+	var fits: int = maxi(1, floori((size.x + ICON_SPACING) / (_icon_size().x + ICON_SPACING)))
 	var shown: int = waiting.size() if waiting.size() <= fits else fits - 1
 	for i: int in shown:
 		add_child(_make_icon(waiting[i], waiting[i] == selected))
@@ -95,7 +110,7 @@ func _rebuild() -> void:
 func _make_overflow_label(hidden: int) -> Label:
 	var label := Label.new()
 	label.text = "+%d" % hidden
-	label.custom_minimum_size = ICON_SIZE
+	label.custom_minimum_size = _icon_size()
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -108,10 +123,12 @@ func _make_overflow_label(hidden: int) -> Label:
 func _make_icon(record: TowerRecord, selected: bool) -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE  # Space starts the wave: a focused button must not react to it.
-	button.custom_minimum_size = ICON_SIZE
+	button.custom_minimum_size = _icon_size()
 	button.text = icon_text(record, TowerUpgradePanel.kind_label(_stats, record.kind), _branch_label(record))
+	if _plan != null:
+		button.text += "\n%s" % _plan.label_of(record)
 	button.tooltip_text = icon_tooltip(record, _branch_label(record), _evolution_name(record))
-	button.add_theme_font_size_override(&"font_size", FONT_SIZE)
+	button.add_theme_font_size_override(&"font_size", FONT_SIZE if _plan == null else PLAN_FONT_SIZE)
 	button.add_theme_font_override(&"font", NeonFonts.title())
 	var def: TowerDef = _stats.def_of(record.kind)
 	var color: Color = Color.WHITE if def == null else def.icon_color
@@ -148,7 +165,7 @@ func _make_star(rainbow: bool = false) -> Control:
 	var star := Control.new()
 	star.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	star.size = Vector2(STAR_RADIUS, STAR_RADIUS) * 2.0
-	star.position = Vector2(ICON_SIZE.x - star.size.x - STAR_MARGIN, STAR_MARGIN)
+	star.position = Vector2(_icon_size().x - star.size.x - STAR_MARGIN, STAR_MARGIN)
 	var points := PackedVector2Array()
 	for i: int in 10:
 		var reach: float = STAR_RADIUS if i % 2 == 0 else STAR_RADIUS * STAR_INNER_RATIO
@@ -162,6 +179,10 @@ func _make_star(rainbow: bool = false) -> Control:
 	else:
 		star.draw.connect(func() -> void: star.draw_colored_polygon(points, STAR_COLOR))
 	return star
+
+
+func _icon_size() -> Vector2:
+	return ICON_SIZE if _plan == null else PLAN_ICON_SIZE
 
 
 func _evolution_name(record: TowerRecord) -> String:

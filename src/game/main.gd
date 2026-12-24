@@ -133,6 +133,9 @@ var _gold_fx: GoldPickupFx
 var _designator: TargetDesignator  # The enemy designation (host clicks and, in co-op, the guests').
 var _team_colors: PackedColorArray = NetConfig.default_team_colors()  # Colour of each player's name tag.
 var _coop_guest: CoopGuest  # Co-op guest (étape 2a); null in solo and for a host.
+var _plan_controller: PlanController  # Démocrachie BUILD: this player's tower plan (host and guests).
+var _plan_view: PlanView  # Its ghosts.
+var _plan_seq := -1  # Screen number of that plan.
 var _coop_rules: CoopRules  # Loaded when a co-op game starts, host or guest (never in solo).
 var _map_choosing := false  # The map on screen waits for a place (not a consultation).
 var _map_preview := ""  # The open map's preview line (co-op: sent to the guests).
@@ -547,6 +550,8 @@ func _ability_unlocked_check(spec_id: String, caster: AbilityCaster) -> Callable
 
 
 func _on_phase_changed(phase: GameState.Phase) -> void:
+	if phase != GameState.Phase.BUILD:
+		_end_plan()
 	if phase == GameState.Phase.MAP:
 		_map_choosing = false  # Until [method _open_map] says so.
 	elif phase == GameState.Phase.COMBAT:
@@ -1193,6 +1198,7 @@ func _resolve_plans() -> void:
 	if plans.is_empty():
 		_cycle.request_next_wave()  # Nothing to resolve: never a stuck screen.
 		return
+	_end_plan()  # The real placer comes back before the towers are placed.
 	_hud.upgrade_panel().close()  # Its tower may be fused away.
 	var result: Dictionary = BuildResolver.resolve(plans, _reserve, _placer, _state, _modifiers, _crystal,
 			_coop_rules, _rng, _coop_host.team_evolution_status)
@@ -1203,6 +1209,65 @@ func _resolve_plans() -> void:
 
 ## Co-op host, Démocrachie: closes the open vote and does what the majority (or the draw) chose,
 ## through the very functions of the buttons.
+## Démocrachie: the BUILD screen of [param data] ([method CoopGuest.plan_data]) opens on this
+## machine: the player's [PlanController] and [PlanView], the HUD on them, the real placer muted.
+## The same screen again keeps the plan.
+func _begin_plan(data: Dictionary) -> void:
+	if _plan_controller != null and _plan_seq == data["seq"]:
+		_plan_controller.refresh(data["reserve"], data["gold"], data)
+		return
+	_end_plan()
+	_plan_seq = data["seq"]
+	_placer.set_planning(true)
+	_plan_controller = PlanController.new()
+	_plan_controller.state = _state
+	add_child(_plan_controller)
+	_plan_controller.setup(data["reserve"], data["gold"], data, _is_plan_spot_valid, TowerLabels.names_of(_tower_stats))
+	_plan_view = PlanView.new()
+	add_child(_plan_view)
+	move_child(_plan_view, _towers.get_index() + 1)
+	_plan_view.setup(_plan_controller, _placer, _field_rect)
+	_hud.begin_plan(_plan_controller)
+	_plan_controller.plan_changed.connect(_on_plan_changed)
+
+
+func _end_plan() -> void:
+	if _plan_controller == null:
+		return
+	_hud.end_plan()
+	_plan_controller.queue_free()
+	_plan_controller.set_process_unhandled_input(false)
+	_plan_view.queue_free()
+	_plan_controller = null
+	_plan_view = null
+	_placer.set_planning(false)
+	if _coop_guest != null:  # A guest's placer stays off.
+		_placer.visible = false
+		_placer.set_process(false)
+		_placer.set_process_unhandled_input(false)
+
+
+## The co-op host plans like the others (his plan is voter 1); a guest sends his.
+func _on_plan_changed(plan: TowerPlan) -> void:
+	if _coop_guest != null:
+		_coop_guest.send_plan(plan)
+	elif _coop_host != null and not _coop_host.host_plan(plan):
+		push_warning("Main: the host's own tower plan was refused.")
+
+
+## The host's plan screen: the offer he sends the guests, on a copy of his reserve.
+func _on_host_plan_opened(offer: Array) -> void:
+	_begin_plan({"seq": offer[0], "reserve": _reserve.copy(), "gold": offer[2], "cost_factor": offer[3],
+			"upgrade_factor": offer[4], "unlocked": offer[5], "evolvable": offer[6], "fusion_pairs": offer[7]})
+
+
+## A ghost of body [param radius] may stand at [param spot]: inside the arena, clear of the crystal,
+## of the towers on the map and of the other ghosts ([param occupied]).
+func _is_plan_spot_valid(spot: Vector2, radius: float, occupied: Array) -> bool:
+	return PlacementRules.is_spot_valid(spot, radius, _field_rect, _crystal.global_position, _crystal.radius,
+			_placer.occupied_spots() + occupied)
+
+
 func _apply_vote() -> void:
 	var kind: StringName = _coop_host.vote_kind()
 	if kind == &"shop":
@@ -1495,6 +1560,7 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 	NeonFonts.style_label(_waiting_label, NeonFonts.title())
 	_waiting_label.visible = false
 	_hud.add_child(_waiting_label)
+	_coop_host.plan_opened.connect(_on_host_plan_opened)
 	_coop_host.card_round_done.connect(_on_card_round_done)
 	_coop_host.card_round_waiting.connect(_on_card_round_waiting)
 	_coop_host.host_choice_expired.connect(_on_host_choice_expired)
@@ -1640,6 +1706,15 @@ func start_coop_guest(local_peer_id: int, spec_id: String, players: Array[Dictio
 	guest.respawn_announced.connect(_hud.show_banner)
 	guest.shop_announced.connect(_hud.show_banner)
 	guest.plan_resolved.connect(_hud.show_banner)
+	guest.plan_resolved.connect(func(_summary: String) -> void: _end_plan())
+	guest.plan_opened.connect(_begin_plan)
+	# Main's own phase handler is disconnected for a guest: the plan screen ends with BUILD. Its
+	# event may arrive before the snapshot of the phase, so only leaving BUILD ends it.
+	var was_building: Array[bool] = [false]
+	_state.phase_changed.connect(func(phase: GameState.Phase) -> void:
+		if was_building[0] and phase != GameState.Phase.BUILD:
+			_end_plan()
+		was_building[0] = phase == GameState.Phase.BUILD)
 	guest.set_click_margin(_tower_stats.designation_click_margin)
 	guest.set_feedback(_damage_numbers, _gold_fx, _impact)
 	_caster.equip(_ability_catalog.for_spec(spec.id))  # The ability bar shows; casts are predicted.

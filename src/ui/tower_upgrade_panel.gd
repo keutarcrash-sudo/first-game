@@ -21,6 +21,9 @@ signal evolve_requested(record: TowerRecord)
 signal fuse_requested(record: TowerRecord, partner: TowerRecord, legendary_id: StringName)
 ## Emitted when the player clicks "Reprendre".
 signal pick_up_requested(record: TowerRecord)
+## Démocrachie: a button of the plan panel was clicked, for the ghost [param label]
+## ([method PlanController.act]).
+signal plan_action_requested(label: String, action: String)
 ## Emitted when the panel closes, whatever the reason.
 signal closed
 
@@ -53,6 +56,8 @@ var _record: TowerRecord
 var _hero_spec: StringName = &""
 var _column: VBoxContainer
 var _refresh_queued: bool = false
+var _plan: PlanController  # Démocrachie: the panel shows a ghost of this plan.
+var _plan_label: String = ""
 var _fusion_source: Callable  # TowerRecord -> Array[Dictionary] ([method TowerPlacer.fusion_options]).
 
 
@@ -110,8 +115,34 @@ func evolution_status(record: TowerRecord) -> StringName:
 
 ## Shows the panel of [param record] next to [param screen_position] (viewport coordinates).
 func open(record: TowerRecord, screen_position: Vector2) -> void:
+	_stop_plan()
 	_record = record
 	_rebuild()
+	_show_near(screen_position)
+
+
+## Démocrachie: shows the panel of the ghost [param label] of [param plan] next to
+## [param screen_position]; its buttons emit [signal plan_action_requested].
+func open_plan(plan: PlanController, label: String, screen_position: Vector2) -> void:
+	_stop_plan()
+	_record = null
+	_plan = plan
+	_plan_label = label
+	plan.plan_changed.connect(_refresh_if_open.unbind(1))
+	_rebuild_plan()
+	_show_near(screen_position)
+
+
+func _stop_plan() -> void:
+	if _plan != null:
+		for connection: Dictionary in _plan.plan_changed.get_connections():
+			if (connection["callable"] as Callable).get_object() == self:
+				_plan.plan_changed.disconnect(connection["callable"])
+	_plan = null
+	_plan_label = ""
+
+
+func _show_near(screen_position: Vector2) -> void:
 	visible = true
 	reset_size()
 	var screen: Vector2 = get_viewport_rect().size
@@ -127,6 +158,7 @@ func close() -> void:
 		return
 	visible = false
 	_record = null
+	_stop_plan()
 	closed.emit()
 
 
@@ -170,6 +202,9 @@ func _refresh_deferred() -> void:
 	if visible and _record != null:
 		_rebuild()
 		reset_size()
+	elif visible and _plan != null:
+		_rebuild_plan()
+		reset_size()
 
 
 func _rebuild() -> void:
@@ -205,6 +240,36 @@ func _rebuild() -> void:
 	var pick_up := _make_button("Reprendre")
 	pick_up.pressed.connect(_on_pick_up_pressed)
 	_column.add_child(pick_up)
+
+
+## The plan panel of a ghost, from [method PlanController.panel_model]; closes when the ghost is gone.
+func _rebuild_plan() -> void:
+	var model: Dictionary = _plan.panel_model(_plan_label)
+	if model.is_empty():
+		close()
+		return
+	for child: Node in _column.get_children():
+		_column.remove_child(child)
+		child.queue_free()
+	_column.add_child(_make_label(model["title"], TITLE_FONT_SIZE, TITLE_COLOR))
+	for row: Dictionary in model["rows"]:
+		var action: String = row["action"]
+		if action.is_empty():
+			_column.add_child(_make_label(row["text"], TEXT_FONT_SIZE, TEXT_COLOR))
+			continue
+		var button: Button = _make_button(row["text"])
+		button.disabled = row["disabled"]
+		button.pressed.connect(_on_plan_button.bind(action))
+		_column.add_child(button)
+
+
+func _on_plan_button(action: String) -> void:
+	var label: String = _plan_label
+	if label.is_empty():
+		return
+	if action == PlanController.PICK_UP:
+		close()
+	plan_action_requested.emit(label, action)
 
 
 ## The evolution part of a level 3 panel (towers T2b §6).

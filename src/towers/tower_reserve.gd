@@ -21,6 +21,11 @@ func _init(stats: TowerStats) -> void:
 	_stats = stats
 
 
+## The tower values this reserve was made with.
+func stats() -> TowerStats:
+	return _stats
+
+
 ## Gold price of the next paid tower of [param kind], after multiplying by
 ## [param cost_factor] (product of the discounts, 1.0 for none).
 func price_of_next(kind: StringName, cost_factor: float) -> int:

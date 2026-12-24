@@ -65,6 +65,7 @@ var _records: Dictionary = {}  # id -> TowerRecord of the placed towers (read by
 var _tower_nodes: Dictionary = {}  # id -> Tower node of the placed towers.
 var _amplifier_count: int = 0  # Placed towers whose behaviour is an amplifier (none: _amp_at returns neutral at once).
 var _selected_record: TowerRecord  # Reserve tower placed by the next click; null = buy _kind.
+var _planning: bool = false  # Démocrachie BUILD: the players plan, this placer is mute.
 var _panel_open: bool = false  # A field click then only dismisses the upgrade panel.
 var _links: Dictionary = {}  # Record id -> Array[Dictionary] of its links ([LinkRules.compute]).
 var _link_lines: LinkLines  # Draws the links; a sibling just under the towers node.
@@ -480,6 +481,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		_select_next_waiting(record.kind)
 
 
+## Mutes the placer while [param on] (Démocrachie BUILD: the players plan instead): no click, no
+## preview under the cursor. Off restores it as the current phase wants it.
+func set_planning(on: bool) -> void:
+	_planning = on
+	set_process_unhandled_input(not on)
+	_on_phase_changed(_state.phase)
+
+
+## Range a placed tower of [param kind] would have, [param record] being the reserve tower (or
+## [code]null[/code] for a new one).
+func range_of(kind: StringName, record: TowerRecord = null) -> float:
+	var def: TowerDef = _stats.def_of(kind)
+	var behaviour: TowerBehaviour = null if def == null else TowerBehaviour.create(def.behaviour)
+	if behaviour == null:
+		return 0.0
+	if record == null:
+		record = TowerRecord.new()
+		record.kind = kind
+	behaviour.setup(null, def, record, _ctx)
+	return behaviour.range_now()
+
+
 ## The tower tuning values given to [method setup].
 func tower_stats() -> TowerStats:
 	return _stats
@@ -554,7 +577,7 @@ func _apply_preview_sheet() -> void:
 
 
 func _on_phase_changed(phase: GameState.Phase) -> void:
-	var building: bool = phase == GameState.Phase.BUILD
+	var building: bool = phase == GameState.Phase.BUILD and not _planning
 	visible = building
 	set_process(building)
 	if phase != GameState.Phase.COMBAT:
