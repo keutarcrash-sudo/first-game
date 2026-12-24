@@ -124,6 +124,12 @@ func toggle() -> void:
 		_button.button_pressed = not _button.button_pressed
 
 
+## Same as a click on « Forcer » (the host's Space key). Nothing while it is hidden or locked.
+func press_force() -> void:
+	if _force_button.visible:
+		_on_force_pressed()
+
+
 func _on_force_pressed() -> void:
 	if not _force_button.disabled:
 		force_pressed.emit()

@@ -233,6 +233,7 @@ func _ready() -> void:
 	modifiers.items_changed.connect(_arm_second_chance.bind(_hero, modifiers))
 	_spawner.enemy_killed.connect(func(_position: Vector2) -> void: _hero.health().heal(modifiers.hero_heal_on_kill()))
 	_state = GameState.new(economy.starting_gold)  # The hero's web bonus is added at the hero's choice.
+	_state.gold_changed.connect(_on_pot_changed)
 	_cycle = WaveCycle.new()
 	_spawner.setup(curve, defence, _field_rect, _crystal, _enemies)
 	# Announced attacks: first child for now, so under every character; the floor, the path view and
@@ -445,7 +446,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"start_wave") and _cycle != null and _coop_guest == null:
 		# Démocrachie with plans open: Space is « Forcer », never a wave that skips the plans.
 		if _coop_host != null and _coop_host.mode_is_democracy() and not _coop_host.plans().is_empty():
-			_coop_host.host_force()
+			# Through the button, so its lock holds. No button: countdown on, Space does nothing.
+			if _coop_host.ready_button() != null:
+				_coop_host.ready_button().press_force()
 		else:
 			_cycle.request_next_wave()
 
@@ -1213,8 +1216,10 @@ func _resolve_plans() -> void:
 ## machine: the player's [PlanController] and [PlanView], the HUD on them, the real placer muted.
 ## The same screen again keeps the plan.
 func _begin_plan(data: Dictionary) -> void:
+	# The budget is the live pot; a guest whose snapshot of BUILD is not there yet takes the offer's.
+	var pot: int = _state.gold if _state.phase == GameState.Phase.BUILD else int(data["gold"])
 	if _plan_controller != null and _plan_seq == data["seq"]:
-		_plan_controller.refresh(data["reserve"], data["gold"], data)
+		_plan_controller.refresh(data["reserve"], pot, data)
 		return
 	_end_plan()
 	_plan_seq = data["seq"]
@@ -1222,13 +1227,19 @@ func _begin_plan(data: Dictionary) -> void:
 	_plan_controller = PlanController.new()
 	_plan_controller.state = _state
 	add_child(_plan_controller)
-	_plan_controller.setup(data["reserve"], data["gold"], data, _is_plan_spot_valid, TowerLabels.names_of(_tower_stats))
+	_plan_controller.setup(data["reserve"], pot, data, _is_plan_spot_valid, TowerLabels.names_of(_tower_stats))
 	_plan_view = PlanView.new()
 	add_child(_plan_view)
 	move_child(_plan_view, _towers.get_index() + 1)
 	_plan_view.setup(_plan_controller, _placer, _field_rect)
 	_hud.begin_plan(_plan_controller)
 	_plan_controller.plan_changed.connect(_on_plan_changed)
+
+
+## The plan screen's budget follows the pot (host: the game state; guest: the snapshots).
+func _on_pot_changed(gold: int) -> void:
+	if _plan_controller != null:
+		_plan_controller.set_budget(gold)
 
 
 func _end_plan() -> void:
@@ -1584,8 +1595,9 @@ func start_coop_host(players: Array[Dictionary], countdown_enabled: bool = false
 		var ready_button := ReadyButton.new()
 		add_child(ready_button)
 		_coop_host.set_ready_button(ready_button)
-		ready_button.toggled.connect(func(ready: bool) -> void: _shop_screen.set_leave_state(true, ready))
-		ready_button.screen_opened.connect(func() -> void: _shop_screen.set_leave_state(true, false))
+		if democracy:  # « Partir » is « Prêt » only in a voted shop.
+			ready_button.toggled.connect(func(ready: bool) -> void: _shop_screen.set_leave_state(true, ready))
+			ready_button.screen_opened.connect(func() -> void: _shop_screen.set_leave_state(true, false))
 	_shop_screen.ballot_changed.connect(_coop_host.host_ballot)
 	_shop_screen.ready_requested.connect(func() -> void:
 		if _coop_host.ready_button() != null:

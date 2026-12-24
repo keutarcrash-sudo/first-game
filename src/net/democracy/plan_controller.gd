@@ -62,6 +62,13 @@ func refresh(reserve_copy: TowerReserve, budget: int, factors: Dictionary) -> vo
 	selection_changed.emit()
 
 
+## The team pot changed during BUILD: [param gold] is the new budget. A plan that no longer fits
+## is kept (the host skips what the pot cannot pay), only new spending is refused.
+func set_budget(gold: int) -> void:
+	_budget = gold
+	selection_changed.emit()
+
+
 ## The plan built so far (to send; do not change it).
 func plan() -> TowerPlan:
 	return _plan

@@ -329,6 +329,20 @@ func _run_main_scene() -> String:
 	if state.phase != GameState.Phase.PLACE or not shop.visible or map_screen.visible or run.node != run.map.size_of(0) - 1:
 		return "main: F7 enters the reachable shop"
 
+	# Dictat pur without a countdown: « Prêt » does not turn « Partir » into the Démocrachie mark.
+	var ready: ReadyButton = (main.get("_coop_host") as CoopHost).ready_button()
+	var leave: Button = shop.get("_leave_button")
+	var leave_text: String = leave.text
+	(ready.get("_button") as Button).button_pressed = true
+	if leave.text != leave_text:
+		return "main: Dictat, « Prêt » changes « Partir » into « %s »" % leave.text
+	run.start_world(run.map)
+	state.begin_map()
+	main.call("_open_map", true)
+	cheats.call("_input", f7)
+	if state.phase != GameState.Phase.PLACE or not shop.visible:
+		return "main: the shop again (phase %d)" % state.phase
+
 	state.gold = 1000
 	shop.refresh(state.gold, true)  # The stall only lets a click buy what it was last told the team can pay.
 	var item: ItemDef = (shop.get("_items") as Array)[0]

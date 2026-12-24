@@ -348,6 +348,9 @@ func _plan_screens(guest: CoopGuest, guest_id: int) -> String:
 	await _wait()
 	if (_mains[1].get("_plan_controller") as PlanController).plan().to_wire() != kept:
 		return "a resync keeps the plan"
+	var pot: String = await _plan_follows_pot()
+	if not pot.is_empty():
+		return pot
 	_state.begin_map()
 	_fake_ms += 1000
 	await _wait()
@@ -360,6 +363,34 @@ func _plan_screens(guest: CoopGuest, guest_id: int) -> String:
 	if guest_placer.visible or guest_placer.is_processing_unhandled_input():
 		return "the guest's placer stays off"
 	await _enter_build(200)
+	return ""
+
+
+## The budget of the plan screen follows the pot of BUILD, up and down, on the host and the guest.
+## A plan that no longer fits can still be changed and reaches the host.
+func _plan_follows_pot() -> String:
+	for pot: int in [1050, 1]:
+		if pot > _state.gold:
+			_state.add_gold(pot - _state.gold)
+		else:
+			_state.spend_gold(_state.gold - pot)
+		_fake_ms += 1000  # A snapshot goes out.
+		await _wait()
+		for i: int in 2:
+			var controller: PlanController = _mains[i].get("_plan_controller")
+			var counter: Label = (_mains[i].get("_hud") as CrystalHud).get("_plan_counter")
+			if controller.budget() != pot or counter.text != CrystalHud.PLAN_TEXT % [controller.spent(), pot]:
+				return "the budget follows the pot of %d on %d: %d, %s" % [pot, i, controller.budget(), counter.text]
+	var mine: PlanController = _mains[1].get("_plan_controller")
+	if mine.spent() <= mine.budget():
+		return "setup: the guest's plan no longer fits"
+	var ghost: Dictionary = mine.ghosts().back()
+	var count: int = mine.ghosts().size()
+	if not mine.act(ghost["label"], PlanController.PICK_UP) or mine.ghosts().size() != count - 1:
+		return "an over-budget plan can still be changed"
+	await _wait()
+	if (_host.plans()[_ids[1]] as TowerPlan).to_wire() != mine.plan().to_wire():
+		return "the changed over-budget plan reaches the host"
 	return ""
 
 
@@ -465,12 +496,18 @@ func _resolutions(guest: CoopGuest, guest_id: int) -> String:
 	if not failed.is_empty():
 		return failed
 
-	# Space is « Forcer ».
+	# Space is « Forcer », behind the same lock.
 	gold_left = await _plan_one_cannon(guest)
 	owned = reserve.records().size()
 	var space := InputEventAction.new()
 	space.action = &"start_wave"
 	space.pressed = true
+	_host.ready_button().set_force_visible(true)  # Locked again, as on a screen just opened.
+	_mains[0].call("_unhandled_input", space)
+	await _wait()
+	if _state.phase != GameState.Phase.BUILD or _resolved_count() != 0:
+		return "Space does nothing while « Forcer » is locked"
+	await create_timer(0.8).timeout
 	_mains[0].call("_unhandled_input", space)
 	_mains[0].call("_unhandled_input", space)
 	failed = await _check_resolved("space", gold_left, owned)
