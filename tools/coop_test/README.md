@@ -7,7 +7,7 @@ GODOT=/chemin/vers/godot OUT=/dossier/temporaire tools/coop_test/run.sh [scénar
 ```
 
 Scénarios : `three_browsers` (défaut, salon à 3 joueurs, `THREE_BROWSERS OK`), `wave_together`
-(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`) et `between_waves` (cagnotte, cartes par joueur, trésor, mort qui coûte, fin de partie (F9, export debug) et écran de fin de l'invité avec « Arbre » / retour, `BETWEEN WAVES OK`) et `dictat` (coop 4a, export debug, `DICTAT OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
+(hôte + 1 invité jouent une vague, `WAVE TOGETHER OK`) et `between_waves` (cagnotte, cartes par joueur, trésor, mort qui coûte, fin de partie (F9, export debug) et écran de fin de l'invité avec « Arbre » / retour, `BETWEEN WAVES OK`) `dictat` (coop 4a, export debug, `DICTAT OK`) et `democrachie` (coop 4b, export debug, `DEMOCRACHIE OK`). `SKIP_EXPORT=1` réutilise l'export déjà présent
 dans `$OUT`.
 
 Pour l'export seulement, `run.sh` remplace `signaling_url` de `assets/data/net.json` par
@@ -107,6 +107,27 @@ Sortie : `DICTAT OK` (code 0), `DICTAT FAIL: <étape>` (code 1, les deux écrans
 `/tmp/coop-dictat-debug`), code 3 si la carte tirée n'a pas de magasin à côté du départ (`NO SHOP NEXT TO THE START` :
 relancer avec `SKIP_EXPORT=1`). Les positions des cartes d'objets, de « Pour qui ? » et de « Partir » sont en tête du
 script. Captures conservées : `production/qa/evidence/coop-etape4a-{hote,invite}-*.png` (échelle 2).
+
+## Étape 4b : Démocrachie (scénario `democrachie`)
+
+Hôte + 1 invité (« Alice » et « Bruno »), mode **Démocrachie** (choisi par l'hôte dans le salon), compte à rebours activé,
+export **debug** (comme `dictat`). Compter une dizaine de minutes.
+
+1. Première préparation : personne ne prévoit rien (`plan_resolved bought=0 placed=0`) ; vague 1 jouée, une carte chacun.
+2. Carte du monde : l'hôte et l'invité votent pour **deux lieux différents** (pastilles aux couleurs des joueurs) ;
+   à zéro, `vote_resolved kind=map result=<un des deux> tie=true`, même résultat chez l'invité.
+3. Préparation : chacun prévoit « Canon 1 » à son propre endroit ; à zéro, `bought=1 placed=1` et la tour est posée au
+   milieu des deux (positions monde lues dans la console).
+4. Vague 2 (terminée par le raccourci **F4** : des héros immobiles peuvent la perdre selon la carte), lieu tiré sans vote, puis préparation avec une tour possédée : barre de réserve étiquetée, « Canon 1 » posé
+   en fantôme, panneau d'amélioration en mode plan.
+
+Lignes de console ajoutées pour ce scénario : `[coop] plan peer=<n> buys=<n> spots=<n> at=<étiquette>:<x>,<y>;…` et
+`[coop] tower_placed label=<étiquette> at=<x>,<y>` (hôte, coordonnées monde).
+
+Sortie : `DEMOCRACHIE OK` (code 0), `DEMOCRACHIE FAIL: <étape>` (code 1, écrans dans `/tmp/coop-democrachie-debug`),
+code 3 s'il n'y a qu'un lieu à côté du départ (`ONLY ONE PLACE NEXT TO THE START` : relancer avec `SKIP_EXPORT=1`).
+Les points cliqués sur le terrain sont en tête du script. Captures conservées :
+`production/qa/evidence/coop-etape4b-{hote,invite}-*.png` (échelle 2).
 
 `between_waves` sort aussi avec le code 3 quand il n'y a pas de trésor à côté du départ : relancer. Lancer les scénarios
 réécrit les captures des étapes précédentes dans `production/qa/evidence/` : `git checkout` celles qu'on ne veut pas changer.

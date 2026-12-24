@@ -154,7 +154,7 @@ func _run() -> String:
 	await _wait()
 	if (_host.plans()[a] as TowerPlan).to_wire() != plan.to_wire():
 		return "the host has the guest's plan: %s" % str(_host.plans())
-	if not _spy.lines.has("[coop] plan peer=%d buys=1 spots=1" % a) or not _spy.lines.has("[coop] choice peer=%d kind=plan ok=true" % a):
+	if not _spy.lines.has("[coop] plan peer=%d buys=1 spots=1 at=Canon 2:300,200" % a) or not _spy.lines.has("[coop] choice peer=%d kind=plan ok=true" % a):
 		return "the log: %s" % str(_spy.lines)
 	var second := TowerPlan.new()
 	second.buys = {"frost": 2}

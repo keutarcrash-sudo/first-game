@@ -817,7 +817,11 @@ func _cast_plan(peer_id: int, data: Variant) -> bool:
 	var bought := 0
 	for count: int in plan.buys.values():
 		bought += count
-	print("[coop] plan peer=%d buys=%d spots=%d" % [peer_id, bought, plan.spots.size()])
+	var at: PackedStringArray = []
+	for label: String in plan.spots:
+		var spot: Vector2 = plan.spots[label]
+		at.append("%s:%.0f,%.0f" % [label, spot.x, spot.y])
+	print("[coop] plan peer=%d buys=%d spots=%d at=%s" % [peer_id, bought, plan.spots.size(), ";".join(at)])
 	return true
 
 

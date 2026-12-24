@@ -159,6 +159,7 @@ static func _place(plans: Dictionary, labels: Dictionary, stats: TowerStats, res
 					rules.placement_search_step, rules.placement_search_max)
 		if placer.place_record_at(record, spot):
 			placed += 1
+			print("[coop] tower_placed label=%s at=%.0f,%.0f" % [labels[record.id], spot.x, spot.y])
 		else:
 			push_warning("BuildResolver: no valid spot for '%s'; it stays in the reserve." % labels[record.id])
 	return placed
